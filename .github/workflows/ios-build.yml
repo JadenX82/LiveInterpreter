@@ -1,0 +1,122 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  compile:
+    name: 编译（Xcode 27 / iOS 27 SDK，不签名）
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 打印工具链版本
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift --version
+
+      - name: 安装 XcodeGen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译主 App 与 Widget（真机 SDK，不签名）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project LiveInterpreter.xcodeproj \
+            -scheme LiveInterpreter \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build-device.log
+
+      - name: 上传编译日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-device-log
+          path: build-device.log
+          if-no-files-found: ignore
+
+      - name: 把编译结果写回 ci-logs 分支
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ job.status }}
+        run: |
+          set +e
+          mkdir -p ci-logs
+          cp build-device.log ci-logs/build-device.log
+          {
+            echo "status: $BUILD_OUTCOME"
+            echo "commit: $GITHUB_SHA"
+            echo "date: $(date -u +%FT%TZ)"
+            echo "xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "--- last 250 lines ---"
+            tail -n 250 build-device.log
+          } > ci-logs/latest.txt 2>&1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B ci-logs
+          git add -f ci-logs
+          git commit -m "ci: build ${BUILD_OUTCOME} (${GITHUB_SHA})"
+          git push -f origin ci-logs
+
+  simulator-smoke:
+    name: 模拟器冒烟（启动不崩）
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 安装 XcodeGen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译模拟器版本
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project LiveInterpreter.xcodeproj \
+            -scheme LiveInterpreter \
+            -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build-simulator.log
+
+      - name: 安装并启动
+        run: |
+          xcrun simctl boot "iPhone 17" || true
+          xcrun simctl bootstatus "iPhone 17" -b
+          xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/LiveInterpreter.app
+          xcrun simctl launch booted com.example.liveinterpreter
+          sleep 5
+          xcrun simctl io booted screenshot launch.png
+          xcrun simctl spawn booted launchctl list | grep -i liveinterpreter || true
+
+      - name: 上传模拟器日志与截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-smoke
+          path: |
+            build-simulator.log
+            launch.png
+          if-no-files-found: ignore

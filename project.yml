@@ -1,0 +1,73 @@
+name: LiveInterpreter
+
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "27.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  LiveInterpreter:
+    type: application
+    platform: iOS
+    sources:
+      - path: LiveInterpreter
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.liveinterpreter
+        PRODUCT_NAME: LiveInterpreter
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: LiveInterpreter/Info.plist
+      properties:
+        CFBundleDisplayName: 耳译
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes:
+          - audio
+          - screen-capture
+        NSSupportsLiveActivities: true
+        NSScreenCaptureUsageDescription: 用于采集正在播放的音频（视频、播客、音乐等），在本机实时生成双语字幕与译文语音，不保存也不上传原始音频。
+        NSSpeechRecognitionUsageDescription: 用于在本机把英语语音转写成文字，音频不会离开设备。
+    dependencies:
+      - target: LiveInterpreterWidget
+        embed: true
+
+  LiveInterpreterWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LiveInterpreterWidget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.liveinterpreter.widget
+        PRODUCT_NAME: LiveInterpreterWidget
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: LiveInterpreterWidget/Info.plist
+      properties:
+        CFBundleDisplayName: 耳译
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+schemes:
+  LiveInterpreter:
+    build:
+      targets:
+        LiveInterpreter: all
+    run:
+      config: Debug
+    archive:
+      config: Release
