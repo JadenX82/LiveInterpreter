@@ -1,0 +1,48 @@
+workflows:
+  ios-compile:
+    name: iOS compile (Xcode 27, unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 27.3
+      vars:
+        XCODE_PROJECT: "LiveInterpreter.xcodeproj"
+        XCODE_SCHEME: "LiveInterpreter"
+    scripts:
+      - name: Show toolchain
+        script: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift --version
+
+      - name: Install XcodeGen
+        script: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Generate Xcode project
+        script: xcodegen generate
+
+      - name: Build for device (unsigned)
+        script: |
+          set -o pipefail
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build-device.log
+
+      - name: Package unsigned app
+        script: |
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/Build/Products/Debug-iphoneos/LiveInterpreter.app \
+            out/LiveInterpreter-unsigned.zip
+    artifacts:
+      - out/LiveInterpreter-unsigned.zip
+      - build-device.log
+      - /tmp/xcodebuild_logs/*.log
