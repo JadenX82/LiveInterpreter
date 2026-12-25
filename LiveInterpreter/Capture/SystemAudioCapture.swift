@@ -48,20 +48,20 @@ final class SystemAudioCapture: NSObject {
 
     // MARK: - 私有
 
-    private func pickerDidUpdate(_ filter: SCContentFilter) {
+    fileprivate func pickerDidUpdate(_ filter: SCContentFilter) {
         Task { [weak self] in
             await self?.start(with: filter)
         }
     }
 
-    private func pickerDidCancel() {
+    fileprivate func pickerDidCancel() {
         // 已经有流在跑时，用户取消再次选择不影响当前采集。
         if stream == nil {
             onStopped?(nil)
         }
     }
 
-    private func pickerDidFail(_ error: any Error) {
+    fileprivate func pickerDidFail(_ error: any Error) {
         onStopped?(error)
     }
 
