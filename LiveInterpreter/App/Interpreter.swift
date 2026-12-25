@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 import Speech
+import Translation
 
 enum InterpreterError: LocalizedError {
     case speechNotAuthorized

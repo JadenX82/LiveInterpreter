@@ -61,7 +61,7 @@ final class SystemAudioCapture: NSObject {
         }
     }
 
-    private func pickerDidFail(_ error: Error) {
+    private func pickerDidFail(_ error: any Error) {
         onStopped?(error)
     }
 
@@ -112,13 +112,15 @@ final class SystemAudioCapture: NSObject {
         else { return nil }
 
         pcmBuffer.frameLength = frameCount
-        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
-            sampleBuffer,
-            at: 0,
-            frameCount: Int32(frameCount),
-            into: pcmBuffer.mutableAudioBufferList.unsafeMutablePointer
-        )
-        return status == noErr ? pcmBuffer : nil
+        do {
+            try sampleBuffer.copyPCMData(
+                fromRange: 0..<Int(frameCount),
+                into: pcmBuffer.mutableAudioBufferList
+            )
+        } catch {
+            return nil
+        }
+        return pcmBuffer
     }
 }
 
@@ -136,7 +138,7 @@ extension SystemAudioCapture: SCStreamOutput {
 // MARK: - SCStreamDelegate
 
 extension SystemAudioCapture: SCStreamDelegate {
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
         if self.stream === stream {
             self.stream = nil
         }
@@ -161,7 +163,7 @@ private final class PickerObserver: NSObject, SCContentSharingPickerObserver {
         owner?.pickerDidCancel()
     }
 
-    func contentSharingPickerStartDidFailWithError(_ error: Error) {
+    func contentSharingPickerStartDidFailWithError(_ error: any Error) {
         owner?.pickerDidFail(error)
     }
 }
