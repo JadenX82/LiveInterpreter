@@ -24,7 +24,7 @@ workflows:
       - name: Fetch offline voice framework and TTS models
         script: |
           set -e
-          mkdir -p Vendor Models/NeuralVoices/female Models/NeuralVoices/male
+          mkdir -p Vendor Models/NeuralVoices/female
 
           # sherpa-onnx v2.0.4 iOS 动态框架（已静态链接 onnxruntime），仅在首次构建时下载
           if [ ! -d "Vendor/SherpaOnnxC.xcframework" ]; then
@@ -34,7 +34,7 @@ workflows:
             unzip -q -o /tmp/sherpa-onnx-ios.zip -d Vendor
           fi
 
-          # 女声：小雅（Piper zh_CN-xiao_ya-medium int8，22.05 kHz）
+          # 女声：小雅（Piper zh_CN-xiao_ya-medium int8，22.05 kHz），唯一内置音色
           if [ ! -f "Models/NeuralVoices/female/xiao_ya.onnx" ]; then
             echo "Downloading female voice model..."
             curl -fL --retry 5 --retry-delay 3 -sS -o /tmp/xiaoya.tar.bz2 \
@@ -47,21 +47,8 @@ workflows:
             cp "$src"/*.fst Models/NeuralVoices/female/
           fi
 
-          # 男声：fanchen-wnj（VITS 原生男声，16 kHz）
-          if [ ! -f "Models/NeuralVoices/male/wnj.onnx" ]; then
-            echo "Downloading male voice model..."
-            curl -fL --retry 5 --retry-delay 3 -sS -o /tmp/wnj.tar.bz2 \
-              "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-zh-hf-fanchen-wnj.tar.bz2"
-            rm -rf /tmp/wnj && mkdir -p /tmp/wnj
-            tar xjf /tmp/wnj.tar.bz2 -C /tmp/wnj
-            src="/tmp/wnj/vits-zh-hf-fanchen-wnj"
-            cp "$src/vits-zh-hf-fanchen-wnj.onnx" Models/NeuralVoices/male/wnj.onnx
-            cp "$src/lexicon.txt" "$src/tokens.txt" Models/NeuralVoices/male/
-            cp "$src"/*.fst Models/NeuralVoices/male/
-          fi
-
           echo "Voice assets:"
-          ls -la Vendor Models/NeuralVoices/female Models/NeuralVoices/male
+          ls -la Vendor Models/NeuralVoices/female
           du -sh Models/NeuralVoices
 
       - name: Generate Xcode project
@@ -99,7 +86,7 @@ workflows:
           echo "Embedded frameworks:"
           ls -la "Payload/LiveInterpreter.app/Frameworks" || true
           echo "Voice models in bundle:"
-          ls -la "Payload/LiveInterpreter.app/NeuralVoices/female" "Payload/LiveInterpreter.app/NeuralVoices/male" || true
+          ls -la "Payload/LiveInterpreter.app/NeuralVoices/female" || true
           ditto -c -k --sequesterRsrc --keepParent Payload out/LiveInterpreter-unsigned.ipa
           ls -lh out/LiveInterpreter-unsigned.ipa
     artifacts:

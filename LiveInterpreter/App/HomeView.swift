@@ -40,7 +40,6 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showVoicePicker) {
             VoicePickerView(
-                selected: $interpreter.voiceStyle,
                 speechRate: $interpreter.speechRate,
                 englishAccent: $interpreter.englishAccent,
                 previewEnabled: !interpreter.isBusy

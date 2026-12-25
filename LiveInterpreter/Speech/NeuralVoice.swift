@@ -5,9 +5,8 @@ import Foundation
 ///
 /// 模型随 App 内置在 `NeuralVoices/` 文件夹：
 /// - 女声：小雅（Piper zh_CN-xiao_ya-medium int8，22.05 kHz，年轻自然的 AI 配音女声）
-/// - 男声：fanchen-wnj（VITS 原生男声，16 kHz，低沉清晰，不再由女声降调合成）
 ///
-/// 系统 `AVSpeechSynthesizer` 对第三方 App 只开放婷婷等普通普通话女声，无法提供男声与更自然的 AI 音色；
+/// 系统 `AVSpeechSynthesizer` 对第三方 App 只开放婷婷等普通普通话女声，无法提供更自然的 AI 音色；
 /// 因此中文译文播报优先走这里，英文内容与模型缺失 / 加载失败时仍回退到系统语音。
 final class NeuralVoiceEngine {
     struct ModelSpec {
@@ -25,7 +24,6 @@ final class NeuralVoiceEngine {
 
     private static let specTable: [SpeechVoiceStyle: ModelSpec] = [
         .standardFemale: ModelSpec(folder: "female", file: "xiao_ya.onnx", speakerID: 0),
-        .standardMale: ModelSpec(folder: "male", file: "wnj.onnx", speakerID: 0),
     ]
 
     /// 串行队列：模型的加载与推理都在这里，避免阻塞主线程，也避免多个请求同时操作同一个会话。

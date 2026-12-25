@@ -85,14 +85,14 @@ struct SubtitleProvider: TimelineProvider {
         return result
     }
 
-    /// 从主 App 的本机回环桥读取最新快照；首次超时（约 1.2 秒）会自动重试一次，
+    /// 从主 App 的本机回环桥读取最新快照；首次超时（约 0.6 秒）会自动重试一次，
     /// 避免主 App 刚被系统唤醒、监听还没来得及 accept 时读到旧缓存。
     private static func fetchBridgeSnapshot() async -> SubtitleSnapshot? {
-        if let snapshot = await fetchBridgeOnce(timeout: 1.2) {
+        if let snapshot = await fetchBridgeOnce(timeout: 0.6) {
             return snapshot
         }
-        try? await Task.sleep(for: .milliseconds(150))
-        return await fetchBridgeOnce(timeout: 1.5)
+        try? await Task.sleep(for: .milliseconds(120))
+        return await fetchBridgeOnce(timeout: 0.9)
     }
 
     private static func fetchBridgeOnce(timeout: TimeInterval) async -> SubtitleSnapshot? {
@@ -344,7 +344,7 @@ private struct EmptyStateView: View {
     private var title: String {
         switch snapshot.phase {
         case .idle: return "等待开始同传"
-        case .finished: return "上次没有留下字幕"
+        case .finished: return "同传已结束"
         case .running, .paused: return "正在聆听…"
         }
     }
@@ -352,7 +352,7 @@ private struct EmptyStateView: View {
     private var message: String {
         switch snapshot.phase {
         case .idle: return "在耳译AI 里点「开始同传」，最新译文会出现在这里。"
-        case .finished: return "下次开始同传后，这里会实时显示原文与译文。"
+        case .finished: return "字幕已清除，下次开始同传后会实时显示。"
         case .running, .paused: return "声音进来后，译文会按句刷新。"
         }
     }

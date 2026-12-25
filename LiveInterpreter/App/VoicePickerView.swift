@@ -2,12 +2,11 @@ import AVFoundation
 import SwiftUI
 
 /// 音色与语速设置页（布局参考系统设置风格的分组卡片）：
-/// - 音色：女声 / 男声（端侧离线神经网络语音）
+/// - 音色：标准女声（端侧离线神经网络语音，固定不可选）
 /// - 播报语速：X0.8 / X1.0 / X1.2
 /// - 英文播报口音：美式 / 英式（仅影响英文内容的播报）
 /// 底部提供「试听当前音色」按钮，用当前音色与语速朗读示例句。
 struct VoicePickerView: View {
-    @Binding var selected: SpeechVoiceStyle
     @Binding var speechRate: SpeechRatePreset
     @Binding var englishAccent: EnglishAccent
     var previewEnabled: Bool = true
@@ -33,14 +32,14 @@ struct VoicePickerView: View {
                         previewButton
 
                         Text(previewEnabled
-                             ? "试听会使用当前音色与语速朗读示例句；同传进行中也可切换，设置立即用于后续播报。"
-                             : "同传进行中可切换音色、语速与口音；试听需等本次同传结束或暂停后再进行。")
+                             ? "试听会使用标准女声与当前语速朗读示例句；同传进行中也可切换语速与口音，设置立即用于后续播报。"
+                             : "同传进行中可切换语速与口音；试听需等本次同传结束或暂停后再进行。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 10)
 
-                        Text("音色为端侧离线神经网络语音（sherpa-onnx）：女声「小雅」自然亲切，男声为原生男声，低沉清晰；试听与播报都不联网、不上传文本。英文内容仍用系统英文语音按所选口音播报。")
+                        Text("播报音色为端侧离线神经网络女声「小雅」（sherpa-onnx），自然亲切；试听与播报都不联网、不上传文本。英文内容仍用系统英文女声按所选口音播报。")
                             .font(.footnote)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
@@ -68,7 +67,6 @@ struct VoicePickerView: View {
                     .accessibilityLabel("返回")
                 }
             }
-            .onChange(of: selected) { _, _ in stopPreviewIfPlaying() }
             .onChange(of: speechRate) { _, _ in stopPreviewIfPlaying() }
             .onChange(of: englishAccent) { _, _ in stopPreviewIfPlaying() }
             .onDisappear {
@@ -82,11 +80,20 @@ struct VoicePickerView: View {
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 22) {
             settingSection(title: "音色", hint: "离线神经网络，不联网") {
-                SegmentedOptionBar(
-                    options: SpeechVoiceStyle.allCases,
-                    selection: $selected,
-                    label: \.pickerTitle
-                )
+                HStack(spacing: 10) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .systemBlue))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("标准女声")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("小雅 · 自然亲切")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 2)
             }
 
             settingSection(title: "播报语速") {
@@ -141,7 +148,7 @@ struct VoicePickerView: View {
             if isPreviewing {
                 preview.stop()
             } else {
-                preview.play(sample: sample, style: selected, rate: speechRate)
+                preview.play(sample: sample, style: .standardFemale, rate: speechRate)
             }
         } label: {
             HStack(spacing: 8) {
@@ -240,7 +247,6 @@ private struct SegmentedOptionBar<Option: Hashable>: View {
 
 #Preview {
     VoicePickerView(
-        selected: .constant(.standardFemale),
         speechRate: .constant(.normal),
         englishAccent: .constant(.american)
     )

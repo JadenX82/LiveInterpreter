@@ -54,7 +54,7 @@ struct AboutView: View {
             Section("隐私") {
                 Label("音频只在设备本机处理，不保存、不上传", systemImage: "lock.shield")
                     .font(.subheadline)
-                Label("中文译文音色为内置离线神经网络语音（女声 / 男声），播报不联网", systemImage: "waveform")
+                Label("中文译文音色为内置离线神经网络女声，播报不联网", systemImage: "waveform")
                     .font(.subheadline)
                 Label("没有账号系统，不收集使用数据", systemImage: "person.crop.circle.badge.checkmark")
                     .font(.subheadline)

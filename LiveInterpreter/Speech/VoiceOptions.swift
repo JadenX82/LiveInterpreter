@@ -2,72 +2,32 @@ import AVFoundation
 import Combine
 import Foundation
 
-/// 译文播报音色：只保留「标准女声」与「标准男声」两档。
-/// 旧版本保存过「温柔女声 / 清亮女声 / 沉稳男声」的取值，读取时统一迁移到这两档。
+/// 译文播报音色：只保留「标准女声」一档（端侧离线神经网络女声，不再内置男声模型）。
+/// 旧版本保存过「温柔女声 / 清亮女声 / 沉稳男声 / 标准男声」等取值，读取时统一迁移到女声。
 enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
     case standardFemale = "standardFemale"
-    case standardMale = "standardMale"
 
     var id: String { rawValue }
 
-    /// 把本地保存的音色（含旧版四档取值）解析为当前可选音色。
+    /// 把本地保存的音色（含旧版各档取值）统一解析为唯一的女声音色。
     static func resolveSaved(_ raw: String?) -> SpeechVoiceStyle {
-        guard let raw else { return .standardFemale }
-        switch raw {
-        case SpeechVoiceStyle.standardMale.rawValue, "calmMale":
-            return .standardMale
-        default:
-            return .standardFemale
-        }
+        .standardFemale
     }
 
-    var title: String {
-        switch self {
-        case .standardFemale: return "标准女声"
-        case .standardMale: return "标准男声"
-        }
-    }
+    var title: String { "标准女声" }
 
-    /// 音色页分段控件上的选项名（女声 / 男声）。
-    var pickerTitle: String {
-        switch self {
-        case .standardFemale: return "女声"
-        case .standardMale: return "男声"
-        }
-    }
+    /// 音色页上的选项名（现在只有女声，不再提供男声）。
+    var pickerTitle: String { "女声" }
 
-    var subtitle: String {
-        switch self {
-        case .standardFemale: return "离线神经网络女声，自然亲切"
-        case .standardMale: return "离线神经网络男声，低沉清晰"
-        }
-    }
+    var subtitle: String { "离线神经网络女声，自然亲切" }
 
-    var symbol: String {
-        switch self {
-        case .standardFemale: return "waveform"
-        case .standardMale: return "person.wave.2"
-        }
-    }
+    var symbol: String { "waveform" }
 
-    /// 音高倍率（系统允许范围 0.5–2.0）。
-    /// 标准女声保持原声；系统没有可用普通话男声时，标准男声由婷婷降调合成。
-    /// 按成年男女基频比（约 120 Hz : 210 Hz ≈ 0.57）取 0.58；
-    /// 0.78 仍明显偏女声，再往下接近 0.5 的系统下限会开始失真，0.58 是较低又不至于发闷的位置。
-    var pitch: Float {
-        switch self {
-        case .standardFemale: return 1.0
-        case .standardMale: return 0.58
-        }
-    }
+    /// 音高倍率：女声保持原声（不再有降调男声）。
+    var pitch: Float { 1.0 }
 
-    /// 相对 AVSpeechUtteranceDefaultSpeechRate 的倍率。两档都使用系统标准语速，不再人为加快。
-    var rate: Float {
-        switch self {
-        case .standardFemale: return 1.0
-        case .standardMale: return 1.0
-        }
-    }
+    /// 相对 AVSpeechUtteranceDefaultSpeechRate 的倍率。
+    var rate: Float { 1.0 }
 }
 
 /// 播报语速：对应音色页的 X0.8 / X1.0 / X1.2 三档，倍率作用于系统默认语速。
@@ -128,15 +88,14 @@ enum EnglishAccent: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// 为本机挑选用中文播报语音。
+/// 为本机挑选中文播报语音（现只保留女声，作为神经网络音色缺失时的系统回退）。
 ///
 /// 关键点（也是旧版「温柔女声 / 清亮女声 / 沉稳男声」听起来不对的原因）：
 /// - iOS 17 起 `speechVoices()` 会混入 Eddy、Grandma、Grandpa、Reed、Rocky、Sandy 等“趣味语音”，
 ///   按音质排序后很容易被选中，听起来像角色配音而不是正常朗读；
 /// - Siri 语音虽然出现在列表里，但系统不允许第三方 App 通过 `AVSpeechSynthesizer` 使用，
-///   请求时会被替换成别的语音（男声因此失效）；
-/// - 普通话真正开放给第三方 App 的常规语音只有婷婷（Tingting）系列，没有独立男声，
-///   所以「标准男声」在找不到可用男声时，用婷婷下沉音高合成。
+///   请求时会被替换成别的语音；
+/// - 普通话真正开放给第三方 App 的常规语音只有婷婷（Tingting）系列，因此系统回退时统一选婷婷女声。
 ///
 /// 系统语音列表枚举较慢，这里整个进程只算一次并缓存。
 enum VoiceCatalog {
@@ -144,8 +103,6 @@ enum VoiceCatalog {
         /// 可展示、可用的中文语音（排除趣味语音、Siri 语音与个人声音）。
         let available: [AVSpeechSynthesisVoice]
         let female: AVSpeechSynthesisVoice?
-        let nativeMale: AVSpeechSynthesisVoice?
-        let presets: [SpeechVoiceStyle: AVSpeechSynthesisVoice]
     }
 
     private static let resolved: Resolved = makeResolved()
@@ -159,20 +116,11 @@ enum VoiceCatalog {
         let mainland = eligible.filter { $0.language == "zh-CN" }
         let pool = mainland.isEmpty ? eligible : mainland
 
-        // 优先婷婷（Tingting）系列；没有时退回任意普通女声。
+        // 只保留女声：优先婷婷（Tingting）系列，没有时退回任意普通女声。
         let femaleCandidates = pool.filter { $0.gender != .male }
         let female = femaleCandidates.first(where: isTingting) ?? femaleCandidates.first
-        let nativeMale = pool.first { $0.gender == .male }
 
-        var presets: [SpeechVoiceStyle: AVSpeechSynthesisVoice] = [:]
-        let femaleBase = female ?? AVSpeechSynthesisVoice(language: "zh-CN") ?? pool.first
-        if let femaleBase {
-            presets[.standardFemale] = femaleBase
-            // 没有可用男声时，男声复用女声底座，再通过 pitch 下沉得到低沉音色。
-            presets[.standardMale] = nativeMale ?? femaleBase
-        }
-
-        return Resolved(available: eligible, female: femaleBase, nativeMale: nativeMale, presets: presets)
+        return Resolved(available: eligible, female: female)
     }
 
     /// 过滤掉彩蛋 / 趣味语音、个人声音以及第三方 App 无法使用的 Siri 语音。
@@ -223,47 +171,34 @@ enum VoiceCatalog {
         var map: [String: AVSpeechSynthesisVoice] = [:]
         for accent in EnglishAccent.allCases {
             let candidates = english.filter { $0.language == accent.languageIdentifier }
-            for style in SpeechVoiceStyle.allCases {
-                let desired: AVSpeechSynthesisVoiceGender = style == .standardMale ? .male : .female
-                let picked = candidates.first { $0.gender == desired }
-                    ?? AVSpeechSynthesisVoice(language: accent.languageIdentifier)
-                    ?? candidates.first
-                if let picked {
-                    map["\(accent.rawValue)|\(style.rawValue)"] = picked
-                }
+            // 英文播报只保留女声（与中文音色一致，不再提供男声）。
+            let picked = candidates.first { $0.gender == .female }
+                ?? AVSpeechSynthesisVoice(language: accent.languageIdentifier)
+                ?? candidates.first
+            if let picked {
+                map[accent.rawValue] = picked
             }
         }
         return map
     }
 
-    /// 英文播报语音（美式 / 英式 × 女声 / 男声）；找不到时回退系统英文默认语音。
+    /// 英文播报语音（美式 / 英式，女声）；找不到时回退系统英文默认语音。
     static func englishVoice(for accent: EnglishAccent, style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
-        englishCache["\(accent.rawValue)|\(style.rawValue)"]
-            ?? AVSpeechSynthesisVoice(language: accent.languageIdentifier)
+        englishCache[accent.rawValue] ?? AVSpeechSynthesisVoice(language: accent.languageIdentifier)
     }
 
     static func voice(for style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
-        resolved.presets[style]
+        resolved.female ?? AVSpeechSynthesisVoice(language: "zh-CN")
     }
 
-    /// 标准男声是否用到了系统原生的普通话男声；没有时靠下沉音高合成。
-    static var hasNativeMaleVoice: Bool {
-        resolved.nativeMale != nil
-    }
-
-    /// 实际生效的音高：原生男声不再额外压低，合成男声使用 0.58 倍音高（接近男声基频）。
+    /// 实际生效的音高：只有女声，保持原声。
     static func pitch(for style: SpeechVoiceStyle) -> Float {
-        switch style {
-        case .standardFemale:
-            return 1.0
-        case .standardMale:
-            return hasNativeMaleVoice ? 1.0 : style.pitch
-        }
+        1.0
     }
 
     /// 当前音色实际使用的发音人名称，供界面展示。
     static func voiceName(for style: SpeechVoiceStyle) -> String? {
-        resolved.presets[style]?.name
+        resolved.female?.name
     }
 
     /// 在后台提前触发语音列表缓存，避免首次打开音色页或首次播报时卡一下。

@@ -105,6 +105,9 @@ final class Interpreter: ObservableObject {
     private var engine: TranscriptionEngine?
     private var pipelineTask: Task<Void, Never>?
     private var sentenceContinuation: AsyncStream<PendingSentence>.Continuation?
+    /// 累积尚未翻译的 final 片段，合并被断句切碎的短句，提升翻译准确率。
+    private var pendingFinalText = ""
+    private var flushTask: Task<Void, Never>?
     private var controlObserver: NSObjectProtocol?
     /// 心跳任务：每分钟刷新一次实时活动与小组件的时间戳，避免长时间静音被误判为“已结束”。
     private var heartbeatTask: Task<Void, Never>?
@@ -242,6 +245,7 @@ final class Interpreter: ObservableObject {
         player.stop()
         status = .paused
         liveSource = ""
+        flushPendingFinal()
         await liveActivity.setPaused(true)
         widgets.setPhase(.paused)
     }
@@ -319,8 +323,49 @@ final class Interpreter: ObservableObject {
 
         liveSource = text
         if isFinal {
-            sentenceContinuation?.yield(PendingSentence(text: text, finalizedAt: Date()))
+            enqueueFinal(text)
         }
+    }
+
+    /// 把 final 文本并入待翻译缓冲：句末标点或足够长的句子立即翻译，短碎句等一个极短的合并窗口。
+    /// 系统断句有时会把一句完整的话切成多个 final 片段，逐段翻译会缺上下文、也不够连贯；
+    /// 合并后既能提高翻译准确率，也减少翻译请求积压带来的延迟。
+    private func enqueueFinal(_ text: String) {
+        let merged = pendingFinalText.isEmpty ? text : pendingFinalText + text
+        pendingFinalText = merged
+
+        flushTask?.cancel()
+        if Self.hasSentenceEnding(text) || merged.count >= 40 {
+            flushFinal()
+        } else {
+            flushTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                self?.flushFinal()
+            }
+        }
+    }
+
+    private func flushFinal() {
+        flushTask?.cancel()
+        flushTask = nil
+        let text = pendingFinalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingFinalText = ""
+        guard !text.isEmpty else { return }
+        sentenceContinuation?.yield(PendingSentence(text: text, finalizedAt: Date()))
+    }
+
+    /// 丢弃尚未定稿翻译的 final 片段（暂停 / 结束时调用，避免旧句残留到下一次）。
+    private func flushPendingFinal() {
+        flushTask?.cancel()
+        flushTask = nil
+        pendingFinalText = ""
+    }
+
+    /// 是否以句末标点结尾（中文 / 英文 / 日文 / 韩文通用）。
+    private static func hasSentenceEnding(_ text: String) -> Bool {
+        guard let last = text.last else { return false }
+        return "。！？.!?…；;".contains(last)
     }
 
     private func translateAndSpeak(_ sentence: PendingSentence) async {
@@ -373,6 +418,7 @@ final class Interpreter: ObservableObject {
 
     private func cleanup() async {
         stopHeartbeat()
+        flushPendingFinal()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
         capture.onStarted = nil

@@ -3,13 +3,13 @@ import UIKit
 import WidgetKit
 
 /// 主 App 侧的小组件快照发布器：写快照 + 节流刷新时间线。
-/// 每句译文都写一次，但刷新时间线最多约 1.2 秒一次，避免高密度同传时被 WidgetKit 限流。
+/// 每句译文都写一次，但刷新时间线最多约 0.6 秒一次，在跟上译文速度的同时避免被 WidgetKit 限流。
 @MainActor
 final class WidgetSnapshotPublisher {
     private var snapshot: SubtitleSnapshot
     private var lastReloadAt = Date.distantPast
     private var trailingTask: Task<Void, Never>?
-    private let minimumReloadInterval: TimeInterval = 1.2
+    private let minimumReloadInterval: TimeInterval = 0.6
     /// 本机回环桥：小组件从 127.0.0.1 读取最新快照，不依赖 App Group。
     private let bridge = WidgetSnapshotServer()
     private var activeObserver: NSObjectProtocol?
@@ -68,6 +68,10 @@ final class WidgetSnapshotPublisher {
 
     func setPhase(_ phase: SubtitleSnapshot.Phase) {
         snapshot.phase = phase
+        // 结束 / 未开始时清空字幕，避免同传结束后小组件还残留上一次的译文。
+        if phase == .finished || phase == .idle {
+            snapshot.lines = []
+        }
         snapshot.updatedAt = Date()
         persist()
         reloadNow()

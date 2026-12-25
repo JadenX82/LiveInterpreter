@@ -5,7 +5,7 @@ import Foundation
 /// 原理：自己的 AVAudioSession 用 .playback + [.mixWithOthers, .duckOthers]，
 /// 只有在本 App 真正发声（朗读译文）时，系统才会把其他 App 的音频压下去，播完自动恢复。
 ///
-/// 中文译文优先用端侧神经网络音色（`NeuralVoiceEngine`，女声 / 男声均为原生 AI 语音）离线合成，
+/// 中文译文优先用端侧神经网络音色（`NeuralVoiceEngine`，原生 AI 女声）离线合成，
 /// 再用 AVAudioPlayer 播出；英文内容、模型缺失或合成失败时回退到系统 `AVSpeechSynthesizer`。
 @MainActor
 final class SpeechPlayer: NSObject {
@@ -149,7 +149,7 @@ final class SpeechPlayer: NSObject {
                 ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
             utterance.pitchMultiplier = 1.0
         } else {
-            // 模型缺失时的中文兜底：系统女声 / 男声（无原生男声时降调）。
+            // 模型缺失时的中文兜底：系统女声。
             utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
             utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
         }
