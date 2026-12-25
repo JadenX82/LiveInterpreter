@@ -129,7 +129,7 @@ final class ConversationController: ObservableObject {
             let activeTranscriber = transcriber
             capture.onBuffer = { buffer in
                 guard !flag.get() else { return }
-                activeTranscriber?.append(buffer)
+                activeTranscriber.append(buffer)
             }
             try capture.start()
 
@@ -217,7 +217,7 @@ final class ConversationController: ObservableObject {
     // MARK: - 权限与语言包
 
     private func ensureMicrophonePermission() async throws {
-        switch AVAudioSession.sharedInstance().recordPermission {
+        switch AVAudioApplication.shared.recordPermission {
         case .granted:
             return
         case .denied:

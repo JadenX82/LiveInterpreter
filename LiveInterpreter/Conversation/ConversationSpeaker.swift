@@ -174,8 +174,8 @@ final class ConversationSpeaker: NSObject {
     }
 
     private static func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        guard let format = buffer.format as? AVAudioFormat,
-              let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength)
+        let format = buffer.format
+        guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength)
         else { return nil }
         copy.frameLength = buffer.frameLength
         let count = Int(buffer.frameLength)
@@ -193,7 +193,8 @@ final class ConversationSpeaker: NSObject {
     }
 
     private static func makeWAV(from buffers: [AVAudioPCMBuffer]) -> Data {
-        guard let first = buffers.first, let format = first.format as? AVAudioFormat else { return Data() }
+        guard let first = buffers.first else { return Data() }
+        let format = first.format
         let sampleRate = Int(format.sampleRate)
         let channels = Int(format.channelCount)
 
