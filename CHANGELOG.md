@@ -8,6 +8,8 @@
 
 这一版把界面分成「首页 / 语言 / 我的」三个底部 Tab，采用系统默认的液态玻璃（Liquid Glass）标签栏；语言设置与语言包统一收进「语言」页；「我的」页补上设备信息、版本、检测更新与关于；并修复了音色页卡顿、手机试听没有声音的问题。
 
+> 重新构建说明：当前附件为品牌更名为「耳译AI」后的重新构建包，App 主屏名称、首页与「关于」页品牌名已同步更新，界面版本号统一显示为 `V0.0.3` 形式；功能与上文一致。
+
 ## 本版亮点
 
 | 更新 | 说明 |
@@ -75,13 +77,13 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `LiveInterpreter-unsigned.ipa`（3,509,331 字节，约 3.3 MB） |
+| 文件 | `LiveInterpreter-unsigned.ipa`（3,509,347 字节，约 3.3 MB） |
 | 包标识 | `com.example.liveinterpreter`（含 `com.example.liveinterpreter.widget` 扩展） |
 | 最低系统 | iOS 27.0，arm64 |
 | 应用版本 | 展示版本 `0.0.3`（`AppReleaseVersion`），包内 `1.0 (1)` |
-| SHA-256 | `30e54fc7dc48d01bfc92fb796ff7e81f5c81970150290b320a4d7cbd8ca40d35` |
-| 源码提交 | `3e71a68cc280948379a5b09aa4df3b2d73503b25`（`main`） |
-| 构建 | Codemagic `6b2e36acb782b5d1218f04b3` · `ios-compile`（Xcode 27.3 / iOS 27.3 SDK，Release） |
+| SHA-256 | `6f5968555726beab573abf7b6d64c511a9e562cef2742cab17bfea38830dfd48` |
+| 源码提交 | `a10dd7b287865d13516c5cf15cfdc1d42b0b4e69`（`main`） |
+| 构建 | Codemagic `6b2e3d4e2fea43a531518bea` · `ios-compile`（Xcode 27.3 / iOS 27.3 SDK，Release） |
 
 ## V0.0.2 — 界面改版、日韩语与多音色
 
