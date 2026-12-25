@@ -50,11 +50,14 @@ enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 音高倍率（0.5–2.0）。标准女声保持原声；标准男声在系统没有可用男声时下沉音高。
+    /// 音高倍率（系统允许范围 0.5–2.0）。
+    /// 标准女声保持原声；系统没有可用普通话男声时，标准男声由婷婷降调合成。
+    /// 按成年男女基频比（约 120 Hz : 210 Hz ≈ 0.57）取 0.58；
+    /// 0.78 仍明显偏女声，再往下接近 0.5 的系统下限会开始失真，0.58 是较低又不至于发闷的位置。
     var pitch: Float {
         switch self {
         case .standardFemale: return 1.0
-        case .standardMale: return 0.78
+        case .standardMale: return 0.58
         }
     }
 
@@ -248,7 +251,7 @@ enum VoiceCatalog {
         resolved.nativeMale != nil
     }
 
-    /// 实际生效的音高：原生男声不再额外压低，合成男声使用 0.78 倍音高。
+    /// 实际生效的音高：原生男声不再额外压低，合成男声使用 0.58 倍音高（接近男声基频）。
     static func pitch(for style: SpeechVoiceStyle) -> Float {
         switch style {
         case .standardFemale:
