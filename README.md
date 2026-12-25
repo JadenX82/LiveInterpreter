@@ -2,7 +2,7 @@
 
 iOS 27 only。系统音频（其他 App）→ 本地英语 / 日语 / 韩语转写 → 本地翻译为简体中文 → 译文进 AirPods 并压低原声 → 灵动岛做控制台。
 
-> 说明：这个工程按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit）编写，由 Codemagic（Xcode 27.3 / iOS 27.3 SDK）以 Release 配置构建，v0.0.1 与 v0.0.2 未签名包已发布在 GitHub Releases；v0.0.1 已在 iPhone 真机运行验证。
+> 说明：这个工程按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit）编写，由 Codemagic（Xcode 27.3 / iOS 27.3 SDK）以 Release 配置构建，v0.0.1 至 v0.0.3 未签名包已发布在 GitHub Releases；v0.0.1 已在 iPhone 真机运行验证。
 >
 > 更新日志见 [CHANGELOG.md](CHANGELOG.md)，安装包与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
 
@@ -19,7 +19,7 @@ open LiveInterpreter.xcodeproj
 2. 把 `project.yml` 里的 bundle id 改成你自己的：`com.example.liveinterpreter` 与 `com.example.liveinterpreter.widget`（后者必须是前者的子域），重新 `xcodegen generate`。
 3. 选 iPhone 真机（iOS 27）。灵动岛需要 iPhone 14 Pro 及以上；其他机型自动退化为锁屏卡片。
 
-第一次使用流程：首页选源语言（英语 / 日语 / 韩语）→ 点 **准备 XX → 中文 语言包** → 允许语音识别 → **开始同传** → 系统共享面板里选 **整个屏幕** → 切到 YouTube / QQ 音乐 / 播客试听。播报音色可在首页「播报音色」里切换与试听。
+第一次使用流程：到「语言」Tab 选源语言（英语 / 日语 / 韩语）并点该语言包右侧的 **下载** → 回到「首页」点 **开始同传** → 允许语音识别 → 系统共享面板里选 **整个屏幕** → 切到 YouTube / QQ 音乐 / 播客试听。播报音色可在首页「播报音色」里切换与试听。
 
 ## 没有 Mac 怎么编译（GitHub Actions）
 
@@ -56,12 +56,18 @@ git push -u origin main
 | 灵动岛 / 锁屏 UI | `LiveInterpreterWidget/TranslationLiveActivity.swift` | 紧凑=图标+末尾 5 字；展开=原文与译文两行+暂停/结束；锁屏=3 行；标题随源语言变化 |
 | 悬浮按钮 | `Shared/InterpreterIntents.swift` | 三个 `LiveActivityIntent`，`NotificationCenter` 通知主 App；不打开 App |
 | 编排 | `App/Interpreter.swift` | 采集→转写→翻译→播报、暂停/继续/结束、错误收敛 |
-| 延迟诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 每句记 4 个时间点（定稿 / 译文 / 开始播报 / 播完），首页可看最近 20 句与丢句数，支持导出 CSV |
-| 首页 | `App/HomeView.swift` | 卡片式首页：状态、开始/暂停/继续/结束、语言切换与语言包下载（`.translationTask` + `prepareTranslation()`）、音色入口、字幕列表、诊断入口 |
-| 音色 | `App/VoicePickerView.swift`、`Speech/VoiceOptions.swift` | 4 个预设（标准女声 / 温柔女声 / 清亮女声 / 沉稳男声），支持试听；列出本机中文语音与质量 |
+| 底部导航 | `App/RootView.swift` | 系统默认 Liquid Glass `TabView`：首页 / 语言 / 我的；`Interpreter` 放在根视图，切换 Tab 时同传与字幕不中断 |
+| 首页 | `App/HomeView.swift` | 卡片式首页：状态、开始/暂停/继续/结束、音色入口、实时字幕（最新 8 句）、诊断入口 |
+| 语言页 | `App/LanguageView.swift` | 源语言切换（运行中锁定）；每个语言的翻译语言包状态（已安装 / 尚未下载 / 不支持）与独立下载按钮（`.translationTask` + `prepareTranslation()`）；列表由 `SourceLanguage.allCases` 驱动，后续新增语言自动出现 |
+| 我的 | `App/ProfileView.swift` | 品牌卡、支持的设备、系统要求、当前设备、当前版本、检测更新、关于、延迟诊断入口 |
+| 检测更新 | `App/UpdateChecker.swift` | 读取 GitHub `releases/latest`，与 `AppReleaseVersion` 做语义版本比较；有新版本弹窗提示并跳转发布页 |
+| 关于 | `App/AboutView.swift` | 简介、设备与系统要求、隐私说明、GitHub 仓库 / 发布页 / 问题反馈链接、致谢 |
+| 应用信息 | `App/AppInfo.swift`、`project.yml` | 应用内展示与更新检测使用 `AppReleaseVersion`（当前 `0.0.3`）；`CFBundleShortVersionString` 按约定保持 `1.0` |
+| 延迟诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 每句记 4 个时间点（定稿 / 译文 / 开始播报 / 播完），可看最近 20 句与丢句数，支持导出 CSV；入口在「我的」与首页工具栏 |
+| 音色 | `App/VoicePickerView.swift`、`Speech/VoiceOptions.swift` | 4 个预设（标准女声 / 温柔女声 / 清亮女声 / 沉稳男声）；系统语音列表与预设映射进程内缓存 + 后台预热；试听时激活 `.playback` 会话（静音档也出声），同传进行中试听暂不可用 |
 | App 图标 | `Assets.xcassets/AppIcon.appiconset` | 1024×1024，白色线描耳朵、声波与译文气泡；浅色（青绿→靛蓝渐变）、深色（午夜蓝黑底 + 柔光）、着色（黑白）三套 |
 
-配置项（`project.yml` 生成进 Info.plist）：`UIBackgroundModes = [audio, screen-capture]`、`NSSupportsLiveActivities = YES`、`NSScreenCaptureUsageDescription`、`NSSpeechRecognitionUsageDescription`。
+配置项（`project.yml` 生成进 Info.plist）：`UIBackgroundModes = [audio, screen-capture]`、`NSSupportsLiveActivities = YES`、`NSScreenCaptureUsageDescription`、`NSSpeechRecognitionUsageDescription`、`AppReleaseVersion = 0.0.3`。
 
 ## 这个骨架刻意没做的
 
@@ -70,6 +76,7 @@ git push -u origin main
 - **锁屏隐藏译文开关**：现在译文会直接上锁屏，旁边的人能看到。上线前应加设置项。
 - **采集流被 duck 后的 AGC**：如果实测发现 duck 把送给 ASR 的 PCM 也一起压低了，需要在 `SystemAudioCapture` 输出前加自动增益。
 - **横屏紧凑宽度**：没读 `isDynamicIslandLimitedInWidth`，横屏时 compact 文案可能被挤。
+- **应用内下载安装**：未签名包需要自行重签，检测到新版本后只跳转 GitHub Releases 下载页。
 - 云端译校、术语表、SRT 导出、场记。
 
 ## 首次编译已踩过的坑（已修复）
