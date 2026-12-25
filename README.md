@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/平台-iOS%2027%2B-0E8B8C?style=flat-square" alt="iOS 27+">
-  <img src="https://img.shields.io/badge/版本-V0.1.2-4B50E6?style=flat-square" alt="V0.1.2">
+  <img src="https://img.shields.io/badge/版本-V0.1.3-4B50E6?style=flat-square" alt="V0.1.3">
   <img src="https://img.shields.io/badge/处理-全程端侧-1F2937?style=flat-square" alt="On-device">
   <img src="https://img.shields.io/badge/构建-Codemagic-05C3DD?style=flat-square" alt="Codemagic">
 </p>
@@ -25,7 +25,7 @@
 - **系统音频采集**：iOS 27 的 `SCContentSharingPicker` + `SCStream`，直接采集其他 App 正在播放的声音，不录麦克风、不用 Broadcast 扩展。
 - **端侧转写与翻译**：`SpeechAnalyzer` 流式转写 + Apple Translation 本地翻译，音频与文字不离开设备，无账号、无 API 费用。
 - **多源语言**：英语 / 日语 / 韩语 → 简体中文；语言包在「语言」页按需下载，可提前准备。
-- **音色与语速设置**：女声 / 男声两档、播报语速 X0.8 / X1.0 / X1.2、英文播报口音 美式 / 英式，支持试听；女声使用本机普通话女声（婷婷，优先增强 / 高级），男声由同一语音降低音高合成（系统未开放普通话男声）。播报时压低原声（`.duckOthers`），播完自动恢复。
+- **音色与语速设置**：女声 / 男声两档、播报语速 X0.8 / X1.0 / X1.2、英文播报口音 美式 / 英式，支持试听；女声使用本机普通话女声（婷婷，优先增强 / 高级），男声由同一语音按男声基频降调（0.58 倍音高）合成（系统未开放普通话男声）。播报时压低原声（`.duckOthers`），播完自动恢复。
 - **桌面实时字幕小组件**：小 / 中 / 大三种尺寸，显示最新原文与译文；右上角圆点标示状态（**未开始灰 / 同传中绿 / 已暂停红**）；**浅色、深色模式自动适配**，背景使用品牌渐变。
 - **灵动岛 & 锁屏**：紧凑区显示译文片段，展开态显示原文 / 译文并提供暂停、继续、结束按钮。
 - **延迟诊断**：每句记录「定稿 → 译文 → 开始播报 → 播完」四个时间点，支持查看与导出 CSV。
@@ -110,7 +110,7 @@ LiveInterpreter/
 | 实时活动 | `LiveInterpreterWidget/TranslationLiveActivity.swift`、`LiveActivity/LiveActivityController.swift` | 灵动岛展开态、紧凑态、最小态与锁屏卡片；状态含当前句、最近 4 句与时间戳；按钮通过 `LiveActivityIntent` + `NotificationCenter` 通知主 App |
 | 导航 | `App/RootView.swift` | 系统默认 Liquid Glass `TabView`：首页 / 语言 / 我的；`Interpreter` 放在根视图，切 Tab 不中断同传 |
 | 页面 | `App/HomeView.swift`、`App/LanguageView.swift`、`App/ProfileView.swift`、`App/AboutView.swift` | 首页（状态、控制、音色、字幕）；语言页（源语言 + 语言包状态与下载）；我的（设备与版本、检测更新、关于、诊断）；关于 |
-| 更新检测 | `App/UpdateChecker.swift`、`App/AppInfo.swift` | 读取 `releases/latest`，语义比较版本；展示用 `AppReleaseVersion`（当前 `0.1.2`） |
+| 更新检测 | `App/UpdateChecker.swift`、`App/AppInfo.swift` | 读取 `releases/latest`，语义比较版本；展示用 `AppReleaseVersion`（当前 `0.1.3`） |
 | 诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 最近 20 句的四段时间戳、丢句计数、CSV 导出 |
 
 ## 从源码构建
@@ -140,8 +140,9 @@ open LiveInterpreter.xcodeproj
 
 ## 版本记录
 
-当前版本 **V0.1.2**，完整记录见 [CHANGELOG.md](CHANGELOG.md)：
+当前版本 **V0.1.3**，完整记录见 [CHANGELOG.md](CHANGELOG.md)：
 
+- **V0.1.3** — 男声合成音高由 0.78 下调至 0.58，减少女声感
 - **V0.1.2** — 音色页改版为「音色与语速」：女声 / 男声、三档播报语速、英文播报口音（美式 / 英式）
 - **V0.1.1** — 音色精简为标准女声 / 标准男声、小组件状态与字幕改由实时活动同步、状态圆点灰 / 绿 / 红、60 秒心跳
 - **V0.1.0** — 桌面实时字幕小组件（浅色 / 深色）、播报状态与采集竞态修复、工程与文档整理
