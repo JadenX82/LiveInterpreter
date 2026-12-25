@@ -15,9 +15,9 @@ struct DiagnosticsView: View {
                 }
                 ForEach(diagnostics.traces) { trace in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(trace.chinese)
+                        Text(trace.translation)
                             .font(.subheadline)
-                        Text(trace.english)
+                        Text(trace.source)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

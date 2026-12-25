@@ -6,34 +6,34 @@ import Foundation
 final class LiveActivityController {
     private var activity: Activity<TranslationActivityAttributes>?
     private var isPaused = false
-    private var english = ""
-    private var chinese = ""
+    private var source = ""
+    private var translation = ""
     private var startedAt = Date()
 
     private func makeState() -> TranslationActivityAttributes.ContentState {
         TranslationActivityAttributes.ContentState(
             isPaused: isPaused,
-            english: english,
-            chinese: chinese,
+            source: source,
+            translation: translation,
             startedAt: startedAt
         )
     }
 
     /// 开始新活动；顺手清掉上次残留的（App 被杀后活动可能还挂着）。
-    func start() async {
+    func start(sourceLanguage: String) async {
         for stale in Activity<TranslationActivityAttributes>.activities {
             await stale.end(nil, dismissalPolicy: .immediate)
         }
         activity = nil
         isPaused = false
-        english = ""
-        chinese = ""
+        source = ""
+        translation = ""
         startedAt = Date()
 
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
         let attributes = TranslationActivityAttributes(
-            sourceLanguage: "en",
+            sourceLanguage: sourceLanguage,
             targetLanguage: "zh-Hans"
         )
         let content = ActivityContent(state: makeState(), staleDate: nil)
@@ -45,9 +45,9 @@ final class LiveActivityController {
         }
     }
 
-    func update(english: String, chinese: String) async {
-        self.english = english
-        self.chinese = chinese
+    func update(source: String, translation: String) async {
+        self.source = source
+        self.translation = translation
         guard let activity else { return }
         await activity.update(ActivityContent(state: makeState(), staleDate: nil))
     }

@@ -6,17 +6,17 @@ import Translation
 
 enum InterpreterError: LocalizedError {
     case speechNotAuthorized
-    case translationNotInstalled
-    case translationUnsupported
+    case translationNotInstalled(SourceLanguage)
+    case translationUnsupported(SourceLanguage)
 
     var errorDescription: String? {
         switch self {
         case .speechNotAuthorized:
             return "未获得语音识别权限，请到系统设置里允许“耳译”使用语音识别。"
-        case .translationNotInstalled:
-            return "英→中翻译语言包尚未安装，请先在首页点“下载 / 准备英→中语言包”。"
-        case .translationUnsupported:
-            return "当前系统不支持英语到简体中文的翻译。"
+        case .translationNotInstalled(let language):
+            return "\(language.pairTitle) 语言包尚未安装，请先在首页点“准备 \(language.pairTitle) 语言包”。"
+        case .translationUnsupported(let language):
+            return "当前系统不支持\(language.pairTitle)的翻译。"
         }
     }
 }
@@ -34,12 +34,12 @@ final class Interpreter: ObservableObject {
 
     struct Line: Identifiable, Equatable {
         let id = UUID()
-        let english: String
-        let chinese: String
+        let source: String
+        let translation: String
 
-        init(english: String, chinese: String) {
-            self.english = english
-            self.chinese = chinese
+        init(source: String, translation: String) {
+            self.source = source
+            self.translation = translation
         }
     }
 
@@ -49,17 +49,37 @@ final class Interpreter: ObservableObject {
         let finalizedAt: Date
     }
 
+    private static let sourceLanguageKey = "interpreter.sourceLanguage"
+    private static let voiceStyleKey = "interpreter.voiceStyle"
+
     @Published private(set) var status: Status = .idle
     @Published private(set) var lines: [Line] = []
-    @Published private(set) var liveEnglish = ""
+    @Published private(set) var liveSource = ""
     @Published var errorMessage: String?
 
+    /// 源语言：英语 / 日语 / 韩语，译文固定为简体中文。切换后持久化。
+    @Published var sourceLanguage: SourceLanguage {
+        didSet {
+            guard sourceLanguage != oldValue else { return }
+            UserDefaults.standard.set(sourceLanguage.rawValue, forKey: Self.sourceLanguageKey)
+        }
+    }
+
+    /// 译文播报音色。切换后保存并立即作用于后续播报。
+    @Published var voiceStyle: SpeechVoiceStyle {
+        didSet {
+            guard voiceStyle != oldValue else { return }
+            UserDefaults.standard.set(voiceStyle.rawValue, forKey: Self.voiceStyleKey)
+            player.style = voiceStyle
+        }
+    }
+
     private let capture = SystemAudioCapture()
-    private let translator = TranslationEngine()
     private let player = SpeechPlayer()
     private let liveActivity = LiveActivityController()
     let diagnostics = DiagnosticsStore()
 
+    private var translator: TranslationEngine?
     private var engine: TranscriptionEngine?
     private var pipelineTask: Task<Void, Never>?
     private var sentenceContinuation: AsyncStream<PendingSentence>.Continuation?
@@ -75,6 +95,15 @@ final class Interpreter: ObservableObject {
     }
 
     init() {
+        let savedLanguage = UserDefaults.standard.string(forKey: Self.sourceLanguageKey)
+            .flatMap(SourceLanguage.init(rawValue:)) ?? .english
+        let savedVoice = UserDefaults.standard.string(forKey: Self.voiceStyleKey)
+            .flatMap(SpeechVoiceStyle.init(rawValue:)) ?? .standardFemale
+
+        self.sourceLanguage = savedLanguage
+        self.voiceStyle = savedVoice
+        self.player.style = savedVoice
+
         player.onStart = { [weak self] id in
             self?.diagnostics.markSpoken(id)
         }
@@ -112,13 +141,14 @@ final class Interpreter: ObservableObject {
         guard !isBusy else { return }
         status = .preparing
         errorMessage = nil
-        liveEnglish = ""
+        liveSource = ""
 
+        let language = sourceLanguage
         do {
             try await ensureSpeechAuthorization()
-            try await ensureTranslationAvailable()
+            try await ensureTranslationAvailable(for: language)
 
-            let transcription = try await TranscriptionEngine.makeEnglish()
+            let transcription = try await TranscriptionEngine.make(source: language)
             transcription.onResult = { [weak self] text, isFinal in
                 Task { @MainActor [weak self] in
                     self?.handleTranscript(text, isFinal: isFinal)
@@ -126,6 +156,7 @@ final class Interpreter: ObservableObject {
             }
             try await transcription.prepare()
             engine = transcription
+            translator = TranslationEngine(source: language)
 
             // 已定稿的句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
             let (stream, continuation) = AsyncStream.makeStream(of: PendingSentence.self)
@@ -185,7 +216,7 @@ final class Interpreter: ObservableObject {
     private func captureDidStart() async {
         guard status == .preparing else { return }
         status = .listening
-        await liveActivity.start()
+        await liveActivity.start(sourceLanguage: sourceLanguage.rawValue)
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -205,40 +236,40 @@ final class Interpreter: ObservableObject {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
-        liveEnglish = text
+        liveSource = text
         if isFinal {
             sentenceContinuation?.yield(PendingSentence(text: text, finalizedAt: Date()))
         }
     }
 
     private func translateAndSpeak(_ sentence: PendingSentence) async {
-        guard status == .listening else {
+        guard status == .listening, let translator else {
             diagnostics.noteDrop()
             return
         }
         do {
-            let chinese = try await translator.translate(sentence.text)
-            guard !chinese.isEmpty, status == .listening else {
+            let translation = try await translator.translate(sentence.text)
+            guard !translation.isEmpty, status == .listening else {
                 diagnostics.noteDrop()
                 return
             }
 
             let translatedAt = Date()
-            lines.append(Line(english: sentence.text, chinese: chinese))
+            lines.append(Line(source: sentence.text, translation: translation))
             if lines.count > 60 {
                 lines.removeFirst(lines.count - 60)
             }
 
             let traceID = diagnostics.record(
-                english: sentence.text,
-                chinese: chinese,
+                source: sentence.text,
+                translation: translation,
                 finalizedAt: sentence.finalizedAt,
                 translatedAt: translatedAt
             )
 
             // 按句更新实时活动：每 2–4 秒一次，不做逐字刷新。
-            await liveActivity.update(english: sentence.text, chinese: chinese)
-            player.speak(chinese, id: traceID)
+            await liveActivity.update(source: sentence.text, translation: translation)
+            player.speak(translation, id: traceID)
         } catch {
             diagnostics.noteDrop()
             errorMessage = "翻译失败：\(error.localizedDescription)"
@@ -273,12 +304,13 @@ final class Interpreter: ObservableObject {
 
         await engine?.finish()
         engine = nil
+        translator = nil
 
         player.stop()
         player.deactivateSession()
         await liveActivity.end()
 
-        liveEnglish = ""
+        liveSource = ""
     }
 
     // MARK: - 前置检查
@@ -296,17 +328,17 @@ final class Interpreter: ObservableObject {
         }
     }
 
-    private func ensureTranslationAvailable() async throws {
-        let status = await LanguageAvailability().status(from: TranslationPair.source, to: TranslationPair.target)
+    private func ensureTranslationAvailable(for language: SourceLanguage) async throws {
+        let status = await LanguageAvailability().status(from: language.translationLanguage, to: TranslationPair.target)
         switch status {
         case .installed:
             return
         case .supported:
-            throw InterpreterError.translationNotInstalled
+            throw InterpreterError.translationNotInstalled(language)
         case .unsupported:
-            throw InterpreterError.translationUnsupported
+            throw InterpreterError.translationUnsupported(language)
         @unknown default:
-            throw InterpreterError.translationUnsupported
+            throw InterpreterError.translationUnsupported(language)
         }
     }
 }

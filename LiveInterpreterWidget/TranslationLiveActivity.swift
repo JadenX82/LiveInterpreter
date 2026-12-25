@@ -15,7 +15,7 @@ struct TranslationLiveActivity: Widget {
                         Circle()
                             .fill(context.state.isPaused ? .orange : .green)
                             .frame(width: 8, height: 8)
-                        Text("英语 → 中文")
+                        Text("\(context.attributes.sourceDisplayName) → 中文")
                             .font(.caption2.weight(.semibold))
                     }
                 }
@@ -28,11 +28,11 @@ struct TranslationLiveActivity: Widget {
 
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(context.state.english.isEmpty ? "正在聆听…" : context.state.english)
+                        Text(context.state.source.isEmpty ? "正在聆听…" : context.state.source)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                        Text(context.state.chinese.isEmpty ? "…" : context.state.chinese)
+                        Text(context.state.translation.isEmpty ? "…" : context.state.translation)
                             .font(.footnote.weight(.semibold))
                             .lineLimit(2)
                     }
@@ -64,7 +64,7 @@ struct TranslationLiveActivity: Widget {
                 Image(systemName: context.state.isPaused ? "pause.fill" : "waveform")
                     .foregroundStyle(.white)
             } compactTrailing: {
-                Text(compactText(context.state.chinese))
+                Text(compactText(context.state.translation))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -97,12 +97,12 @@ private struct LockScreenView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text(context.state.english.isEmpty ? "等待声音…" : context.state.english)
+            Text(context.state.source.isEmpty ? "等待声音…" : context.state.source)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
-            Text(context.state.chinese.isEmpty ? "…" : context.state.chinese)
+            Text(context.state.translation.isEmpty ? "…" : context.state.translation)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(3)
 

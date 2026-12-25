@@ -21,6 +21,9 @@ final class SpeechPlayer: NSObject {
     private var currentID: UUID?
     private var isBusy = false
 
+    /// 当前播报音色（由 Interpreter 根据用户选择设置）。
+    var style: SpeechVoiceStyle = .standardFemale
+
     /// 待播队列上限：超过就丢最旧的，避免译文越积越晚。
     private let maxPending = 2
 
@@ -72,9 +75,10 @@ final class SpeechPlayer: NSObject {
         isBusy = true
 
         let utterance = AVSpeechUtterance(string: item.text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        // TODO: 按原句时长估算语速，做真正的“语速自适应”。骨架先固定 1.12x。
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.12
+        utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        // 音色预设决定音高与语速；真正的“按原句时长自适应语速”留作后续优化。
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * style.rate
+        utterance.pitchMultiplier = style.pitch
         utterance.preUtteranceDelay = 0
         utterance.postUtteranceDelay = 0.05
         synthesizer.speak(utterance)

@@ -6,8 +6,8 @@ import Foundation
 final class DiagnosticsStore: ObservableObject {
     struct Trace: Identifiable {
         let id: UUID
-        let english: String
-        let chinese: String
+        let source: String
+        let translation: String
         let finalizedAt: Date
         var translatedAt: Date?
         var spokenAt: Date?
@@ -35,11 +35,11 @@ final class DiagnosticsStore: ObservableObject {
     @Published private(set) var droppedCount = 0
 
     @discardableResult
-    func record(english: String, chinese: String, finalizedAt: Date, translatedAt: Date) -> UUID {
+    func record(source: String, translation: String, finalizedAt: Date, translatedAt: Date) -> UUID {
         let trace = Trace(
             id: UUID(),
-            english: english,
-            chinese: chinese,
+            source: source,
+            translation: translation,
             finalizedAt: finalizedAt,
             translatedAt: translatedAt
         )
@@ -79,12 +79,12 @@ final class DiagnosticsStore: ObservableObject {
     }
 
     func exportCSV() -> String {
-        var rows = ["序号,英文,中文,定稿到译文返回(ms),定稿到开始播报(ms),播报时长(ms),是否丢弃"]
+        var rows = ["序号,原文,译文,定稿到译文返回(ms),定稿到开始播报(ms),播报时长(ms),是否丢弃"]
         for (index, trace) in traces.enumerated() {
             let fields: [String] = [
                 "\(index + 1)",
-                trace.english,
-                trace.chinese,
+                trace.source,
+                trace.translation,
                 Self.format(trace.toTranslationMs),
                 Self.format(trace.toSpeechMs),
                 Self.format(trace.speechDurationMs),

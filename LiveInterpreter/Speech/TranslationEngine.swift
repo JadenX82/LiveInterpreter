@@ -2,20 +2,24 @@ import Foundation
 import Translation
 
 enum TranslationPair {
-    static let source = Locale.Language(identifier: "en")
+    /// 译文固定为简体中文。
     static let target = Locale.Language(identifier: "zh-Hans")
+
+    static func source(_ language: SourceLanguage) -> Locale.Language {
+        language.translationLanguage
+    }
 }
 
 enum TranslationEngineError: LocalizedError {
-    case notInstalled
-    case unsupported
+    case notInstalled(SourceLanguage)
+    case unsupported(SourceLanguage)
 
     var errorDescription: String? {
         switch self {
-        case .notInstalled:
-            return "翻译语言包尚未安装，请先在首页点“下载 / 准备英→中语言包”。"
-        case .unsupported:
-            return "当前系统不支持英语到简体中文的翻译。"
+        case .notInstalled(let language):
+            return "\(language.pairTitle) 语言包尚未安装，请先在首页点“准备语言包”。"
+        case .unsupported(let language):
+            return "当前系统不支持\(language.pairTitle)的翻译。"
         }
     }
 }
@@ -26,9 +30,9 @@ enum TranslationEngineError: LocalizedError {
 final class TranslationEngine {
     private let session: TranslationSession
 
-    init() {
+    init(source: SourceLanguage) {
         session = TranslationSession(
-            installedSource: TranslationPair.source,
+            installedSource: source.translationLanguage,
             target: TranslationPair.target,
             preferredStrategy: .lowLatency
         )
