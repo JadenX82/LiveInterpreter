@@ -9,9 +9,13 @@ final class WidgetSnapshotPublisher {
     private var lastReloadAt = Date.distantPast
     private var trailingTask: Task<Void, Never>?
     private let minimumReloadInterval: TimeInterval = 1.2
+    /// 本机回环桥：小组件从 127.0.0.1 读取最新快照，不依赖 App Group。
+    private let bridge = WidgetSnapshotServer()
 
     init() {
         snapshot = SubtitleSnapshotStore.load()
+        bridge.start()
+        bridge.update(snapshot)
     }
 
     /// 新一次同传开始：清空上一次的字幕。
@@ -52,6 +56,7 @@ final class WidgetSnapshotPublisher {
 
     private func persist() {
         SubtitleSnapshotStore.save(snapshot)
+        bridge.update(snapshot)
     }
 
     private func reloadNow() {

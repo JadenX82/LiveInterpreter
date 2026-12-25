@@ -1,4 +1,4 @@
-import ActivityKit
+import Foundation
 import SwiftUI
 import WidgetKit
 
@@ -27,71 +27,87 @@ struct SubtitleProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (SubtitleEntry) -> Void) {
-        let snapshot: SubtitleSnapshot = context.isPreview ? .preview : Self.currentSnapshot()
-        completion(SubtitleEntry(date: Date(), snapshot: snapshot))
+        if context.isPreview {
+            completion(SubtitleEntry(date: Date(), snapshot: .preview))
+            return
+        }
+        Task {
+            let snapshot = await Self.currentSnapshot()
+            completion(SubtitleEntry(date: Date(), snapshot: snapshot))
+        }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SubtitleEntry>) -> Void) {
-        let snapshot = Self.currentSnapshot()
-        let entry = SubtitleEntry(date: Date(), snapshot: snapshot)
-        let policy: TimelineReloadPolicy
-        switch snapshot.phase {
-        case .running, .paused:
-            // 同传进行中：App 会按句刷新；这里再加一层 60 秒兜底轮询，
-            // 既能跟上心跳，也能在 App 失联后自动回到「已结束」。
-            policy = .after(Date().addingTimeInterval(60))
-        case .finished, .idle:
-            policy = .never
+        Task {
+            let snapshot = await Self.currentSnapshot()
+            let entry = SubtitleEntry(date: Date(), snapshot: snapshot)
+            let policy: TimelineReloadPolicy
+            switch snapshot.phase {
+            case .running, .paused:
+                // 同传进行中：App 会按句刷新时间线；这里再加一层 60 秒兜底轮询，
+                // 既跟上心跳，也能在 App 失联后自动回到「已结束」。
+                policy = .after(Date().addingTimeInterval(60))
+            case .finished, .idle:
+                policy = .never
+            }
+            completion(Timeline(entries: [entry], policy: policy))
         }
-        completion(Timeline(entries: [entry], policy: policy))
     }
 
     /// 小组件展示用的快照，优先级：
-    /// 1. 正在进行的实时活动（ActivityKit 由系统跨进程同步，不依赖 App Group，
-    ///    免费证书重签导致 App Group 不可用时也能拿到「同传中 / 已暂停」与最新字幕）；
-    /// 2. App Group 共享快照（同传结束后的「已结束」与上次字幕保留靠它）。
-    static func currentSnapshot() -> SubtitleSnapshot {
-        if let live = liveActivitySnapshot() {
-            return live
+    /// 1. 主 App 的本机回环桥（实时状态 + 最近 4 句；不依赖 App Group，
+    ///    也不依赖 ActivityKit；Widget 扩展里无法访问 `Activity.activities`）；
+    /// 2. App Group 共享快照（付费账号签名时可用）；
+    /// 3. 小组件自己沙箱内缓存的最近一次快照（主 App 不可达时延续显示）。
+    static func currentSnapshot() async -> SubtitleSnapshot {
+        if let live = await fetchBridgeSnapshot() {
+            SubtitleSnapshotStore.saveLocalCache(live)
+            return normalize(live)
         }
-        var snapshot = SubtitleSnapshotStore.load()
-        // 主 App 被杀或崩溃后，快照可能残留 running；超过 3 分钟没有更新就按已结束展示。
-        if snapshot.phase == .running, Date().timeIntervalSince(snapshot.updatedAt) > 180 {
-            snapshot.phase = .finished
+        let shared = SubtitleSnapshotStore.load()
+        if shared.updatedAt > .distantPast {
+            return normalize(shared)
         }
-        return snapshot
+        if let cached = SubtitleSnapshotStore.loadLocalCache() {
+            return normalize(cached)
+        }
+        return .empty
     }
 
-    /// 从活跃的实时活动构造快照；没有活动、或活动超过 3 分钟没有心跳时返回 nil。
-    private static func liveActivitySnapshot() -> SubtitleSnapshot? {
-        let active = Activity<TranslationActivityAttributes>.activities.filter { activity in
-            switch activity.activityState {
-            case .active, .stale:
-                return true
-            case .ended, .dismissed:
-                return false
-            @unknown default:
-                return false
+    /// 超过 3 分钟没有心跳（主 App 被杀 / 崩溃 / 被挂起）时，把进行中或暂停中的会话按已结束展示。
+    private static func normalize(_ snapshot: SubtitleSnapshot) -> SubtitleSnapshot {
+        var result = snapshot
+        if result.phase == .running || result.phase == .paused {
+            if Date().timeIntervalSince(result.updatedAt) > 180 {
+                result.phase = .finished
             }
         }
-        guard let activity = active.max(by: { $0.content.state.startedAt < $1.content.state.startedAt }) else {
+        return result
+    }
+
+    /// 从主 App 的本机回环桥读取最新快照；超时（约 1.2 秒）或失败返回 nil。
+    private static func fetchBridgeSnapshot() async -> SubtitleSnapshot? {
+        var request = URLRequest(url: SubtitleBridge.url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 1.2
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 1.2
+        configuration.timeoutIntervalForResource = 1.5
+        configuration.waitsForConnectivity = false
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(SubtitleSnapshot.self, from: data)
+        } catch {
             return nil
         }
-        let state = activity.content.state
-        // App 被杀后实时活动可能仍在系统里挂着；心跳停止超过 3 分钟就不再采信。
-        guard Date().timeIntervalSince(state.updatedAt) <= 180 else { return nil }
-
-        var lines = state.history
-        if lines.isEmpty, !state.translation.isEmpty {
-            lines = [SubtitleLine(source: state.source, translation: state.translation)]
-        }
-        let language = SourceLanguage(rawValue: activity.attributes.sourceLanguage)?.displayName ?? "英语"
-        return SubtitleSnapshot(
-            phase: state.isPaused ? .paused : .running,
-            sourceLanguage: language,
-            lines: lines,
-            updatedAt: state.updatedAt
-        )
     }
 }
 

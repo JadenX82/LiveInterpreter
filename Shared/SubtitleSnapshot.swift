@@ -67,4 +67,22 @@ enum SubtitleSnapshotStore {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults.set(data, forKey: storageKey)
     }
+
+    // MARK: - 小组件扩展自己的本地缓存（不依赖 App Group）
+
+    private static let localCacheKey = "widget.localSnapshot.v1"
+
+    /// 小组件成功读到最新快照后，顺手存进扩展自己沙箱的 UserDefaults；
+    /// 主 App 不可达（回环桥超时 / App 被系统挂起）时用它延续显示，并按心跳时间判断是否已结束。
+    static func loadLocalCache() -> SubtitleSnapshot? {
+        guard let data = UserDefaults.standard.data(forKey: localCacheKey),
+              let snapshot = try? JSONDecoder().decode(SubtitleSnapshot.self, from: data)
+        else { return nil }
+        return snapshot
+    }
+
+    static func saveLocalCache(_ snapshot: SubtitleSnapshot) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        UserDefaults.standard.set(data, forKey: localCacheKey)
+    }
 }
