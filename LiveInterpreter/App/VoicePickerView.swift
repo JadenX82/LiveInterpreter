@@ -9,6 +9,7 @@ struct VoicePickerView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var preview = VoicePreviewPlayer()
     @State private var voices: [AVSpeechSynthesisVoice] = []
+    @State private var didLoadVoices = false
 
     private let sample = "这是耳译的试听示例，原声会被压低，译文按句播放。"
 
@@ -33,13 +34,17 @@ struct VoicePickerView: View {
                 }
 
                 Section("本机可用的中文语音") {
-                    if voices.isEmpty {
+                    if !didLoadVoices {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text("正在读取本机语音…")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if voices.isEmpty {
+                        Text("未找到中文语音，请先在系统设置中安装中文语音。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     } else {
                         ForEach(voices, id: \.identifier) { voice in
                             HStack {
@@ -78,9 +83,9 @@ struct VoicePickerView: View {
                 }
             }
             .task {
-                if voices.isEmpty {
-                    voices = VoiceCatalog.chineseVoices()
-                }
+                guard !didLoadVoices else { return }
+                voices = VoiceCatalog.chineseVoices()
+                didLoadVoices = true
             }
             .onDisappear {
                 preview.stop()
