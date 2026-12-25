@@ -15,8 +15,8 @@ struct HomeView: View {
                         if let message = interpreter.errorMessage {
                             errorBanner(message)
                         }
-                        controlCard
                         voiceCard
+                        controlCard
                         subtitleCard
                         hintFooter
                     }

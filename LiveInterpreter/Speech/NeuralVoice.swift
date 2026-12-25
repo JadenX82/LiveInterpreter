@@ -61,7 +61,7 @@ final class NeuralVoiceEngine {
     // MARK: - 合成
 
     /// 在后台合成一段中文语音，完成后在主线程回调 WAV 数据（单声道 16 位 PCM，可直接交给 AVAudioPlayer）。
-    /// `speed` 为语速倍率（X0.8 = 0.8，X1.0 = 1.0，X1.2 = 1.2）。
+    /// `speed` 为语速倍率（X0.8 = 0.8，X1.0 = 1.0，X1.2 = 1.2，X1.25 = 1.25）。
     func synthesize(
         text: String,
         style: SpeechVoiceStyle,

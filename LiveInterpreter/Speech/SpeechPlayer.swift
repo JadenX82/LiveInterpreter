@@ -29,10 +29,15 @@ final class SpeechPlayer: NSObject {
     private var neuralToken = 0
     private var isBusy = false
 
+    /// 音频会话是否处于激活状态。画中画 / 后台场景下，视频 App 会抢占会话并触发系统中断，
+    /// 这里只信自己维护的标志：被中断后置为 false，下次播报前重新激活，避免“字幕在走、却没声音”。
+    private var isSessionActive = false
+    private var interruptionObserver: NSObjectProtocol?
+
     /// 当前播报音色（由 Interpreter 根据用户选择设置）。
     var style: SpeechVoiceStyle = .standardFemale
 
-    /// 播报语速档位（X0.8 / X1.0 / X1.2）。
+    /// 播报语速档位（X0.8 / X1.0 / X1.2 / X1.25）。
     var ratePreset: SpeechRatePreset = .normal
 
     /// 英文播报口音（仅当待播报内容为英文时生效）。
@@ -44,18 +49,67 @@ final class SpeechPlayer: NSObject {
     override init() {
         super.init()
         synthesizer.delegate = self
+        observeInterruptions()
+    }
+
+    deinit {
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+        }
     }
 
     // MARK: - 音频会话
 
+    /// 激活播报会话。幂等：已激活时直接返回，避免频繁 setCategory 触发不必要的路由抖动。
     func activateSession() throws {
+        guard !isSessionActive else { return }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
         try session.setActive(true)
+        isSessionActive = true
     }
 
     func deactivateSession() {
+        isSessionActive = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// 播报前兜底：若会话因画中画 / 后台被系统或视频 App 抢占（标志被置 false），重新激活。
+    /// 这样每次出声前都保证 duckOthers 生效，且不会出现“有字幕无声音”。
+    private func ensureSessionActive() {
+        guard !isSessionActive else { return }
+        try? activateSession()
+    }
+
+    /// 监听系统音频会话中断：中断结束后（如画中画视频暂停、来电结束）自动恢复会话。
+    private func observeInterruptions() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let userInfo = note.userInfo,
+                  let typeRaw = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeRaw)
+            else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.isSessionActive = false
+                case .ended:
+                    if let optionsRaw = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
+                        let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+                        if options.contains(.shouldResume) {
+                            try? self.activateSession()
+                        }
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
     }
 
     // MARK: - 播报
@@ -94,6 +148,10 @@ final class SpeechPlayer: NSObject {
 
     private func drainIfNeeded() {
         guard !isBusy, !pending.isEmpty else { return }
+
+        // 播报前确保音频会话激活：画中画 / 后台场景下会话可能被视频 App 抢占，
+        // 重新激活既保证能出声，也让 duckOthers 在播报时重新压低原声。
+        ensureSessionActive()
 
         let item = pending.removeFirst()
         currentID = item.id

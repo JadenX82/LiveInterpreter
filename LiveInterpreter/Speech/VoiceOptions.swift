@@ -30,11 +30,12 @@ enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
     var rate: Float { 1.0 }
 }
 
-/// 播报语速：对应音色页的 X0.8 / X1.0 / X1.2 三档，倍率作用于系统默认语速。
+/// 播报语速：对应音色页的 X0.8 / X1.0 / X1.2 / X1.25 四档，倍率作用于系统默认语速。
 enum SpeechRatePreset: String, CaseIterable, Identifiable, Sendable {
     case slow = "0.8"
     case normal = "1.0"
     case fast = "1.2"
+    case extraFast = "1.25"
 
     var id: String { rawValue }
 
@@ -43,6 +44,7 @@ enum SpeechRatePreset: String, CaseIterable, Identifiable, Sendable {
         case .slow: return "X0.8"
         case .normal: return "X1.0"
         case .fast: return "X1.2"
+        case .extraFast: return "X1.25"
         }
     }
 
@@ -52,6 +54,7 @@ enum SpeechRatePreset: String, CaseIterable, Identifiable, Sendable {
         case .slow: return 0.8
         case .normal: return 1.0
         case .fast: return 1.2
+        case .extraFast: return 1.25
         }
     }
 
