@@ -1,0 +1,36 @@
+import Foundation
+import UIKit
+
+/// App 元信息：版本来自 Info.plist 的 `AppReleaseVersion`（工程里的 CFBundleShortVersionString 仍保持 1.0）。
+enum AppInfo {
+    static let repoURL = URL(string: "https://github.com/JadenX82/LiveInterpreter")!
+    static let releasesURL = URL(string: "https://github.com/JadenX82/LiveInterpreter/releases")!
+    static let issuesURL = URL(string: "https://github.com/JadenX82/LiveInterpreter/issues")!
+    static let latestReleaseAPI = URL(string: "https://api.github.com/repos/JadenX82/LiveInterpreter/releases/latest")!
+
+    /// 发布版本号（如 0.0.3），由 XcodeGen 写入 Info.plist。
+    static var releaseVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "AppReleaseVersion") as? String ?? "0.0.0"
+    }
+
+    /// 构建号（CFBundleVersion）。
+    static var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+    }
+
+    /// 对外展示的版本，例如 `v0.0.3 (Build 1)`。
+    static var versionDisplay: String {
+        "v\(releaseVersion) (Build \(buildNumber))"
+    }
+
+    /// 当前设备与系统，例如 `iPhone · iOS 27.0`。
+    static var currentDeviceDescription: String {
+        let device = UIDevice.current
+        return "\(device.model) · \(device.systemName) \(device.systemVersion)"
+    }
+
+    static let supportedDevicesShort = "iPhone（灵动岛需 14 Pro 及以上）"
+    static let minimumSystem = "iOS 27.0"
+
+    static let tagline = "把正在播放的声音，实时译成中文送进耳朵里。"
+}

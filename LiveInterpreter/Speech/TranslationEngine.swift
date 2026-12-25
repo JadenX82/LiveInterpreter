@@ -17,7 +17,7 @@ enum TranslationEngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notInstalled(let language):
-            return "\(language.pairTitle) 语言包尚未安装，请先在首页点“准备语言包”。"
+            return "\(language.pairTitle) 语言包尚未安装，请先在「语言」页下载对应语言包。"
         case .unsupported(let language):
             return "当前系统不支持\(language.pairTitle)的翻译。"
         }
@@ -25,7 +25,7 @@ enum TranslationEngineError: LocalizedError {
 }
 
 /// 本地翻译：走 Apple Translation framework，不联网、不产生 API 费用。
-/// 语言包需要在首页通过 .translationTask + prepareTranslation() 走一次系统下载授权。
+/// 语言包需要在「语言」页通过 .translationTask + prepareTranslation() 走一次系统下载授权。
 @MainActor
 final class TranslationEngine {
     private let session: TranslationSession

@@ -33,6 +33,7 @@ targets:
       properties:
         CFBundleDisplayName: 耳译
         CFBundleIconName: AppIcon
+        AppReleaseVersion: "0.0.3"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -41,7 +42,7 @@ targets:
           - screen-capture
         NSSupportsLiveActivities: true
         NSScreenCaptureUsageDescription: 用于采集正在播放的音频（视频、播客、音乐等），在本机实时生成双语字幕与译文语音，不保存也不上传原始音频。
-        NSSpeechRecognitionUsageDescription: 用于在本机把英语语音转写成文字，音频不会离开设备。
+        NSSpeechRecognitionUsageDescription: 用于在本机把英语、日语或韩语语音转写成文字，音频不会离开设备。
     dependencies:
       - target: LiveInterpreterWidget
         embed: true

@@ -60,10 +60,15 @@ enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// 从本机已安装的中文语音里为每个预设挑选合适的发音人。
-/// 有男声时“沉稳男声”用真正的男声；没有时退回女声再压低音高。
+/// 有任何男声时“沉稳男声”用真正的男声；没有时退回女声再压低音高。
+///
+/// 系统语音列表（`speechVoices()`）枚举与排序较慢，这里整个进程只算一次并缓存，
+/// 避免 SwiftUI 每次刷新列表都重新计算导致卡顿。
 enum VoiceCatalog {
-    /// 本机所有中文语音：高质量优先，其次普通话（zh-CN）。
-    static func chineseVoices() -> [AVSpeechSynthesisVoice] {
+    private static let allChineseVoices: [AVSpeechSynthesisVoice] = makeChineseVoices()
+    private static let presetVoices: [SpeechVoiceStyle: AVSpeechSynthesisVoice] = makePresetVoices(from: allChineseVoices)
+
+    private static func makeChineseVoices() -> [AVSpeechSynthesisVoice] {
         let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("zh") }
         return all.sorted { lhs, rhs in
             if lhs.quality.rawValue != rhs.quality.rawValue {
@@ -76,26 +81,46 @@ enum VoiceCatalog {
         }
     }
 
-    static func voice(for style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
-        let voices = chineseVoices()
+    private static func makePresetVoices(from voices: [AVSpeechSynthesisVoice]) -> [SpeechVoiceStyle: AVSpeechSynthesisVoice] {
         let mainland = voices.filter { $0.language == "zh-CN" }
         let pool = mainland.isEmpty ? voices : mainland
         let female = pool.filter { $0.gender != .male }
         let male = pool.filter { $0.gender == .male }
-        let fallback = AVSpeechSynthesisVoice(language: "zh-CN")
+        let fallback = AVSpeechSynthesisVoice(language: "zh-CN") ?? pool.first
 
-        switch style {
-        case .standardFemale:
-            return female.first ?? pool.first ?? fallback
-        case .gentleFemale:
-            if female.count > 2 { return female[2] }
-            return female.first ?? pool.first ?? fallback
-        case .brightFemale:
-            if female.count > 1 { return female[1] }
-            return female.first ?? pool.first ?? fallback
-        case .calmMale:
-            return male.first ?? female.first ?? pool.first ?? fallback
+        var map: [SpeechVoiceStyle: AVSpeechSynthesisVoice] = [:]
+        for style in SpeechVoiceStyle.allCases {
+            let picked: AVSpeechSynthesisVoice?
+            switch style {
+            case .standardFemale:
+                picked = female.first ?? pool.first ?? fallback
+            case .gentleFemale:
+                picked = female.count > 2 ? female[2] : (female.first ?? pool.first ?? fallback)
+            case .brightFemale:
+                picked = female.count > 1 ? female[1] : (female.first ?? pool.first ?? fallback)
+            case .calmMale:
+                picked = male.first ?? female.first ?? pool.first ?? fallback
+            }
+            if let picked {
+                map[style] = picked
+            }
         }
+        return map
+    }
+
+    /// 本机所有中文语音：高质量优先，其次普通话（zh-CN）。结果已缓存。
+    static func chineseVoices() -> [AVSpeechSynthesisVoice] {
+        allChineseVoices
+    }
+
+    static func voice(for style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
+        presetVoices[style]
+    }
+
+    /// 在后台提前触发语音列表缓存，避免首次打开音色页或首次播报时卡一下。
+    static func warmUp() {
+        _ = allChineseVoices
+        _ = presetVoices
     }
 
     static func qualityLabel(_ voice: AVSpeechSynthesisVoice) -> String {
@@ -111,11 +136,14 @@ enum VoiceCatalog {
 }
 
 /// 音色设置页的试听播放器，与正式播报分开，避免打断正在进行的翻译。
+/// 试听时主动激活 `.playback` 音频会话：即使手机处于静音档，也走扬声器出声。
 @MainActor
 final class VoicePreviewPlayer: NSObject, ObservableObject {
     @Published private(set) var speakingStyle: SpeechVoiceStyle?
 
     private let synthesizer = AVSpeechSynthesizer()
+    private var currentUtteranceID: ObjectIdentifier?
+    private var ownsAudioSession = false
 
     override init() {
         super.init()
@@ -123,32 +151,70 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
     }
 
     func play(sample: String, style: SpeechVoiceStyle) {
+        activateSessionIfNeeded()
+
+        // 先停掉上一条；didCancel 会用 utterance 身份过滤旧回调，不会误清掉新的试听状态。
         synthesizer.stopSpeaking(at: .immediate)
+
         let utterance = AVSpeechUtterance(string: sample)
-        utterance.voice = VoiceCatalog.voice(for: style)
+        utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * style.rate
         utterance.pitchMultiplier = style.pitch
         utterance.postUtteranceDelay = 0.05
+        utterance.volume = 1.0
+
+        currentUtteranceID = ObjectIdentifier(utterance)
         speakingStyle = style
         synthesizer.speak(utterance)
     }
 
     func stop() {
         synthesizer.stopSpeaking(at: .immediate)
+        currentUtteranceID = nil
         speakingStyle = nil
+        deactivateSession()
+    }
+
+    // MARK: - 音频会话
+
+    private func activateSessionIfNeeded() {
+        guard !ownsAudioSession else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            // 与正式播报保持同一套类别/选项，避免来回切换时互相打断。
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+            try session.setActive(true)
+            ownsAudioSession = true
+        } catch {
+            ownsAudioSession = false
+        }
+    }
+
+    private func deactivateSession() {
+        guard ownsAudioSession else { return }
+        ownsAudioSession = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 
 extension VoicePreviewPlayer: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            self?.speakingStyle = nil
+            guard let self, self.currentUtteranceID == id else { return }
+            self.currentUtteranceID = nil
+            self.speakingStyle = nil
+            self.deactivateSession()
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            self?.speakingStyle = nil
+            guard let self, self.currentUtteranceID == id else { return }
+            self.currentUtteranceID = nil
+            self.speakingStyle = nil
+            self.deactivateSession()
         }
     }
 }

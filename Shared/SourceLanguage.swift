@@ -16,6 +16,15 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// 该语言自己的写法，用于语言列表的副标题。
+    var nativeName: String {
+        switch self {
+        case .english: return "English"
+        case .japanese: return "日本語"
+        case .korean: return "한국어"
+        }
+    }
+
     /// SpeechTranscriber 使用的区域标识。
     var speechLocaleIdentifier: String {
         switch self {

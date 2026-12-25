@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// 记录每句译文的延迟时间点（只在内存保留最近 20 句），供首页诊断面板查看与导出。
+/// 记录每句译文的延迟时间点（只在内存保留最近 20 句），供诊断面板查看与导出。
 @MainActor
 final class DiagnosticsStore: ObservableObject {
     struct Trace: Identifiable {

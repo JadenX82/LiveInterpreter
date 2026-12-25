@@ -14,7 +14,7 @@ enum InterpreterError: LocalizedError {
         case .speechNotAuthorized:
             return "未获得语音识别权限，请到系统设置里允许“耳译”使用语音识别。"
         case .translationNotInstalled(let language):
-            return "\(language.pairTitle) 语言包尚未安装，请先在首页点“准备 \(language.pairTitle) 语言包”。"
+            return "\(language.pairTitle) 语言包尚未安装，请先在「语言」页下载“\(language.pairTitle)”语言包。"
         case .translationUnsupported(let language):
             return "当前系统不支持\(language.pairTitle)的翻译。"
         }
@@ -103,6 +103,11 @@ final class Interpreter: ObservableObject {
         self.sourceLanguage = savedLanguage
         self.voiceStyle = savedVoice
         self.player.style = savedVoice
+
+        // 后台预热系统中文语音列表，避免首播 / 首次打开音色页时卡顿。
+        DispatchQueue.global(qos: .utility).async {
+            VoiceCatalog.warmUp()
+        }
 
         player.onStart = { [weak self] id in
             self?.diagnostics.markSpoken(id)

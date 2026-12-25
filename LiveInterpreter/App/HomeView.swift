@@ -1,12 +1,8 @@
 import SwiftUI
-import Translation
 import UIKit
 
 struct HomeView: View {
-    @StateObject private var interpreter = Interpreter()
-    @State private var prepareConfiguration: TranslationSession.Configuration?
-    @State private var wantsPrepare = false
-    @State private var prepareMessage: String?
+    @ObservedObject var interpreter: Interpreter
     @State private var showVoicePicker = false
 
     var body: some View {
@@ -20,7 +16,6 @@ struct HomeView: View {
                             errorBanner(message)
                         }
                         controlCard
-                        languageCard
                         voiceCard
                         subtitleCard
                         hintFooter
@@ -44,22 +39,7 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $showVoicePicker) {
-            VoicePickerView(selected: $interpreter.voiceStyle)
-        }
-        .translationTask(prepareConfiguration) { session in
-            guard wantsPrepare else { return }
-            do {
-                // 首次会弹出系统下载授权；已安装时立即返回。
-                try await session.prepareTranslation()
-                wantsPrepare = false
-                prepareMessage = "语言包已就绪，可以开始翻译。"
-            } catch {
-                prepareMessage = "语言包准备失败：\(error.localizedDescription)"
-            }
-        }
-        .onChange(of: interpreter.sourceLanguage) { _, _ in
-            prepareMessage = nil
-            prepareConfiguration = nil
+            VoicePickerView(selected: $interpreter.voiceStyle, previewEnabled: !interpreter.isBusy)
         }
     }
 
@@ -148,65 +128,6 @@ struct HomeView: View {
                     Label("开始同传", systemImage: "play.fill")
                 }
                 .buttonStyle(PrimaryActionButtonStyle(colors: [Palette.teal, Palette.indigo]))
-            }
-        }
-        .padding(16)
-        .cardSurface()
-    }
-
-    // MARK: - 语言卡片
-
-    private var languageCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("翻译语言", systemImage: "globe")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Text("译文：简体中文")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Picker("源语言", selection: $interpreter.sourceLanguage) {
-                ForEach(SourceLanguage.allCases) { language in
-                    Text(language.displayName).tag(language)
-                }
-            }
-            .pickerStyle(.segmented)
-            .disabled(interpreter.isBusy)
-
-            Button {
-                prepareMessage = nil
-                wantsPrepare = true
-                prepareConfiguration = TranslationSession.Configuration(
-                    source: interpreter.sourceLanguage.translationLanguage,
-                    target: TranslationPair.target,
-                    preferredStrategy: .lowLatency
-                )
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.down.circle")
-                    Text("准备 \(interpreter.sourceLanguage.pairTitle) 语言包")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(
-                    Color.primary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(interpreter.isBusy)
-
-            if let prepareMessage {
-                Text(prepareMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .padding(16)
@@ -369,11 +290,11 @@ struct HomeView: View {
     private var statusDetail: String {
         switch interpreter.status {
         case .idle:
-            return "耳机里听原声，译文按句插入并压低原声"
+            return "\(interpreter.sourceLanguage.pairTitle) · 耳机里听原声，译文按句插入并压低原声"
         case .preparing:
             return "在系统面板里选“整个屏幕”，才会带上其他 App 的音频"
         case .listening:
-            return "可切到其他 App，灵动岛会显示进度"
+            return "\(interpreter.sourceLanguage.pairTitle) · 可切到其他 App，灵动岛会显示进度"
         case .paused:
             return "点继续恢复翻译，或结束本次同传"
         case .failed(let message):
@@ -463,8 +384,4 @@ private struct DangerActionButtonStyle: ButtonStyle {
             .background(Color.red.opacity(0.12), in: Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
-}
-
-#Preview {
-    HomeView()
 }
