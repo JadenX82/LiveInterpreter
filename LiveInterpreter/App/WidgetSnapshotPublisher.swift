@@ -3,12 +3,12 @@ import UIKit
 import WidgetKit
 
 /// 主 App 侧的小组件快照发布器：写快照 + 节流刷新时间线。
-/// 每句译文都写一次，但刷新时间线最多约 0.6 秒一次，在跟上译文速度的同时避免被 WidgetKit 限流。
+/// 每句译文都写一次，但刷新时间线最多约 0.3 秒一次，在跟上译文速度的同时避免被 WidgetKit 限流。
 @MainActor
 final class WidgetSnapshotPublisher {
     private var snapshot: SubtitleSnapshot
     private var lastReloadAt = Date.distantPast
-    private let minimumReloadInterval: TimeInterval = 0.6
+    private let minimumReloadInterval: TimeInterval = 0.3
     /// 本机回环桥：小组件从 127.0.0.1 读取最新快照，不依赖 App Group。
     private let bridge = WidgetSnapshotServer()
     private var activeObserver: NSObjectProtocol?
@@ -92,7 +92,7 @@ final class WidgetSnapshotPublisher {
         WidgetCenter.shared.reloadTimelines(ofKind: SubtitleWidgetKind.name)
     }
 
-    /// 节流刷新：0.6 秒内最多触发一次时间线刷新。
+    /// 节流刷新：0.3 秒内最多触发一次时间线刷新。
     /// 用同步时间戳判断，不再用后台 `Task.sleep` 做尾随刷新——主 App 同传时在后台，
     /// 主线程异步任务可能被系统挂起，导致字幕长时间卡在旧句子。过于密集的句子交给小组件端自轮询兜底。
     private func reloadThrottled() {

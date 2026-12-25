@@ -44,10 +44,10 @@ struct SubtitleProvider: TimelineProvider {
             let policy: TimelineReloadPolicy
             switch snapshot.phase {
             case .running, .paused:
-                // 同传进行中：小组件每 2 秒自轮询一次回环桥。主 App 在后台时，
+                // 同传进行中：小组件每 1 秒自轮询一次回环桥。主 App 在后台时，
                 // WidgetCenter 的时间线刷新可能被系统限流或延迟，这里靠小组件自己拉取兜底，
-                // 避免字幕卡在旧句子；App 失联超过 180 秒后（见 normalize）自动回到「已结束」。
-                policy = .after(Date().addingTimeInterval(2))
+                // 让字幕跟手滚动；App 失联超过 180 秒后（见 normalize）自动回到「已结束」。
+                policy = .after(Date().addingTimeInterval(1))
             case .finished, .idle:
                 policy = .never
             }
@@ -86,14 +86,15 @@ struct SubtitleProvider: TimelineProvider {
         return result
     }
 
-    /// 从主 App 的本机回环桥读取最新快照；首次超时（约 0.6 秒）会自动重试一次，
-    /// 避免主 App 刚被系统唤醒、监听还没来得及 accept 时读到旧缓存。
+    /// 从主 App 的本机回环桥读取最新快照；首次超时（约 0.3 秒）会自动重试一次，
+    /// 避免主 App 刚被系统唤醒、监听还没来得及 accept 时读到旧缓存。回环地址响应极快，
+    /// 缩短超时能降低单次轮询的等待，让字幕滚动更跟手。
     private static func fetchBridgeSnapshot() async -> SubtitleSnapshot? {
-        if let snapshot = await fetchBridgeOnce(timeout: 0.6) {
+        if let snapshot = await fetchBridgeOnce(timeout: 0.3) {
             return snapshot
         }
-        try? await Task.sleep(for: .milliseconds(120))
-        return await fetchBridgeOnce(timeout: 0.9)
+        try? await Task.sleep(for: .milliseconds(80))
+        return await fetchBridgeOnce(timeout: 0.5)
     }
 
     private static func fetchBridgeOnce(timeout: TimeInterval) async -> SubtitleSnapshot? {
