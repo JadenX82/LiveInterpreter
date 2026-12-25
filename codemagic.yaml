@@ -6,6 +6,8 @@ workflows:
     environment:
       xcode: 27.3
       vars:
+        # Release 配置：-O 优化，产出可签名的发布包；改回 Debug 只需把这里改成 Debug
+        CONFIGURATION: Release
         XCODE_PROJECT: "LiveInterpreter.xcodeproj"
         XCODE_SCHEME: "LiveInterpreter"
     scripts:
@@ -25,10 +27,11 @@ workflows:
       - name: Build for device (unsigned)
         script: |
           set -o pipefail
+          echo "Configuration: $CONFIGURATION"
           if xcodebuild \
             -project "$XCODE_PROJECT" \
             -scheme "$XCODE_SCHEME" \
-            -configuration Debug \
+            -configuration "$CONFIGURATION" \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
@@ -49,8 +52,9 @@ workflows:
         script: |
           rm -rf out Payload
           mkdir -p out Payload
-          cp -R build/Build/Products/Debug-iphoneos/LiveInterpreter.app Payload/
+          cp -R "build/Build/Products/${CONFIGURATION}-iphoneos/LiveInterpreter.app" Payload/
           ditto -c -k --sequesterRsrc --keepParent Payload out/LiveInterpreter-unsigned.ipa
+          ls -lh out/LiveInterpreter-unsigned.ipa
     artifacts:
       - out/LiveInterpreter-unsigned.ipa
       - build-device.log
