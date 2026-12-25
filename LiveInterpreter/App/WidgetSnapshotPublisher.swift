@@ -8,7 +8,6 @@ import WidgetKit
 final class WidgetSnapshotPublisher {
     private var snapshot: SubtitleSnapshot
     private var lastReloadAt = Date.distantPast
-    private var trailingTask: Task<Void, Never>?
     private let minimumReloadInterval: TimeInterval = 0.6
     /// 本机回环桥：小组件从 127.0.0.1 读取最新快照，不依赖 App Group。
     private let bridge = WidgetSnapshotServer()
@@ -89,26 +88,17 @@ final class WidgetSnapshotPublisher {
     }
 
     private func reloadNow() {
-        trailingTask?.cancel()
-        trailingTask = nil
         lastReloadAt = Date()
         WidgetCenter.shared.reloadTimelines(ofKind: SubtitleWidgetKind.name)
     }
 
+    /// 节流刷新：0.6 秒内最多触发一次时间线刷新。
+    /// 用同步时间戳判断，不再用后台 `Task.sleep` 做尾随刷新——主 App 同传时在后台，
+    /// 主线程异步任务可能被系统挂起，导致字幕长时间卡在旧句子。过于密集的句子交给小组件端自轮询兜底。
     private func reloadThrottled() {
-        let elapsed = Date().timeIntervalSince(lastReloadAt)
-        guard elapsed >= minimumReloadInterval else {
-            guard trailingTask == nil else { return }
-            let delay = minimumReloadInterval - elapsed
-            trailingTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                self?.trailingTask = nil
-                self?.lastReloadAt = Date()
-                WidgetCenter.shared.reloadTimelines(ofKind: SubtitleWidgetKind.name)
-            }
-            return
-        }
-        reloadNow()
+        let now = Date()
+        guard now.timeIntervalSince(lastReloadAt) >= minimumReloadInterval else { return }
+        lastReloadAt = now
+        WidgetCenter.shared.reloadTimelines(ofKind: SubtitleWidgetKind.name)
     }
 }

@@ -3,9 +3,10 @@ import Foundation
 
 /// 对话模式的分声道播报：中文译文走右声道（我方右耳），外语译文走左声道（对方左耳）。
 ///
-/// - 中文方向复用端侧神经网络音色（`NeuralVoiceEngine` 合成 WAV），`AVAudioPlayer.pan = +1.0` 只进右耳；
+/// - 中文方向复用端侧神经网络音色（`NeuralVoiceEngine` 合成双声道 WAV，仅右声道有声）；
 /// - 外语方向用系统语音离线合成（英文 / 日文 / 韩文），经 `AVSpeechSynthesizer.write` 拿到 PCM
-///   再包成 WAV，`AVAudioPlayer.pan = -1.0` 只进左耳。
+///   再包成双声道 WAV（仅左声道有声）。
+/// 用「物理双声道」而非 `AVAudioPlayer.pan` 实现分耳，任何输出路由（含蓝牙 AirPods）都能可靠分离。
 ///
 /// 对话模式需要边采集麦克风边播报，音频会话用 `.playAndRecord`；播报期间会通过
 /// `onSpeakingChanged` 通知上层抑制麦克风喂入，避免把译文播报声再采回来形成回环。
@@ -59,17 +60,16 @@ final class ConversationSpeaker: NSObject {
 
     // MARK: - 播报
 
-    /// 中文译文播到右耳（给我）。
+    /// 中文译文播到右耳（给我）。用「右声道有声、左声道静音」的物理双声道实现，不依赖 pan。
     func speakChinese(_ text: String) {
         chineseToken &+= 1
         let token = chineseToken
         stopActivePlayer(&chinesePlayer)
         let speed = max(0.5, min(2.0, ratePreset.rate))
-        NeuralVoiceEngine.shared.synthesize(text: text, style: .standardFemale, speed: speed) { [weak self] result in
+        NeuralVoiceEngine.shared.synthesizeSplit(text: text, style: .standardFemale, speed: speed, toRight: true) { [weak self] result in
             guard let self, self.chineseToken == token else { return }
             if case .success(let wav) = result,
                let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) {
-                player.pan = 1.0            // 右耳
                 player.delegate = self
                 player.prepareToPlay()
                 self.chinesePlayer = player
@@ -192,8 +192,8 @@ final class ConversationSpeaker: NSObject {
         return copy
     }
 
-    private static func makeWAV(from buffers: [AVAudioPCMBuffer]) -> Data {
-        guard let first = buffers.first else { return Data() }
+    private static func monoSamples(from buffers: [AVAudioPCMBuffer]) -> (samples: [Float], sampleRate: Int)? {
+        guard let first = buffers.first else { return nil }
         let format = first.format
         let sampleRate = Int(format.sampleRate)
         let channels = Int(format.channelCount)
@@ -212,7 +212,7 @@ final class ConversationSpeaker: NSObject {
                 }
             }
         }
-        guard !channelSamples[0].isEmpty else { return Data() }
+        guard !channelSamples[0].isEmpty else { return nil }
 
         let mono: [Float]
         if channels == 1 {
@@ -221,15 +221,19 @@ final class ConversationSpeaker: NSObject {
             let count = channelSamples[0].count
             mono = (0..<count).map { i in channelSamples.reduce(0.0) { $0 + $1[i] } / Float(channels) }
         }
-        return NeuralVoiceEngine.makeWAV(samples: mono, sampleRate: sampleRate)
+        return (mono, sampleRate)
     }
 
     private func finishForeignWrite() {
         guard !foreignBuffers.isEmpty else { return }
-        let wav = Self.makeWAV(from: foreignBuffers)
+        guard let (samples, sampleRate) = Self.monoSamples(from: foreignBuffers) else {
+            foreignBuffers = []
+            return
+        }
         foreignBuffers = []
+        // 外语译文播到左耳（给对方）：左声道有声、右声道静音，物理保证分耳。
+        let wav = NeuralVoiceEngine.makeSplitWAV(samples: samples, sampleRate: sampleRate, toRight: false)
         if let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) {
-            player.pan = -1.0           // 左耳
             player.delegate = self
             player.prepareToPlay()
             foreignPlayer = player

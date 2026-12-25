@@ -44,9 +44,10 @@ struct SubtitleProvider: TimelineProvider {
             let policy: TimelineReloadPolicy
             switch snapshot.phase {
             case .running, .paused:
-                // 同传进行中：App 会按句刷新时间线；这里再加一层 60 秒兜底轮询，
-                // 既跟上心跳，也能在 App 失联后自动回到「已结束」。
-                policy = .after(Date().addingTimeInterval(60))
+                // 同传进行中：小组件每 2 秒自轮询一次回环桥。主 App 在后台时，
+                // WidgetCenter 的时间线刷新可能被系统限流或延迟，这里靠小组件自己拉取兜底，
+                // 避免字幕卡在旧句子；App 失联超过 180 秒后（见 normalize）自动回到「已结束」。
+                policy = .after(Date().addingTimeInterval(2))
             case .finished, .idle:
                 policy = .never
             }

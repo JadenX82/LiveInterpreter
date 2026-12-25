@@ -268,7 +268,6 @@ struct ConversationView: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 8)
-        .background(.bar)
     }
 
     private func switchForeign(to language: ConversationLanguage) {

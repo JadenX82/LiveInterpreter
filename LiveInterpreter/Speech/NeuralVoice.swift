@@ -83,6 +83,30 @@ final class NeuralVoiceEngine {
         }
     }
 
+    /// 对话模式专用：合成后只写入指定声道（`toRight == true` → 右声道，否则左声道），另一声道静音。
+    /// 用「物理双声道」而非 `AVAudioPlayer.pan` 实现分耳播报，任何输出路由（含蓝牙 AirPods）都能可靠分离左右耳。
+    func synthesizeSplit(
+        text: String,
+        style: SpeechVoiceStyle,
+        speed: Float,
+        toRight: Bool,
+        completion: @escaping (Result<Data, Error>) -> Void
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let result: Result<Data, Error>
+            do {
+                let (samples, sampleRate) = try self.generate(text: text, style: style, speed: speed)
+                result = .success(Self.makeSplitWAV(samples: samples, sampleRate: sampleRate, toRight: toRight))
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+
     private func engine(for style: SpeechVoiceStyle) -> OpaquePointer? {
         if let cached = engines[style] { return cached }
         if failedStyles.contains(style) { return nil }
@@ -191,6 +215,50 @@ final class NeuralVoiceEngine {
         data.append(contentsOf: Array("data".utf8))
         append(dataSize)
         pcm.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
+
+    /// 把单声道浮点采样写成「双声道」16 位 PCM WAV：指定声道承载采样，另一声道静音。
+    /// 用于对话模式分耳播报（中文进右声道、外语进左声道），从数据层面保证左右耳隔离。
+    static func makeSplitWAV(samples: [Float], sampleRate: Int, toRight: Bool) -> Data {
+        let pcm = samples.map { sample -> Int16 in
+            let clamped = max(-1.0, min(1.0, sample))
+            return Int16(clamped * 32767.0)
+        }
+        let channels: UInt16 = 2
+        let bitsPerSample: UInt16 = 16
+        let bytesPerSample = Int(bitsPerSample / 8)
+        let blockAlign = Int(channels) * bytesPerSample
+        let dataSize = UInt32(pcm.count * blockAlign)
+        let fileSize = dataSize + 36
+
+        var data = Data(capacity: Int(dataSize) + 44)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+
+        data.append(contentsOf: Array("RIFF".utf8))
+        append(fileSize)
+        data.append(contentsOf: Array("WAVE".utf8))
+        data.append(contentsOf: Array("fmt ".utf8))
+        append(UInt32(16))                 // fmt chunk size
+        append(UInt16(1))                  // PCM
+        append(channels)                   // 2 声道
+        append(UInt32(sampleRate))
+        append(UInt32(sampleRate * UInt32(blockAlign)))   // byte rate
+        append(UInt16(blockAlign))
+        append(bitsPerSample)
+        data.append(contentsOf: Array("data".utf8))
+        append(dataSize)
+
+        // 交错写入每帧 [左, 右]：目标声道放采样，另一声道置 0。
+        for sample in pcm {
+            let left: Int16 = toRight ? 0 : sample
+            let right: Int16 = toRight ? sample : 0
+            append(left)
+            append(right)
+        }
         return data
     }
 }
