@@ -8,3 +8,6 @@ xcuserdata/
 # 云端构建时下载的离线语音依赖（体积较大，不入库）
 Vendor/
 Models/NeuralVoices/
+
+# 安装包体积超出 GitHub 单文件限制，发布包只放 Releases
+release/*.ipa

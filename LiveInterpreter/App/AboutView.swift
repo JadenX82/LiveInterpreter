@@ -54,6 +54,8 @@ struct AboutView: View {
             Section("隐私") {
                 Label("音频只在设备本机处理，不保存、不上传", systemImage: "lock.shield")
                     .font(.subheadline)
+                Label("中文译文音色为内置离线神经网络语音（女声 / 男声），播报不联网", systemImage: "waveform")
+                    .font(.subheadline)
                 Label("没有账号系统，不收集使用数据", systemImage: "person.crop.circle.badge.checkmark")
                     .font(.subheadline)
                 Text("仅「检测更新」会访问 GitHub 获取最新版本号，其余功能无需联网。")
@@ -74,7 +76,7 @@ struct AboutView: View {
             }
 
             Section("致谢") {
-                Text("基于 Apple 的 ScreenCaptureKit、Speech、Translation、AVSpeechSynthesizer、ActivityKit 与 WidgetKit 构建；界面与图标为原创设计。")
+                Text("基于 Apple 的 ScreenCaptureKit、Speech、Translation、AVSpeechSynthesizer、ActivityKit 与 WidgetKit 构建；中文神经网络音色使用 sherpa-onnx 与社区 VITS 模型在本机离线合成；界面与图标为原创设计。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
