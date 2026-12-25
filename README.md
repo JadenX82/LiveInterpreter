@@ -3,6 +3,8 @@
 iOS 27 only。系统音频（其他 App）→ 本地英语 / 日语 / 韩语转写 → 本地翻译为简体中文 → 译文进 AirPods 并压低原声 → 灵动岛做控制台。
 
 > 说明：这个工程按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit）编写，由 Codemagic（Xcode 27.3 / iOS 27.3 SDK）以 Release 配置构建，v0.0.1 与 v0.0.2 未签名包已发布在 GitHub Releases；v0.0.1 已在 iPhone 真机运行验证。
+>
+> 更新日志见 [CHANGELOG.md](CHANGELOG.md)，安装包与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
 
 ## 跑起来
 
@@ -57,7 +59,7 @@ git push -u origin main
 | 延迟诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 每句记 4 个时间点（定稿 / 译文 / 开始播报 / 播完），首页可看最近 20 句与丢句数，支持导出 CSV |
 | 首页 | `App/HomeView.swift` | 卡片式首页：状态、开始/暂停/继续/结束、语言切换与语言包下载（`.translationTask` + `prepareTranslation()`）、音色入口、字幕列表、诊断入口 |
 | 音色 | `App/VoicePickerView.swift`、`Speech/VoiceOptions.swift` | 4 个预设（标准女声 / 温柔女声 / 清亮女声 / 沉稳男声），支持试听；列出本机中文语音与质量 |
-| App 图标 | `Assets.xcassets/AppIcon.appiconset` | 1024×1024，青绿→靛蓝渐变 + 白色线描耳朵、声波与译文气泡 |
+| App 图标 | `Assets.xcassets/AppIcon.appiconset` | 1024×1024，白色线描耳朵、声波与译文气泡；浅色（青绿→靛蓝渐变）、深色（午夜蓝黑底 + 柔光）、着色（黑白）三套 |
 
 配置项（`project.yml` 生成进 Info.plist）：`UIBackgroundModes = [audio, screen-capture]`、`NSSupportsLiveActivities = YES`、`NSScreenCaptureUsageDescription`、`NSSpeechRecognitionUsageDescription`。
 
