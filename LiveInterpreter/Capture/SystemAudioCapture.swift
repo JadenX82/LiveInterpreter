@@ -18,6 +18,12 @@ final class SystemAudioCapture: NSObject {
     private let audioQueue = DispatchQueue(label: "com.example.liveinterpreter.audio", qos: .userInitiated)
     /// 每次 stop / 重新选择都会自增，用来识别“启动途中被取消”的采集流。
     private var startGeneration = 0
+    /// 最近一次选定的采集过滤器：系统在视频切画中画等场景停流时用它自动恢复采集。
+    private var lastFilter: SCContentFilter?
+    private var recoveryTask: Task<Void, Never>?
+    private var recoveryAttempts = 0
+    private var didReceiveAudio = false
+    private let recoveryLimit = 3
 
     // MARK: - 生命周期
 
@@ -35,6 +41,11 @@ final class SystemAudioCapture: NSObject {
 
     func stop() async {
         startGeneration &+= 1
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        lastFilter = nil
+        recoveryAttempts = 0
+        didReceiveAudio = false
         guard let stream else { return }
         self.stream = nil
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -52,14 +63,16 @@ final class SystemAudioCapture: NSObject {
     // MARK: - 私有
 
     fileprivate func pickerDidUpdate(_ filter: SCContentFilter) {
+        recoveryTask?.cancel()
+        recoveryTask = nil
         Task { [weak self] in
-            await self?.start(with: filter)
+            await self?.begin(with: filter, isRecovery: false)
         }
     }
 
     fileprivate func pickerDidCancel() {
-        // 已经有流在跑时，用户取消再次选择不影响当前采集。
-        if stream == nil {
+        // 已经有流在跑（或正在自动恢复）时，用户取消再次选择不影响当前采集。
+        if stream == nil && recoveryTask == nil {
             onStopped?(nil)
         }
     }
@@ -68,8 +81,13 @@ final class SystemAudioCapture: NSObject {
         onStopped?(error)
     }
 
-    private func start(with filter: SCContentFilter) async {
-        await stop()
+    private func begin(with filter: SCContentFilter, isRecovery: Bool) async {
+        if !isRecovery {
+            await stop()
+            lastFilter = filter
+            recoveryAttempts = 0
+            didReceiveAudio = false
+        }
         let generation = startGeneration
 
         let configuration = SCStreamConfiguration()
@@ -79,22 +97,59 @@ final class SystemAudioCapture: NSObject {
         configuration.sampleRate = 48_000
         configuration.channelCount = 1
 
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
         do {
-            try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
-            try await startCapture(stream)
+            try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
+            try await startCapture(newStream)
 
             // 启动过程中用户已经点了结束 / 重新选择：这条流已经过期，立刻收掉，避免“幽灵采集”。
             guard generation == startGeneration else {
-                await stopStream(stream)
+                await stopStream(newStream)
                 return
             }
-            self.stream = stream
-            onStarted?()
+            self.stream = newStream
+            if !isRecovery {
+                onStarted?()
+            }
         } catch {
-            if generation == startGeneration {
+            guard generation == startGeneration else { return }
+            if shouldRecover(from: error) {
+                handleRecoverableFailure(error)
+            } else {
                 onStopped?(error)
             }
+        }
+    }
+
+    /// 视频切到画中画、源 App 窗口切换等系统行为可能让采集流被系统停掉。
+    /// 只对系统级可恢复错误自动重建采集流，用户主动停止 / 拒绝权限时立即结束，避免误重启。
+    private func shouldRecover(from error: any Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == SCStreamError.errorDomain,
+              let code = SCStreamError.Code(rawValue: nsError.code)
+        else { return false }
+        switch code {
+        case .systemStoppedStream,
+             .failedApplicationConnectionInvalid,
+             .failedApplicationConnectionInterrupted,
+             .failedNoMatchingApplicationContext:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func handleRecoverableFailure(_ error: any Error) {
+        guard let filter = lastFilter, recoveryAttempts < recoveryLimit else {
+            onStopped?(error)
+            return
+        }
+        recoveryAttempts += 1
+        recoveryTask?.cancel()
+        recoveryTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            await self?.begin(with: filter, isRecovery: true)
         }
     }
 
@@ -151,6 +206,10 @@ extension SystemAudioCapture: SCStreamOutput {
         guard type == .audio,
               let buffer = Self.makePCMBuffer(from: sampleBuffer)
         else { return }
+        if !didReceiveAudio {
+            didReceiveAudio = true
+            recoveryAttempts = 0
+        }
         onBuffer?(buffer)
     }
 }
@@ -159,10 +218,21 @@ extension SystemAudioCapture: SCStreamOutput {
 
 extension SystemAudioCapture: SCStreamDelegate {
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        if self.stream === stream {
-            self.stream = nil
+        guard self.stream === stream else { return }
+        self.stream = nil
+
+        let nsError = error as NSError
+        if nsError.domain == SCStreamError.errorDomain,
+           nsError.code == SCStreamError.Code.userStopped.rawValue {
+            // 用户从系统共享指示条主动停止：按正常结束处理，不显示为失败。
+            onStopped?(nil)
+            return
         }
-        onStopped?(error)
+        if shouldRecover(from: error) {
+            handleRecoverableFailure(error)
+        } else {
+            onStopped?(error)
+        }
     }
 }
 

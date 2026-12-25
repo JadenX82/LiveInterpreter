@@ -47,6 +47,8 @@ struct AboutView: View {
                     .font(.subheadline)
                 Label("采集其他 App 音频需要允许「屏幕与音频录制」（系统弹窗）", systemImage: "rectangle.inset.filled.and.person.filled")
                     .font(.subheadline)
+                Label("视频可切到画中画播放：后台继续采集与翻译，桌面小组件同步刷新", systemImage: "pip")
+                    .font(.subheadline)
             }
 
             Section("隐私") {

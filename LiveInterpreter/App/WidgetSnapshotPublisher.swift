@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WidgetKit
 
 /// 主 App 侧的小组件快照发布器：写快照 + 节流刷新时间线。
@@ -11,11 +12,35 @@ final class WidgetSnapshotPublisher {
     private let minimumReloadInterval: TimeInterval = 1.2
     /// 本机回环桥：小组件从 127.0.0.1 读取最新快照，不依赖 App Group。
     private let bridge = WidgetSnapshotServer()
+    private var activeObserver: NSObjectProtocol?
 
     init() {
         snapshot = SubtitleSnapshotStore.load()
         bridge.start()
         bridge.update(snapshot)
+
+        // 视频切画中画后回到前台 / 从后台返回时，确保回环桥仍在并把最新快照同步给小组件。
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.appDidBecomeActive()
+            }
+        }
+    }
+
+    deinit {
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+        }
+    }
+
+    private func appDidBecomeActive() {
+        bridge.start()
+        persist()
+        reloadNow()
     }
 
     /// 新一次同传开始：清空上一次的字幕。

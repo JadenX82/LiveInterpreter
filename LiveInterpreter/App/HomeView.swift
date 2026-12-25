@@ -267,7 +267,7 @@ struct HomeView: View {
     private var hintFooter: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "info.circle")
-            Text("在系统共享面板里选择“整个屏幕”，才能采集其他 App 的音频；受 DRM 保护的内容可能没有声音。长按桌面可添加「耳译AI」小组件，实时查看最新译文。")
+            Text("在系统共享面板里选择“整个屏幕”，才能采集其他 App 的音频；受 DRM 保护的内容可能没有声音。看视频时切到画中画也会继续同传；长按桌面可添加「耳译AI」小组件，实时查看最新译文。")
         }
         .font(.caption2)
         .foregroundStyle(.secondary)
@@ -299,7 +299,7 @@ struct HomeView: View {
         case .preparing:
             return "在系统面板里选“整个屏幕”，才会带上其他 App 的音频"
         case .listening:
-            return "\(interpreter.sourceLanguage.pairTitle) · 可切到其他 App，灵动岛会显示进度"
+            return "\(interpreter.sourceLanguage.pairTitle) · 可切到其他 App 或画中画看视频，灵动岛与桌面小组件会同步进度"
         case .paused:
             return "点继续恢复翻译，或结束本次同传"
         case .failed(let message):

@@ -85,16 +85,25 @@ struct SubtitleProvider: TimelineProvider {
         return result
     }
 
-    /// 从主 App 的本机回环桥读取最新快照；超时（约 1.2 秒）或失败返回 nil。
+    /// 从主 App 的本机回环桥读取最新快照；首次超时（约 1.2 秒）会自动重试一次，
+    /// 避免主 App 刚被系统唤醒、监听还没来得及 accept 时读到旧缓存。
     private static func fetchBridgeSnapshot() async -> SubtitleSnapshot? {
+        if let snapshot = await fetchBridgeOnce(timeout: 1.2) {
+            return snapshot
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        return await fetchBridgeOnce(timeout: 1.5)
+    }
+
+    private static func fetchBridgeOnce(timeout: TimeInterval) async -> SubtitleSnapshot? {
         var request = URLRequest(url: SubtitleBridge.url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 1.2
+        request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
 
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 1.2
-        configuration.timeoutIntervalForResource = 1.5
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout + 0.3
         configuration.waitsForConnectivity = false
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.urlCache = nil
