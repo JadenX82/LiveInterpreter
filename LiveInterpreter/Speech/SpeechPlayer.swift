@@ -4,6 +4,9 @@ import Foundation
 /// 译文播报 + 压低原声。
 /// 原理：自己的 AVAudioSession 用 .playback + [.mixWithOthers, .duckOthers]，
 /// 只有在本 App 真正发声（朗读译文）时，系统才会把其他 App 的音频压下去，播完自动恢复。
+///
+/// 中文译文优先用端侧神经网络音色（`NeuralVoiceEngine`，女声 / 男声均为原生 AI 语音）离线合成，
+/// 再用 AVAudioPlayer 播出；英文内容、模型缺失或合成失败时回退到系统 `AVSpeechSynthesizer`。
 @MainActor
 final class SpeechPlayer: NSObject {
     private struct Pending {
@@ -21,6 +24,9 @@ final class SpeechPlayer: NSObject {
     private var currentID: UUID?
     /// 当前正在合成的 utterance。代理回调按对象身份过滤，避免旧回调误伤新一句的状态。
     private var currentUtterance: AVSpeechUtterance?
+    /// 神经网络音色当前的播放器与打断令牌：stop / 新句会让过期合成结果自动作废。
+    private var neuralPlayer: AVAudioPlayer?
+    private var neuralToken = 0
     private var isBusy = false
 
     /// 当前播报音色（由 Interpreter 根据用户选择设置）。
@@ -67,7 +73,7 @@ final class SpeechPlayer: NSObject {
     }
 
     /// 立刻停止并清空队列。
-    /// 同步重置内部状态，不依赖 `didCancel` 回调——即使系统没有回调，也不会卡在“正在播报”。
+    /// 同步重置内部状态，不依赖 `didCancel` / 播放器回调——即使系统没有回调，也不会卡在“正在播报”。
     func stop() {
         if let currentID {
             onDrop?(currentID)
@@ -78,6 +84,10 @@ final class SpeechPlayer: NSObject {
         pending.removeAll()
         currentID = nil
         currentUtterance = nil
+        neuralToken &+= 1
+        neuralPlayer?.delegate = nil
+        neuralPlayer?.stop()
+        neuralPlayer = nil
         isBusy = false
         synthesizer.stopSpeaking(at: .immediate)
     }
@@ -89,14 +99,57 @@ final class SpeechPlayer: NSObject {
         currentID = item.id
         isBusy = true
 
-        let utterance = AVSpeechUtterance(string: item.text)
-        if Self.isPredominantlyEnglish(item.text) {
+        if Self.isPredominantlyEnglish(item.text) || !NeuralVoiceEngine.hasModel(for: style) {
+            speakWithSystem(item.text)
+        } else {
+            speakWithNeural(item.text)
+        }
+    }
+
+    /// 中文译文：后台离线合成 → AVAudioPlayer 播放；失败时自动回退系统语音。
+    private func speakWithNeural(_ text: String) {
+        neuralToken &+= 1
+        let token = neuralToken
+        let style = self.style
+        let speed = max(0.5, min(2.0, ratePreset.rate * style.rate))
+        NeuralVoiceEngine.shared.synthesize(text: text, style: style, speed: speed) { [weak self] result in
+            guard let self, self.neuralToken == token, self.isBusy else { return }
+            switch result {
+            case .success(let wav):
+                self.playNeural(wav, fallbackText: text)
+            case .failure:
+                self.speakWithSystem(text)
+            }
+        }
+    }
+
+    private func playNeural(_ wav: Data, fallbackText: String) {
+        guard let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) else {
+            speakWithSystem(fallbackText)
+            return
+        }
+        player.delegate = self
+        player.volume = 1.0
+        player.prepareToPlay()
+        neuralPlayer = player
+        if player.play() {
+            onStart?(currentID)
+        } else {
+            player.delegate = nil
+            neuralPlayer = nil
+            speakWithSystem(fallbackText)
+        }
+    }
+
+    private func speakWithSystem(_ text: String) {
+        let utterance = AVSpeechUtterance(string: text)
+        if Self.isPredominantlyEnglish(text) {
             // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
             utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
                 ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
             utterance.pitchMultiplier = 1.0
         } else {
-            // 中文译文：女声 / 男声两档；标准男声在无原生男声时下沉音高。
+            // 模型缺失时的中文兜底：系统女声 / 男声（无原生男声时降调）。
             utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
             utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
         }
@@ -149,6 +202,37 @@ extension SpeechPlayer: AVSpeechSynthesizerDelegate {
     private func finishCurrent(_ utterance: AVSpeechUtterance, dropped: Bool) {
         guard currentUtterance === utterance else { return }
         let id = currentID
+        currentUtterance = nil
+        currentID = nil
+        isBusy = false
+        if dropped {
+            onDrop?(id)
+        } else {
+            onFinish?(id)
+        }
+        drainIfNeeded()
+    }
+}
+
+extension SpeechPlayer: AVAudioPlayerDelegate {
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            self?.finishNeural(player, dropped: !flag)
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor [weak self] in
+            self?.finishNeural(player, dropped: true)
+        }
+    }
+
+    @MainActor
+    private func finishNeural(_ player: AVAudioPlayer, dropped: Bool) {
+        guard neuralPlayer === player else { return }
+        let id = currentID
+        neuralPlayer?.delegate = nil
+        neuralPlayer = nil
         currentUtterance = nil
         currentID = nil
         isBusy = false

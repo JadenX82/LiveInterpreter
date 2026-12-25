@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 
 /// 音色与语速设置页（布局参考系统设置风格的分组卡片）：
-/// - 音色：女声 / 男声（仅部分语言支持男声）
+/// - 音色：女声 / 男声（端侧离线神经网络语音）
 /// - 播报语速：X0.8 / X1.0 / X1.2
 /// - 英文播报口音：美式 / 英式（仅影响英文内容的播报）
 /// 底部提供「试听当前音色」按钮，用当前音色与语速朗读示例句。
@@ -40,7 +40,7 @@ struct VoicePickerView: View {
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 10)
 
-                        Text("音色基于系统普通话语音合成；打开「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」下载婷婷的“增强 / 高级”语音后重新打开耳译AI，声音会更自然。")
+                        Text("音色为端侧离线神经网络语音（sherpa-onnx）：女声「小雅」自然亲切，男声为原生男声，低沉清晰；试听与播报都不联网、不上传文本。英文内容仍用系统英文语音按所选口音播报。")
                             .font(.footnote)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
@@ -81,7 +81,7 @@ struct VoicePickerView: View {
 
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 22) {
-            settingSection(title: "音色", hint: "仅部分语言支持男声") {
+            settingSection(title: "音色", hint: "离线神经网络，不联网") {
                 SegmentedOptionBar(
                     options: SpeechVoiceStyle.allCases,
                     selection: $selected,

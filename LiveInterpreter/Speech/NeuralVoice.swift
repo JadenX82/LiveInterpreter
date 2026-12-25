@@ -1,0 +1,198 @@
+import AVFoundation
+import Foundation
+
+/// 端侧神经网络中文语音（sherpa-onnx VITS，完全离线，不联网、不上传文本）。
+///
+/// 模型随 App 内置在 `NeuralVoices/` 文件夹：
+/// - 女声：小雅（Piper zh_CN-xiao_ya-medium int8，22.05 kHz，年轻自然的 AI 配音女声）
+/// - 男声：fanchen-wnj（VITS 原生男声，16 kHz，低沉清晰，不再由女声降调合成）
+///
+/// 系统 `AVSpeechSynthesizer` 对第三方 App 只开放婷婷等普通普通话女声，无法提供男声与更自然的 AI 音色；
+/// 因此中文译文播报优先走这里，英文内容与模型缺失 / 加载失败时仍回退到系统语音。
+final class NeuralVoiceEngine {
+    struct ModelSpec {
+        let folder: String
+        let file: String
+        let speakerID: Int32
+    }
+
+    enum SynthesisError: Error {
+        case engineCreationFailed
+        case generationFailed
+    }
+
+    static let shared = NeuralVoiceEngine()
+
+    private static let specTable: [SpeechVoiceStyle: ModelSpec] = [
+        .standardFemale: ModelSpec(folder: "female", file: "xiao_ya.onnx", speakerID: 0),
+        .standardMale: ModelSpec(folder: "male", file: "wnj.onnx", speakerID: 0),
+    ]
+
+    /// 串行队列：模型的加载与推理都在这里，避免阻塞主线程，也避免多个请求同时操作同一个会话。
+    private let queue = DispatchQueue(label: "com.example.liveinterpreter.neural-tts", qos: .userInitiated)
+    private var engines: [SpeechVoiceStyle: OpaquePointer] = [:]
+    private var failedStyles: Set<SpeechVoiceStyle> = []
+
+    private init() {}
+
+    // MARK: - 模型路径
+
+    private static func directoryURL(for style: SpeechVoiceStyle) -> URL? {
+        guard let spec = specTable[style],
+              let resourceRoot = Bundle.main.resourceURL else { return nil }
+        return resourceRoot
+            .appendingPathComponent("NeuralVoices", isDirectory: true)
+            .appendingPathComponent(spec.folder, isDirectory: true)
+    }
+
+    /// 当前安装包里是否带了该音色的模型（同步，只检查文件是否存在）。
+    static func hasModel(for style: SpeechVoiceStyle) -> Bool {
+        guard let spec = specTable[style], let dir = directoryURL(for: style) else { return false }
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent(spec.file).path)
+    }
+
+    /// 后台预热指定音色：提前加载 ONNX 会话，避免第一句播报多等几百毫秒。
+    func warmUp(style: SpeechVoiceStyle) {
+        guard Self.hasModel(for: style) else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            _ = self.engine(for: style)
+        }
+    }
+
+    // MARK: - 合成
+
+    /// 在后台合成一段中文语音，完成后在主线程回调 WAV 数据（单声道 16 位 PCM，可直接交给 AVAudioPlayer）。
+    /// `speed` 为语速倍率（X0.8 = 0.8，X1.0 = 1.0，X1.2 = 1.2）。
+    func synthesize(
+        text: String,
+        style: SpeechVoiceStyle,
+        speed: Float,
+        completion: @escaping (Result<Data, Error>) -> Void
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let result: Result<Data, Error>
+            do {
+                let (samples, sampleRate) = try self.generate(text: text, style: style, speed: speed)
+                result = .success(Self.makeWAV(samples: samples, sampleRate: sampleRate))
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+
+    private func engine(for style: SpeechVoiceStyle) -> OpaquePointer? {
+        if let cached = engines[style] { return cached }
+        if failedStyles.contains(style) { return nil }
+        guard let handle = Self.createEngine(style: style) else {
+            failedStyles.insert(style)
+            return nil
+        }
+        engines[style] = handle
+        return handle
+    }
+
+    private static func createEngine(style: SpeechVoiceStyle) -> OpaquePointer? {
+        guard let spec = specTable[style], let dir = directoryURL(for: style) else { return nil }
+        let modelPath = dir.appendingPathComponent(spec.file).path
+        guard FileManager.default.fileExists(atPath: modelPath) else { return nil }
+
+        // C 配置里的字符串只在创建会话时读取；用 strdup 保持到创建结束再统一释放。
+        var allocated: [UnsafeMutablePointer<CChar>] = []
+        func cString(_ value: String) -> UnsafePointer<CChar>? {
+            guard let pointer = strdup(value) else { return nil }
+            allocated.append(pointer)
+            return UnsafePointer(pointer)
+        }
+        defer { allocated.forEach { free($0) } }
+
+        let ruleFiles = ["phone.fst", "date.fst", "number.fst", "new_heteronym.fst"]
+            .map { dir.appendingPathComponent($0).path }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        let ruleFSTs = ruleFiles.joined(separator: ",")
+
+        var config = SherpaOnnxOfflineTtsConfig()
+        config.model.vits.model = cString(modelPath)
+        config.model.vits.lexicon = cString(dir.appendingPathComponent("lexicon.txt").path)
+        config.model.vits.tokens = cString(dir.appendingPathComponent("tokens.txt").path)
+        config.model.vits.data_dir = nil
+        config.model.vits.dict_dir = nil
+        config.model.vits.noise_scale = 0.667
+        config.model.vits.noise_scale_w = 0.8
+        config.model.vits.length_scale = 1.0
+        config.model.num_threads = 2
+        config.model.debug = 0
+        config.model.provider = cString("cpu")
+        config.rule_fsts = ruleFSTs.isEmpty ? nil : cString(ruleFSTs)
+        config.max_num_sentences = 1
+        config.silence_scale = 0.2
+
+        guard let handle = SherpaOnnxCreateOfflineTts(&config) else { return nil }
+        return handle
+    }
+
+    private func generate(text: String, style: SpeechVoiceStyle, speed: Float) throws -> ([Float], Int) {
+        guard let tts = engine(for: style), let spec = Self.specTable[style] else {
+            throw SynthesisError.engineCreationFailed
+        }
+
+        var config = SherpaOnnxGenerationConfig()
+        config.speed = max(0.5, min(2.0, speed))
+        config.sid = spec.speakerID
+        config.silence_scale = 0.2
+
+        guard let textPointer = strdup(text) else { throw SynthesisError.generationFailed }
+        defer { free(textPointer) }
+
+        guard let audio = SherpaOnnxOfflineTtsGenerateWithConfig(tts, textPointer, &config, nil, nil) else {
+            throw SynthesisError.generationFailed
+        }
+        defer { SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio) }
+
+        let count = Int(audio.pointee.n)
+        let sampleRate = Int(audio.pointee.sample_rate)
+        guard count > 0, sampleRate > 0, let rawSamples = audio.pointee.samples else {
+            throw SynthesisError.generationFailed
+        }
+        let samples = Array(UnsafeBufferPointer(start: rawSamples, count: count))
+        return (samples, sampleRate)
+    }
+
+    // MARK: - WAV
+
+    /// 把单声道浮点采样写成 16 位 PCM WAV 数据（AVAudioPlayer 可直接按数据初始化）。
+    static func makeWAV(samples: [Float], sampleRate: Int) -> Data {
+        let pcm = samples.map { sample -> Int16 in
+            let clamped = max(-1.0, min(1.0, sample))
+            return Int16(clamped * 32767.0)
+        }
+        let dataSize = UInt32(pcm.count * MemoryLayout<Int16>.size)
+        let fileSize = dataSize + 36
+
+        var data = Data(capacity: Int(dataSize) + 44)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+
+        data.append(contentsOf: Array("RIFF".utf8))
+        append(fileSize)
+        data.append(contentsOf: Array("WAVE".utf8))
+        data.append(contentsOf: Array("fmt ".utf8))
+        append(UInt32(16))
+        append(UInt16(1))
+        append(UInt16(1))
+        append(UInt32(sampleRate))
+        append(UInt32(sampleRate * 2))
+        append(UInt16(2))
+        append(UInt16(16))
+        data.append(contentsOf: Array("data".utf8))
+        append(dataSize)
+        pcm.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
+}

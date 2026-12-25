@@ -22,18 +22,32 @@ targets:
     sources:
       - path: LiveInterpreter
       - path: Shared
+      # 离线神经网络音色模型（构建脚本下载，不入库）：以文件夹引用拷进 App Bundle 的 NeuralVoices/
+      - path: Models/NeuralVoices
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.liveinterpreter
         PRODUCT_NAME: LiveInterpreter
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: LiveInterpreter/Support/LiveInterpreter-Bridging-Header.h
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Vendor/SherpaOnnxC.xcframework/ios-arm64"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lc++"
     info:
       path: LiveInterpreter/Info.plist
       properties:
         CFBundleDisplayName: 耳译AI
         CFBundleIconName: AppIcon
-        AppReleaseVersion: "0.1.5"
+        AppReleaseVersion: "0.1.6"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -51,6 +65,10 @@ targets:
     dependencies:
       - target: LiveInterpreterWidget
         embed: true
+      # 端侧神经网络 TTS：sherpa-onnx（含静态链接的 onnxruntime，动态框架，随包嵌入）
+      - framework: Vendor/SherpaOnnxC.xcframework
+        embed: true
+        codeSign: false
 
   LiveInterpreterWidget:
     type: app-extension

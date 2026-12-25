@@ -73,6 +73,7 @@ final class Interpreter: ObservableObject {
             guard voiceStyle != oldValue else { return }
             UserDefaults.standard.set(voiceStyle.rawValue, forKey: Self.voiceStyleKey)
             player.style = voiceStyle
+            NeuralVoiceEngine.shared.warmUp(style: voiceStyle)
         }
     }
 
@@ -144,6 +145,8 @@ final class Interpreter: ObservableObject {
         DispatchQueue.global(qos: .utility).async {
             VoiceCatalog.warmUp()
         }
+        // 提前加载当前音色的离线神经网络模型，缩短第一句译文的等待。
+        NeuralVoiceEngine.shared.warmUp(style: savedVoice)
 
         player.onStart = { [weak self] id in
             self?.diagnostics.markSpoken(id)

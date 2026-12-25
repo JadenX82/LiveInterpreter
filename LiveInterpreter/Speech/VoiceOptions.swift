@@ -38,8 +38,8 @@ enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
 
     var subtitle: String {
         switch self {
-        case .standardFemale: return "系统普通话女声，自然清晰"
-        case .standardMale: return "低沉男声，适合长时间听"
+        case .standardFemale: return "离线神经网络女声，自然亲切"
+        case .standardMale: return "离线神经网络男声，低沉清晰"
         }
     }
 
@@ -284,6 +284,7 @@ enum VoiceCatalog {
 }
 
 /// 音色设置页的试听播放器，与正式播报分开，避免打断正在进行的翻译。
+/// 中文示例句优先用端侧神经网络音色离线合成（与正式播报同一套模型），模型缺失或失败时回退系统语音。
 /// 试听时主动激活 `.playback` 音频会话：即使手机处于静音档，也走扬声器出声。
 @MainActor
 final class VoicePreviewPlayer: NSObject, ObservableObject {
@@ -291,6 +292,8 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
 
     private let synthesizer = AVSpeechSynthesizer()
     private var currentUtteranceID: ObjectIdentifier?
+    private var neuralPlayer: AVAudioPlayer?
+    private var neuralToken = 0
     private var ownsAudioSession = false
 
     override init() {
@@ -301,9 +304,41 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
     func play(sample: String, style: SpeechVoiceStyle, rate: SpeechRatePreset) {
         activateSessionIfNeeded()
 
-        // 先停掉上一条；didCancel 会用 utterance 身份过滤旧回调，不会误清掉新的试听状态。
+        // 先停掉上一条；回调按 token / utterance 身份过滤，不会误清掉新的试听状态。
         synthesizer.stopSpeaking(at: .immediate)
+        currentUtteranceID = nil
+        neuralPlayer?.delegate = nil
+        neuralPlayer?.stop()
+        neuralPlayer = nil
+        neuralToken &+= 1
 
+        speakingStyle = style
+
+        guard NeuralVoiceEngine.hasModel(for: style) else {
+            playSystem(sample: sample, style: style, rate: rate)
+            return
+        }
+
+        let token = neuralToken
+        let speed = max(0.5, min(2.0, rate.rate * style.rate))
+        NeuralVoiceEngine.shared.synthesize(text: sample, style: style, speed: speed) { [weak self] result in
+            guard let self, self.neuralToken == token, self.speakingStyle == style else { return }
+            switch result {
+            case .success(let wav):
+                if let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) {
+                    player.delegate = self
+                    player.prepareToPlay()
+                    self.neuralPlayer = player
+                    if player.play() { return }
+                }
+                self.finishPreview()
+            case .failure:
+                self.playSystem(sample: sample, style: style, rate: rate)
+            }
+        }
+    }
+
+    private func playSystem(sample: String, style: SpeechVoiceStyle, rate: SpeechRatePreset) {
         let utterance = AVSpeechUtterance(string: sample)
         utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * rate.rate
@@ -317,8 +352,20 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
     }
 
     func stop() {
+        neuralToken &+= 1
+        neuralPlayer?.delegate = nil
+        neuralPlayer?.stop()
+        neuralPlayer = nil
         synthesizer.stopSpeaking(at: .immediate)
         currentUtteranceID = nil
+        speakingStyle = nil
+        deactivateSession()
+    }
+
+    private func finishPreview() {
+        currentUtteranceID = nil
+        neuralPlayer?.delegate = nil
+        neuralPlayer = nil
         speakingStyle = nil
         deactivateSession()
     }
@@ -350,9 +397,7 @@ extension VoicePreviewPlayer: AVSpeechSynthesizerDelegate {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, self.currentUtteranceID == id else { return }
-            self.currentUtteranceID = nil
-            self.speakingStyle = nil
-            self.deactivateSession()
+            self.finishPreview()
         }
     }
 
@@ -360,9 +405,23 @@ extension VoicePreviewPlayer: AVSpeechSynthesizerDelegate {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, self.currentUtteranceID == id else { return }
-            self.currentUtteranceID = nil
-            self.speakingStyle = nil
-            self.deactivateSession()
+            self.finishPreview()
+        }
+    }
+}
+
+extension VoicePreviewPlayer: AVAudioPlayerDelegate {
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, self.neuralPlayer === player else { return }
+            self.finishPreview()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor [weak self] in
+            guard let self, self.neuralPlayer === player else { return }
+            self.finishPreview()
         }
     }
 }
