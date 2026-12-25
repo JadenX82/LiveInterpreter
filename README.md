@@ -1,12 +1,118 @@
-# 耳译AI LiveInterpreter — iOS 27 骨架
+# 耳译AI · LiveInterpreter
 
-iOS 27 only。系统音频（其他 App）→ 本地英语 / 日语 / 韩语转写 → 本地翻译为简体中文 → 译文进 AirPods 并压低原声 → 灵动岛做控制台。
+<p align="center">
+  <img src="docs/app-icon.png" width="112" alt="耳译AI 图标">
+</p>
 
-> 说明：这个工程按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit）编写，由 Codemagic（Xcode 27.3 / iOS 27.3 SDK）以 Release 配置构建，V0.0.1 至 V0.0.3 未签名包已发布在 GitHub Releases；V0.0.1 已在 iPhone 真机运行验证。
->
-> 更新日志见 [CHANGELOG.md](CHANGELOG.md)，安装包与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
+<p align="center">
+  <b>把正在播放的外语，实时译成中文送进耳朵里。</b><br>
+  采集其他 App 的系统音频 → 端侧流式转写 → 端侧翻译 → 中文语音播报，原声自动压低。
+</p>
 
-## 跑起来
+<p align="center">
+  <img src="https://img.shields.io/badge/平台-iOS%2027%2B-0E8B8C?style=flat-square" alt="iOS 27+">
+  <img src="https://img.shields.io/badge/版本-V0.1.0-4B50E6?style=flat-square" alt="V0.1.0">
+  <img src="https://img.shields.io/badge/处理-全程端侧-1F2937?style=flat-square" alt="On-device">
+  <img src="https://img.shields.io/badge/构建-Codemagic-05C3DD?style=flat-square" alt="Codemagic">
+</p>
+
+> 戴着 AirPods 看外语视频、听播客或网课：不用盯着屏幕读字幕，译文会按句插进耳朵里，原声自动压低，播完恢复。支持**桌面小组件**、**灵动岛**与**锁屏实时活动**三种查看方式。
+
+---
+
+## 功能特性
+
+- **系统音频采集**：iOS 27 的 `SCContentSharingPicker` + `SCStream`，直接采集其他 App 正在播放的声音，不录麦克风、不用 Broadcast 扩展。
+- **端侧转写与翻译**：`SpeechAnalyzer` 流式转写 + Apple Translation 本地翻译，音频与文字不离开设备，无账号、无 API 费用。
+- **多源语言**：英语 / 日语 / 韩语 → 简体中文；语言包在「语言」页按需下载，可提前准备。
+- **4 档播报音色**：标准女声 / 温柔女声 / 清亮女声 / 沉稳男声，支持试听；播报时压低原声（`.duckOthers`），播完自动恢复。
+- **桌面实时字幕小组件**：小 / 中 / 大三种尺寸，显示最新原文与译文；**浅色、深色模式自动适配**，背景使用品牌渐变。
+- **灵动岛 & 锁屏**：紧凑区显示译文片段，展开态显示原文 / 译文并提供暂停、继续、结束按钮。
+- **延迟诊断**：每句记录「定稿 → 译文 → 开始播报 → 播完」四个时间点，支持查看与导出 CSV。
+- **应用内检测更新**：读取 GitHub Releases 与当前版本比较，有新版本时提示并跳转。
+
+## 界面预览
+
+**桌面小组件（浅色 / 深色）**
+
+![桌面小组件：浅色与深色模式](docs/widget-preview.png)
+
+**App 图标（浅色 / 深色 / 着色）**
+
+![耳译AI App 图标](docs/app-icon-preview.png)
+
+## 三种查看方式
+
+| 入口 | 显示内容 | 操作 |
+| --- | --- | --- |
+| 桌面小组件 | 最新 1 句（小）/ 最近 2 句（中）/ 最近 4 句（大） | 长按桌面添加，只读展示 |
+| 灵动岛 / 锁屏 | 当前原文与译文 | 暂停 / 继续 / 结束 |
+| App 首页 | 实时字幕列表（最新 8 句） | 开始 / 暂停 / 继续 / 结束 |
+
+## 安装
+
+从 [Releases](https://github.com/JadenX82/LiveInterpreter/releases) 下载最新安装包 `LiveInterpreter-unsigned.ipa`。
+
+> **未签名包说明**：安装包没有签名，不能直接安装，需要用你自己的 Apple ID 重签。
+> - 免费 Apple ID：用 Windows 上的 Sideloadly 重签安装，证书 7 天过期需重签；但**免费账号通常不支持 Widget 扩展与 App Group**，桌面小组件、灵动岛可能不可用。
+> - 付费开发者账号（$99/年）：用 AltStore / Xcode 自签，或用 TestFlight 分发；**桌面小组件依赖 App Group（`group.com.example.liveinterpreter`）在 App 与扩展之间共享字幕**，重签时请保留该能力。
+
+**首次使用**：到「语言」页为需要的源语言下载语言包 → 回「首页」点「开始同传」→ 允许语音识别 → 在系统共享面板选「整个屏幕」→ 切到要听的 App。之后长按桌面 → 添加小组件 → 搜索「耳译AI」，即可实时查看译文。
+
+## 工作原理
+
+```text
+其他 App 的声音
+   │  ScreenCaptureKit（SCContentSharingPicker → SCStream，48 kHz 单声道）
+   ▼
+SpeechAnalyzer / SpeechTranscriber（端侧流式转写，系统断句）
+   │  定稿句子进入翻译队列
+   ▼
+Translation framework（端侧翻译 → 简体中文）
+   ├─► AVAudioSession(.playback, .spokenAudio, [.mixWithOthers, .duckOthers])
+   │      └─ AVSpeechSynthesizer 按句播报，发声时压低原声
+   ├─► ActivityKit（灵动岛 / 锁屏实时活动）
+   └─► App Group 字幕快照 → WidgetKit 桌面小组件（浅色 / 深色）
+```
+
+## 项目结构
+
+```text
+LiveInterpreter/
+├── LiveInterpreter/                 # 主 App
+│   ├── App/                         # 入口、底部导航、首页 / 语言 / 我的 / 关于、编排层
+│   ├── Capture/                     # ScreenCaptureKit 系统音频采集
+│   ├── Speech/                      # 流式转写、本地翻译、播报与音色
+│   ├── LiveActivity/                # 灵动岛 / 锁屏实时活动控制
+│   ├── Diagnostics/                 # 延迟诊断与 CSV 导出
+│   └── Assets.xcassets/             # App 图标（浅色 / 深色 / 着色）与品牌图
+├── LiveInterpreterWidget/           # Widget 扩展：实时活动 + 桌面字幕小组件
+├── Shared/                          # App 与扩展共享：语言、实时活动属性、控制通道、字幕快照
+├── docs/                            # 预览图
+├── project.yml                      # XcodeGen 工程定义
+├── codemagic.yaml                   # 云端编译（未签名 ipa）
+├── CHANGELOG.md                     # 更新日志
+└── README.md
+```
+
+## 模块一览
+
+| 模块 | 文件 | 说明 |
+| --- | --- | --- |
+| 采集 | `Capture/SystemAudioCapture.swift` | `SCContentFilter` → `SCStream`，`excludesCurrentProcessAudio = true` 避免回环；`copyPCMData(fromRange:into:)` 转 `AVAudioPCMBuffer` |
+| 转写 | `Speech/TranscriptionEngine.swift` | `SpeechAnalyzer` + `SpeechTranscriber`，按源语言解析区域；`.volatileResults` 用于实时字幕 |
+| 翻译 | `Speech/TranslationEngine.swift` | `TranslationSession(installedSource:target:preferredStrategy: .lowLatency)` |
+| 播报 | `Speech/SpeechPlayer.swift`、`Speech/VoiceOptions.swift` | 队列上限 2 句；音色预设与系统语音映射做进程内缓存与后台预热，避免音色页卡顿 |
+| 编排 | `App/Interpreter.swift` | 采集 → 转写 → 翻译 → 实时活动 / 小组件快照 → 播报；暂停 / 继续 / 结束与错误收敛 |
+| 桌面小组件 | `LiveInterpreterWidget/SubtitleWidget.swift` | 小 / 中 / 大三种尺寸；`containerBackground` + 自定义渐变，随系统外观切换；`TimelineProvider` 兜底将超时未更新的会话显示为「已结束」 |
+| 字幕快照 | `Shared/SubtitleSnapshot.swift`、`App/WidgetSnapshotPublisher.swift` | 通过 App Group 共享最近 4 句；写快照后按 1.2 秒节流调用 `WidgetCenter.reloadTimelines` |
+| 实时活动 | `LiveInterpreterWidget/TranslationLiveActivity.swift`、`LiveActivity/LiveActivityController.swift` | 灵动岛展开态、紧凑态、最小态与锁屏卡片；按钮通过 `LiveActivityIntent` + `NotificationCenter` 通知主 App |
+| 导航 | `App/RootView.swift` | 系统默认 Liquid Glass `TabView`：首页 / 语言 / 我的；`Interpreter` 放在根视图，切 Tab 不中断同传 |
+| 页面 | `App/HomeView.swift`、`App/LanguageView.swift`、`App/ProfileView.swift`、`App/AboutView.swift` | 首页（状态、控制、音色、字幕）；语言页（源语言 + 语言包状态与下载）；我的（设备与版本、检测更新、关于、诊断）；关于 |
+| 更新检测 | `App/UpdateChecker.swift`、`App/AppInfo.swift` | 读取 `releases/latest`，语义比较版本；展示用 `AppReleaseVersion`（当前 `0.1.0`） |
+| 诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 最近 20 句的四段时间戳、丢句计数、CSV 导出 |
+
+## 从源码构建
 
 ```bash
 brew install xcodegen
@@ -15,91 +121,33 @@ xcodegen generate
 open LiveInterpreter.xcodeproj
 ```
 
-1. 在 Xcode 里给两个 target（`LiveInterpreter`、`LiveInterpreterWidget`）选同一个 Team。
-2. 把 `project.yml` 里的 bundle id 改成你自己的：`com.example.liveinterpreter` 与 `com.example.liveinterpreter.widget`（后者必须是前者的子域），重新 `xcodegen generate`。
-3. 选 iPhone 真机（iOS 27）。灵动岛需要 iPhone 14 Pro 及以上；其他机型自动退化为锁屏卡片。
+1. 在 Xcode 里为 `LiveInterpreter` 与 `LiveInterpreterWidget` 选择同一个 Team。
+2. 如需改 Bundle ID：修改 `project.yml` 里的 `com.example.liveinterpreter` / `com.example.liveinterpreter.widget`，并同步两个 entitlements 文件中的 App Group。
+3. 选择 iPhone 真机（iOS 27）运行。灵动岛需要 iPhone 14 Pro 及以上，其他机型使用锁屏实时活动；桌面小组件所有支持机型可用。
 
-第一次使用流程：到「语言」Tab 选源语言（英语 / 日语 / 韩语）并点该语言包右侧的 **下载** → 回到「首页」点 **开始同传** → 允许语音识别 → 系统共享面板里选 **整个屏幕** → 切到 YouTube / QQ 音乐 / 播客试听。播报音色可在首页「播报音色」里切换与试听。
+**没有 Mac**：仓库使用 Codemagic（`codemagic.yaml`）在 Xcode 27.3 / iOS 27.3 SDK 上以 Release 配置编译，产出未签名 `out/LiveInterpreter-unsigned.ipa`。也可以在 GitHub 上配置 macOS runner 执行同样的 `xcodegen generate` + `xcodebuild … CODE_SIGNING_ALLOWED=NO`。
 
-## 没有 Mac 怎么编译（GitHub Actions）
+## 已知限制
 
-`.github/workflows/ios-build.yml` 在 GitHub 托管的 `xcode-27` runner（Xcode 27 + iOS 27 SDK）上做两件事：
+- 仅支持 **iOS 27.0 及以上**、iPhone。
+- 受 DRM 保护的内容（Apple Music、Netflix 等）无法采集；Zoom、Teams 等通话类 App 可能返回静音数据。
+- 译文固定为简体中文；播报语速为音色预设的固定倍率，尚未按原句时长自适应。
+- 桌面小组件刷新由 WidgetKit 调度，系统可能合并或延后刷新；App 被强制退出后，小组件会在约 3 分钟后把会话显示为「已结束」。
+- 桌面小组件与主 App 需要 App Group 才能共享字幕；签名时若 App Group 不可用，小组件只显示引导态。
+- 实时活动约 8 小时上限；锁屏直接显示译文，尚无隐藏开关。
+- 应用内「检测更新」只提示并跳转 GitHub Releases，不自动下载安装。
 
-- `compile`：XcodeGen 生成工程 → 真机 SDK 编译（`CODE_SIGNING_ALLOWED=NO`，不需要证书），编译日志作为 artifact 上传；
-- `simulator-smoke`：编译模拟器版 → 装进 iPhone 17 模拟器 → 启动并截图，用来抓启动崩溃。
+## 版本记录
 
-用法：
+当前版本 **V0.1.0**，完整记录见 [CHANGELOG.md](CHANGELOG.md)：
 
-```bash
-# 在 GitHub 建一个空仓库（public 才能免费使用 xcode-27 runner）
-cd LiveInterpreter
-git init && git add . && git commit -m "init"
-git branch -M main
-git remote add origin <你的仓库地址>
-git push -u origin main
-```
+- **V0.1.0** — 桌面实时字幕小组件（浅色 / 深色）、播报状态与采集竞态修复、工程与文档整理
+- **V0.0.3** — 液态玻璃底部导航、语言页、我的、音色修复
+- **V0.0.2** — 界面改版、日语 / 韩语、4 档音色、三套图标
+- **V0.0.1** — 首个可测试构建
 
-打开仓库的 **Actions → iOS Build**。失败时下载 `build-device-log` 就能看到完整的 `xcodebuild` 报错。
+## 反馈
 
-注意：CI 只能验证「能编译通过」。系统音频采集、AirPods 混音、灵动岛必须真机验证。Codemagic 的 `ios-compile` 会产出未签名安装包 `out/LiveInterpreter-unsigned.ipa`（下载 artifacts 即可）。没有 Mac 时，用 Windows 上的 Sideloadly 或 AltStore 以免费 Apple ID 重签后安装（7 天过期）；有 Apple Developer Program（$99/年）则走 TestFlight 更省事。
-
-## 链路与对应文件
-
-| 步骤 | 文件 | 要点 |
-| --- | --- | --- |
-| 捕获系统音频 | `Capture/SystemAudioCapture.swift` | `SCContentSharingPicker` 取 `SCContentFilter` → `SCStream`，`capturesAudio = true`、`excludesCurrentProcessAudio = true`、48 kHz 单声道 |
-| CMSampleBuffer → PCM | 同上 | `sampleBuffer.copyPCMData(fromRange:into:)` 转成 `AVAudioPCMBuffer`，再由 `AnalyzerInputConverter` 转为分析器所需格式 |
-| 流式转写 | `Speech/TranscriptionEngine.swift` | `SpeechAnalyzer` + `SpeechTranscriber`（en-US / ja-JP / ko-KR 按源语言选择），开 `.volatileResults`；断句交给它自带的 endpointing，没另做 VAD |
-| 本地翻译 | `Speech/TranslationEngine.swift` | `TranslationSession(installedSource:target:preferredStrategy: .lowLatency)`，源语言由 `Shared/SourceLanguage.swift` 决定，译文固定简体中文 |
-| 播报 + 压低原声 | `Speech/SpeechPlayer.swift` | `AVAudioSession(.playback, .spokenAudio, [.mixWithOthers, .duckOthers])`；只在真正发声时 duck，队列上限 2 句；音色由 `Speech/VoiceOptions.swift` 的 4 个预设决定 |
-| 实时活动 | `LiveActivity/LiveActivityController.swift` | 按句 `activity.update`；启动前先清掉上次残留的 activity |
-| 灵动岛 / 锁屏 UI | `LiveInterpreterWidget/TranslationLiveActivity.swift` | 紧凑=图标+末尾 5 字；展开=原文与译文两行+暂停/结束；锁屏=3 行；标题随源语言变化 |
-| 悬浮按钮 | `Shared/InterpreterIntents.swift` | 三个 `LiveActivityIntent`，`NotificationCenter` 通知主 App；不打开 App |
-| 编排 | `App/Interpreter.swift` | 采集→转写→翻译→播报、暂停/继续/结束、错误收敛 |
-| 底部导航 | `App/RootView.swift` | 系统默认 Liquid Glass `TabView`：首页 / 语言 / 我的；`Interpreter` 放在根视图，切换 Tab 时同传与字幕不中断 |
-| 首页 | `App/HomeView.swift` | 卡片式首页：状态、开始/暂停/继续/结束、音色入口、实时字幕（最新 8 句）、诊断入口 |
-| 语言页 | `App/LanguageView.swift` | 源语言切换（运行中锁定）；每个语言的翻译语言包状态（已安装 / 尚未下载 / 不支持）与独立下载按钮（`.translationTask` + `prepareTranslation()`）；列表由 `SourceLanguage.allCases` 驱动，后续新增语言自动出现 |
-| 我的 | `App/ProfileView.swift` | 品牌卡、支持的设备、系统要求、当前设备、当前版本、检测更新、关于、延迟诊断入口 |
-| 检测更新 | `App/UpdateChecker.swift` | 读取 GitHub `releases/latest`，与 `AppReleaseVersion` 做语义版本比较；有新版本弹窗提示并跳转发布页 |
-| 关于 | `App/AboutView.swift` | 简介、设备与系统要求、隐私说明、GitHub 仓库 / 发布页 / 问题反馈链接、致谢 |
-| 应用信息 | `App/AppInfo.swift`、`project.yml` | 应用内展示与更新检测使用 `AppReleaseVersion`（当前 `0.0.3`）；`CFBundleShortVersionString` 按约定保持 `1.0` |
-| 延迟诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 每句记 4 个时间点（定稿 / 译文 / 开始播报 / 播完），可看最近 20 句与丢句数，支持导出 CSV；入口在「我的」与首页工具栏 |
-| 音色 | `App/VoicePickerView.swift`、`Speech/VoiceOptions.swift` | 4 个预设（标准女声 / 温柔女声 / 清亮女声 / 沉稳男声）；系统语音列表与预设映射进程内缓存 + 后台预热；试听时激活 `.playback` 会话（静音档也出声），同传进行中试听暂不可用 |
-| App 图标 | `Assets.xcassets/AppIcon.appiconset` | 1024×1024，白色线描耳朵、声波与译文气泡；浅色（青绿→靛蓝渐变）、深色（午夜蓝黑底 + 柔光）、着色（黑白）三套 |
-
-配置项（`project.yml` 生成进 Info.plist）：`UIBackgroundModes = [audio, screen-capture]`、`NSSupportsLiveActivities = YES`、`NSScreenCaptureUsageDescription`、`NSSpeechRecognitionUsageDescription`、`AppReleaseVersion = 0.0.3`。
-
-## 这个骨架刻意没做的
-
-- **PiP 悬浮字幕**：目前只有 App 内列表 + 灵动岛 + 锁屏。悬浮阅读要另做 PiP 视频层自绘文字，是独立工作量。
-- **语速自适应**：`SpeechPlayer` 使用音色预设在 1.06x–1.20x 之间固定倍率；还没有按原句时长估算语速、也没有“只译最近一句”的跳句策略（队列上限 2 已够防积压）。
-- **锁屏隐藏译文开关**：现在译文会直接上锁屏，旁边的人能看到。上线前应加设置项。
-- **采集流被 duck 后的 AGC**：如果实测发现 duck 把送给 ASR 的 PCM 也一起压低了，需要在 `SystemAudioCapture` 输出前加自动增益。
-- **横屏紧凑宽度**：没读 `isDynamicIslandLimitedInWidth`，横屏时 compact 文案可能被挤。
-- **应用内下载安装**：未签名包需要自行重签，检测到新版本后只跳转 GitHub Releases 下载页。
-- 云端译校、术语表、SRT 导出、场记。
-
-## 首次编译已踩过的坑（已修复）
-
-1. `SpeechAnalyzer` 需要显式传 `options: nil`。
-2. `AnalyzerInputConverter` 用工厂方法 `converter(compatibleWith: [transcriber])`，不要用 `init(analyzerFormat:)`。
-3. `Interpreter.swift` 用了 `ObservableObject` / `@Published` 需要 `import Combine`，用了 `LanguageAvailability` 需要 `import Translation`。
-4. `CMSampleBuffer` 转 PCM 用 `copyPCMData(fromRange:into:)`，`mutableAudioBufferList` 本身就是 `UnsafeMutablePointer<AudioBufferList>`。
-5. `PickerObserver` 调用 `SystemAudioCapture` 的 `pickerDidUpdate` / `pickerDidCancel` / `pickerDidFail`，这三个方法必须是 `fileprivate` 而不是 `private`；`PickerObserver.init` 要调用 `super.init()`。
-6. 若 `screen-capture` 这个 `UIBackgroundModes` 值被 App Store Connect 拒绝：确认用 Xcode 27 正式版归档（该值 2026-08 前会被拒，Apple 已修复）。
-
-## 真机验证清单
-
-- [ ] **DRM**：Apple Music / Netflix / Safari 的 DRM 视频 → 预期采集为静音；QQ 音乐、网易云普通播放 → 实测能否出字幕。
-- [ ] **通话音频**：Zoom / Teams / 微信语音 → 有报告 iOS 27.0 上 `SCStream` 音频返回全零 PCM，先测再定是否支持会议场景。
-- [ ] **后台**：切到其他 App 5 分钟、锁屏 5 分钟，采集与灵动岛是否还在（看是否断流）。
-- [ ] **灵动岛按钮**：App 在后台时点暂停/继续/结束，是否有反应；App 被杀后按钮无反应属预期。
-- [ ] **ducking**：播报时原声是否明显降低、播完是否恢复；录音对比是否影响 ASR 输入。
-- [ ] **延迟**：从一句话说完到译文入耳，目标 < 2 s。
-- [ ] **8 小时上限**：实时活动到点会被系统从灵动岛移除，需提示或自动重开。
-
-## 已知设计取舍
-
-- 灵动岛只做状态与控制，不做阅读面板；字幕阅读后续交给 PiP。
-- 暂停 = 停播报 + 丢弃新句，采集仍在跑（省去重启 SCStream 的麻烦）；若想暂停时彻底停采集，在 `Interpreter.pause()` 里调 `capture.stop()` 即可，但需要处理重新弹面板的交互。
-- 停止翻译时同时 `activity.end` 并停 SCStream，避免“岛上还挂着、实际已经不在译”。
+- 问题与建议：[GitHub Issues](https://github.com/JadenX82/LiveInterpreter/issues)
+- 更新日志：[CHANGELOG.md](CHANGELOG.md)
+- 发布页：[Releases](https://github.com/JadenX82/LiveInterpreter/releases)

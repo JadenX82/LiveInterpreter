@@ -2,6 +2,117 @@
 
 「耳译AI LiveInterpreter」的版本更新记录。安装包下载与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
 
+## V0.1.0 — 桌面实时字幕小组件、状态修复与工程整理
+
+**发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.6 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/V0.1.0)
+
+这一版把同传的译文带到了桌面：新增「实时翻译字幕」小组件，支持小 / 中 / 大三种尺寸，背景自动适配浅色与深色模式；同时修复了播报队列状态错乱、暂停时字幕仍刷新、采集启动途中被取消留下“幽灵流”三个问题，并重做 README、补齐 App Group 配置与预览图。
+
+### 本版亮点
+
+| 类别 | 内容 |
+| --- | --- |
+| 新增 | 桌面小组件「实时翻译字幕」：小 / 中 / 大三种尺寸，按句刷新最新原文与译文 |
+| 新增 | 小组件背景支持浅色 / 深色模式，使用品牌青绿→靛蓝渐变与柔光 |
+| 修复 | 播报队列状态错乱：旧回调可能清掉新一句的状态，`stop()` 后偶发卡在“忙碌” |
+| 修复 | 暂停时实时字幕仍在刷新；恢复后字幕与状态不一致 |
+| 修复 | 共享面板启动途中点「结束」可能留下后台采集流 |
+| 优化 | 「我的」「关于」与首页提示补充小组件说明；README 面向 GitHub 主页重排，新增小组件预览图与结构图 |
+
+### 桌面小组件「实时翻译字幕」
+
+主 App 每生成一句译文，就把「原文 + 译文」写入 App Group 共享快照，并刷新小组件时间线；小组件只读展示，不启动采集、不消耗额外后台时间。
+
+| 尺寸 | 展示内容 |
+| --- | --- |
+| 小（systemSmall） | 最新一句译文（最多 3 行）+ 对应原文 + 语言对（如 英语 → 中文） |
+| 中（systemMedium） | 最新两句：第一句突出显示，第二句弱化；中间细分隔线 |
+| 大（systemLarge） | 最近最多 4 句，同样以第一句为主、其余弱化 |
+
+**状态与外观**
+
+| 状态 | 顶部标识 | 内容区 |
+| --- | --- | --- |
+| 未开始 | 灰点「未开始」 | 「等待开始同传」+ 操作引导 |
+| 同传中 | 绿点「同传中」 | 实时字幕（最新一句加粗） |
+| 已暂停 | 橙点「已暂停」 | 保留暂停前最后几句 |
+| 已结束 | 灰点「已结束」 | 保留上次最后几句 |
+| 上次无字幕 | 灰点「已结束」 | 「上次没有留下字幕」+ 引导 |
+
+- **浅色模式**：白 → 淡青 → 淡靛蓝渐变底，配青绿 / 靛蓝柔光，文字为深墨色。
+- **深色模式**：午夜蓝黑 → 深靛蓝渐变底，配青绿 / 靛紫外发光，文字为亮白色。
+- 背景由 `containerBackground(for: .widget)` 提供，颜色通过 `@Environment(\.colorScheme)` 选择，随系统外观实时切换。
+- 同传中 `TimelineProvider` 每 60 秒兜底刷新一次；主 App 被杀后超过 3 分钟没有新快照，小组件自动按「已结束」展示，不会一直停在「同传中」。
+- 主 App 写快照与刷新时间线均做了 1.2 秒节流，避免连续同传时被 WidgetKit 限流。
+
+![桌面小组件：浅色与深色模式](docs/widget-preview.png)
+
+**使用方式**：长按桌面空白处 → 添加小组件 → 搜索「耳译AI」→ 选择尺寸 → 添加。首次使用前需先完成一次同传，小组件里才会出现字幕；未开始时显示引导态。
+
+**签名要求**：桌面小组件与主 App 通过 App Group `group.com.example.liveinterpreter` 共享字幕，`project.yml` 已为两个 target 生成对应 entitlements。自行重签时请保留 App Group 能力；免费 Apple ID 通常不支持，建议使用付费开发者账号。若 App Group 不可用，小组件只会显示引导态，不影响其他功能。
+
+### 稳定性修复
+
+| 问题 | 原因 | 修复 |
+| --- | --- | --- |
+| 连续播报后偶发“按钮点不动 / 后续译文不出声” | 旧 utterance 的 `didCancel` / `didFinish` 回调无条件清空全局状态，可能把新一句的 `isBusy`、`currentID` 一起清掉；`stop()` 又完全依赖回调复位 | `SpeechPlayer` 记录当前 `AVSpeechUtterance`，代理回调按对象身份过滤；`stop()` 同步清空队列、状态并上报丢弃，不再依赖系统回调 |
+| 暂停后字幕还在动，顶部状态却显示已暂停 | `handleTranscript` 未判断状态，采集仍在跑，实时原文持续覆盖；`liveSource` 也没有清空 | 仅 `.preparing` / `.listening` 才接受转写结果；`pause()` 清空 `liveSource`；暂停期间定稿的句子直接计为丢弃 |
+| 共享面板启动途中点「结束」，之后仍有采集流在跑 | `stop()` 早于 `startCapture` 完成时，`stream` 还没挂到属性上，无法被停止；启动完成后流继续运行 | `SystemAudioCapture` 引入 `startGeneration`：每次 `stop()` / 重新选择递增；启动完成后若代次已变化，立即停止新流并忽略回调 |
+
+### 优化与整理
+
+- **小组件文案与入口**：「我的 → 设备与版本」新增「桌面小组件（小 / 中 / 大 · 浅色与深色）」一行；「关于」补充小组件说明与 WidgetKit 致谢；首页底部提示增加添加小组件的引导。
+- **版本展示**：应用内版本号更新为 `V0.1.0 (Build 1)`；更新检测的 `normalized` 同时兼容 `v` / `V` 前缀（GitHub 标签为 `V0.1.0` 也能正确比较）。
+- **README 改版**：面向 GitHub 主页重排，新增徽章、桌面小组件浅色 / 深色预览图、小组件与实时活动结构、模块速查表、安装与签名说明、已知限制；移除与现状不符的旧 CI 描述。
+- **文档与素材**：新增 `docs/widget-preview.png`（小组件浅色 / 深色示意图）与 `docs/app-icon.png`。
+- **工程配置**：`project.yml` 为 `LiveInterpreter` 与 `LiveInterpreterWidget` 增加 App Group entitlements；`AppReleaseVersion` 升至 `0.1.0`（`CFBundleShortVersionString` 仍按约定保持 `1.0`）。
+
+### 新增与修改文件
+
+| 类型 | 文件 | 说明 |
+| --- | --- | --- |
+| 新增 | `Shared/SubtitleSnapshot.swift` | 字幕快照模型（最多 4 句）与 App Group 存储 |
+| 新增 | `LiveInterpreter/App/WidgetSnapshotPublisher.swift` | 主 App 侧写快照 + 节流刷新时间线 |
+| 新增 | `LiveInterpreterWidget/SubtitleWidget.swift` | 桌面小组件 UI、时间线、浅色 / 深色背景 |
+| 新增 | `LiveInterpreter/LiveInterpreter.entitlements`、`LiveInterpreterWidget/LiveInterpreterWidget.entitlements` | App Group 能力（由 XcodeGen 生成） |
+| 修改 | `LiveInterpreterWidget/LiveInterpreterWidgetBundle.swift` | 注册 `SubtitleWidget` |
+| 修改 | `LiveInterpreter/App/Interpreter.swift` | 接入小组件快照、暂停状态守卫与清理 |
+| 修改 | `LiveInterpreter/Speech/SpeechPlayer.swift` | 播报状态与回调身份修复 |
+| 修改 | `LiveInterpreter/Capture/SystemAudioCapture.swift` | 采集启动代次与过期流回收 |
+| 修改 | `LiveInterpreter/App/HomeView.swift`、`AboutView.swift`、`ProfileView.swift` | 小组件说明与入口 |
+| 修改 | `project.yml`、`README.md`、`docs/` | 版本号、App Group、GitHub 页面与预览图 |
+
+### 安装与升级
+
+- 本包仍为**未签名**真机包，需要自行签名后安装，方式与 V0.0.3 相同（Sideloadly / AltStore / TestFlight）。
+- 从 V0.0.3 覆盖安装：签名方式不变时可直接覆盖，语言与音色设置保留。
+- **新增要求**：由于加入了 App Group，本次重签时请确认签名配置里包含 `group.com.example.liveinterpreter`；若使用免费 Apple ID 导致扩展或 App Group 不可用，锁屏实时活动与桌面小组件将无法工作，同传主流程不受影响。
+
+### 升级后验证清单
+
+| 检查项 | 预期结果 |
+| --- | --- |
+| 桌面小组件添加 | 桌面长按 → 编辑 → 添加小组件 → 搜索「耳译AI」可见「实时翻译字幕」，三种尺寸均可添加 |
+| 浅色 / 深色外观 | 系统切浅色 / 深色，小组件背景、文字对比度随之切换，无文字看不清或溢出 |
+| 实时刷新 | 开始同传并播放外语内容，小组件按句更新最新译文与原文；状态显示「同传中」 |
+| 暂停 / 结束 | 暂停后状态变「已暂停」且字幕不再刷新；结束后保留最后内容并显示「已结束」 |
+| 异常退出 | 同传中强杀 App，约 3 分钟后小组件回到「已结束」，不会一直显示「同传中」 |
+| 首次引导 | 未开始过同传时，小组件显示「等待开始同传」与引导文案 |
+| 回归项 | 播报连续多句不断音；暂停后首页字幕不再滚动；共享面板启动中途点「结束」后无残留采集（顶部录音指示消失） |
+
+> 说明：V0.1.0 已通过 Codemagic（Xcode 27.3 / iOS 27.3 SDK）Release 编译且零警告，并完成包体校验；桌面小组件与上述修复尚未在真机上完成回归，需装包后逐项确认。
+
+### 安装包与构建信息
+
+| 项目 | 内容 |
+| --- | --- |
+| 文件 | `LiveInterpreter-unsigned.ipa`（3,585,362 字节，约 3.6 MB） |
+| SHA-256 | `cfe15b53e33a72dc8000b27cd50b46ee43faee91df2233f688eb4f03e3336f78` |
+| 源码提交 | `592d1ed2f9dc682267d4a95d82ab952a9535e504`（`main`） |
+| 构建 | Codemagic `6b2e3fb74d115d2b7820b6f9` · `ios-compile`（Xcode 27.3 / iOS 27.3 SDK，Release，0 警告） |
+| 包标识 | `com.example.liveinterpreter`；含 `com.example.liveinterpreter.widget` 扩展（实时活动 + 桌面小组件） |
+| 应用版本 | `AppReleaseVersion = 0.1.0`；包内 `CFBundleShortVersionString = 1.0`，`CFBundleVersion = 1` |
+
 ## V0.0.3 — 液态玻璃底部导航、语言页、我的与音色修复
 
 **发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.3 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/v0.0.3)
