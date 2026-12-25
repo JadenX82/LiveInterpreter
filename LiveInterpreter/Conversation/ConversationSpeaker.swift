@@ -15,7 +15,7 @@ final class ConversationSpeaker: NSObject {
     /// 任一方向开始 / 结束播报时回调（用于上层在播报期间抑制麦克风采集）。
     var onSpeakingChanged: ((Bool) -> Void)?
 
-    /// 播报语速档位（复用同传的 X0.8 / X1.0 / X1.2 / X1.25）。
+    /// 播报语速档位（复用同传的 X0.8 / X1.0 / X1.25 / X1.5）。
     var ratePreset: SpeechRatePreset = .normal
 
     // 中文方向（右耳）

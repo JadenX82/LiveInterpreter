@@ -91,7 +91,7 @@ final class Interpreter: ObservableObject {
         }
     }
 
-    /// 播报语速档位（X0.8 / X1.0 / X1.2 / X1.25）。切换后保存并立即作用于后续播报。
+    /// 播报语速档位（X0.8 / X1.0 / X1.25 / X1.5）。切换后保存并立即作用于后续播报。
     @Published var speechRate: SpeechRatePreset {
         didSet {
             guard speechRate != oldValue else { return }

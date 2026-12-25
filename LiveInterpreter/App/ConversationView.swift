@@ -7,7 +7,6 @@ struct ConversationView: View {
     @ObservedObject var conversation: ConversationController
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var showForeignPicker = false
 
     var body: some View {
         NavigationStack {
@@ -23,18 +22,10 @@ struct ConversationView: View {
                 }
             }
             .navigationTitle("对话")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
                 controlBar
             }
-        }
-        .confirmationDialog("对方语言", isPresented: $showForeignPicker, titleVisibility: .visible) {
-            ForEach(ConversationLanguage.foreignCases) { language in
-                Button(language.displayName) {
-                    switchForeign(to: language)
-                }
-            }
-            Button("取消", role: .cancel) {}
         }
     }
 
@@ -55,8 +46,18 @@ struct ConversationView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            Button {
-                showForeignPicker = true
+            Menu {
+                ForEach(ConversationLanguage.foreignCases) { language in
+                    Button {
+                        switchForeign(to: language)
+                    } label: {
+                        if conversation.foreignLanguage == language {
+                            Label(language.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(language.displayName)
+                        }
+                    }
+                }
             } label: {
                 languageLabel(
                     conversation.foreignLanguage.displayName,
@@ -64,7 +65,6 @@ struct ConversationView: View {
                     isMine: false
                 )
             }
-            .buttonStyle(.plain)
             .disabled(conversation.isListening)
             .opacity(conversation.isListening ? 0.55 : 1)
         }
@@ -78,9 +78,11 @@ struct ConversationView: View {
                 Text(title)
                     .font(.headline)
                     .foregroundStyle(.primary)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                if !isMine {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
             }
             Text(native)
                 .font(.caption2)

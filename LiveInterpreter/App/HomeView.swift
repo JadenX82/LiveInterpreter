@@ -26,7 +26,7 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("耳译AI")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {

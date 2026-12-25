@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 音色与语速设置页（布局参考系统设置风格的分组卡片）：
 /// - 音色：标准女声（端侧离线神经网络语音，固定不可选）
-/// - 播报语速：X0.8 / X1.0 / X1.2 / X1.25
+/// - 播报语速：X0.8 / X1.0 / X1.25 / X1.5
 /// - 英文播报口音：美式 / 英式（仅影响英文内容的播报）
 /// 底部提供「试听当前音色」按钮，用当前音色与语速朗读示例句。
 struct VoicePickerView: View {
@@ -59,10 +59,8 @@ struct VoicePickerView: View {
                         dismiss()
                     } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
-                            .frame(width: 36, height: 36, alignment: .leading)
-                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("返回")
                 }

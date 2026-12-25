@@ -37,7 +37,7 @@ final class SpeechPlayer: NSObject {
     /// 当前播报音色（由 Interpreter 根据用户选择设置）。
     var style: SpeechVoiceStyle = .standardFemale
 
-    /// 播报语速档位（X0.8 / X1.0 / X1.2 / X1.25）。
+    /// 播报语速档位（X0.8 / X1.0 / X1.25 / X1.5）。
     var ratePreset: SpeechRatePreset = .normal
 
     /// 英文播报口音（仅当待播报内容为英文时生效）。

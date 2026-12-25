@@ -30,7 +30,7 @@ struct LanguageView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("语言")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .translationTask(prepareConfiguration) { session in
                 guard let language = preparingLanguage else { return }
                 do {
