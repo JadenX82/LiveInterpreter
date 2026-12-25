@@ -47,11 +47,11 @@ workflows:
 
       - name: Package unsigned app
         script: |
-          mkdir -p out
-          ditto -c -k --sequesterRsrc --keepParent \
-            build/Build/Products/Debug-iphoneos/LiveInterpreter.app \
-            out/LiveInterpreter-unsigned.zip
+          rm -rf out Payload
+          mkdir -p out Payload
+          cp -R build/Build/Products/Debug-iphoneos/LiveInterpreter.app Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload out/LiveInterpreter-unsigned.ipa
     artifacts:
-      - out/LiveInterpreter-unsigned.zip
+      - out/LiveInterpreter-unsigned.ipa
       - build-device.log
       - /tmp/xcodebuild_logs/*.log

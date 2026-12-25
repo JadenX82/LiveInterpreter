@@ -89,6 +89,12 @@ struct HomeView: View {
                         }
                     }
                 }
+
+                Section("诊断") {
+                    NavigationLink("延迟诊断") {
+                        DiagnosticsView(diagnostics: interpreter.diagnostics)
+                    }
+                }
             }
             .navigationTitle("耳译")
         }

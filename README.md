@@ -39,22 +39,23 @@ git push -u origin main
 
 打开仓库的 **Actions → iOS Build**。失败时下载 `build-device-log` 就能看到完整的 `xcodebuild` 报错。
 
-注意：CI 只能验证「能编译、能启动」。系统音频采集、AirPods 混音、灵动岛必须真机验证；要装到自己的 iPhone 上，需要 Apple Developer Program + TestFlight，或借一台 Mac 用数据线安装（免费 Apple ID 签的包 7 天过期）。
+注意：CI 只能验证「能编译通过」。系统音频采集、AirPods 混音、灵动岛必须真机验证。Codemagic 的 `ios-compile` 会产出未签名安装包 `out/LiveInterpreter-unsigned.ipa`（下载 artifacts 即可）。没有 Mac 时，用 Windows 上的 Sideloadly 或 AltStore 以免费 Apple ID 重签后安装（7 天过期）；有 Apple Developer Program（$99/年）则走 TestFlight 更省事。
 
 ## 链路与对应文件
 
 | 步骤 | 文件 | 要点 |
 | --- | --- | --- |
 | 捕获系统音频 | `Capture/SystemAudioCapture.swift` | `SCContentSharingPicker` 取 `SCContentFilter` → `SCStream`，`capturesAudio = true`、`excludesCurrentProcessAudio = true`、48 kHz 单声道 |
-| CMSampleBuffer → PCM | 同上 | `CMSampleBufferCopyPCMDataIntoAudioBufferList` 转 `AVAudioPCMBuffer` |
-| 流式转写 | `Speech/TranscriptionEngine.swift` | `SpeechAnalyzer` + `SpeechTranscriber(en-US)`，开 `.volatileResults`；段句交给它自带的 endpointing，没另做 VAD |
+| CMSampleBuffer → PCM | 同上 | `sampleBuffer.copyPCMData(fromRange:into:)` 转成 `AVAudioPCMBuffer`，再由 `AnalyzerInputConverter` 转为分析器所需格式 |
+| 流式转写 | `Speech/TranscriptionEngine.swift` | `SpeechAnalyzer` + `SpeechTranscriber(en-US)`，开 `.volatileResults`；断句交给它自带的 endpointing，没另做 VAD |
 | 本地翻译 | `Speech/TranslationEngine.swift` | `TranslationSession(installedSource:target:preferredStrategy: .lowLatency)`，逐句翻译 |
 | 播报 + 压低原声 | `Speech/SpeechPlayer.swift` | `AVAudioSession(.playback, .spokenAudio, [.mixWithOthers, .duckOthers])`；只在真正发声时 duck，队列上限 2 句 |
 | 实时活动 | `LiveActivity/LiveActivityController.swift` | 按句 `activity.update`；启动前先清掉上次残留的 activity |
 | 灵动岛 / 锁屏 UI | `LiveInterpreterWidget/TranslationLiveActivity.swift` | 紧凑=图标+末尾 5 字；展开=英中两行+暂停/结束；锁屏=3 行 |
 | 悬浮按钮 | `Shared/InterpreterIntents.swift` | 三个 `LiveActivityIntent`，`NotificationCenter` 通知主 App；不打开 App |
 | 编排 | `App/Interpreter.swift` | 采集→转写→翻译→播报、暂停/继续/结束、错误收敛 |
-| 首页 | `App/HomeView.swift` | 状态、权限、语言包下载（`.translationTask` + `prepareTranslation()`）、字幕列表 |
+| 延迟诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 每句记 4 个时间点（定稿 / 译文 / 开始播报 / 播完），首页可看最近 20 句与丢句数，支持导出 CSV |
+| 首页 | `App/HomeView.swift` | 状态、权限、语言包下载（`.translationTask` + `prepareTranslation()`）、字幕列表、诊断入口 |
 
 配置项（`project.yml` 生成进 Info.plist）：`UIBackgroundModes = [audio, screen-capture]`、`NSSupportsLiveActivities = YES`、`NSScreenCaptureUsageDescription`、`NSSpeechRecognitionUsageDescription`。
 
@@ -67,14 +68,14 @@ git push -u origin main
 - **横屏紧凑宽度**：没读 `isDynamicIslandLimitedInWidth`，横屏时 compact 文案可能被挤。
 - 云端译校、术语表、SRT 导出、场记。
 
-## 首次编译可能要修的点（按可能性排序）
+## 首次编译已踩过的坑（已修复）
 
-1. `LiveActivityIntent` 的 `perform()` 若报隔离错误：给 `perform` 加 `@MainActor`。
-2. `SCContentSharingPickerObserver` / `SCStreamDelegate` 的参数类型（`Error` vs `any Error`、`SCStream?`）与 SDK 有出入时，按 fix-it 改，一共 3 个方法。
-3. `SpeechAnalyzer(modules:)`、`AnalyzerInputConverter(analyzerFormat:)` 如果要求显式传 `options:` / `configurationHandler:`，补上默认值。
-4. 若 `screen-capture` 这个 `UIBackgroundModes` 值被 App Store Connect 拒绝：确认用 Xcode 27 正式版归档（该值 2026-08 前会被拒，Apple 已修复）。
-5. 如果 `TranslationSession(installedSource:)` 在语言包缺失时直接抛错：先走首页“准备语言包”，注意 `prepareTranslation()` 只能在 `.translationTask` 里拿到的 session 上调用。
-6. 若首页点开始没弹共享面板：确认 `SCContentSharingPicker.shared.add(observer)` 的对象没有被释放（这里由 `pickerObserver` 强引用）。
+1. `SpeechAnalyzer` 需要显式传 `options: nil`。
+2. `AnalyzerInputConverter` 用工厂方法 `converter(compatibleWith: [transcriber])`，不要用 `init(analyzerFormat:)`。
+3. `Interpreter.swift` 用了 `ObservableObject` / `@Published` 需要 `import Combine`，用了 `LanguageAvailability` 需要 `import Translation`。
+4. `CMSampleBuffer` 转 PCM 用 `copyPCMData(fromRange:into:)`，`mutableAudioBufferList` 本身就是 `UnsafeMutablePointer<AudioBufferList>`。
+5. `PickerObserver` 调用 `SystemAudioCapture` 的 `pickerDidUpdate` / `pickerDidCancel` / `pickerDidFail`，这三个方法必须是 `fileprivate` 而不是 `private`；`PickerObserver.init` 要调用 `super.init()`。
+6. 若 `screen-capture` 这个 `UIBackgroundModes` 值被 App Store Connect 拒绝：确认用 Xcode 27 正式版归档（该值 2026-08 前会被拒，Apple 已修复）。
 
 ## 真机验证清单
 

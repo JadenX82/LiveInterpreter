@@ -43,6 +43,12 @@ final class Interpreter: ObservableObject {
         }
     }
 
+    /// 已定稿、等待翻译的句子；记录定稿时刻，用于诊断端到端延迟。
+    private struct PendingSentence: Sendable {
+        let text: String
+        let finalizedAt: Date
+    }
+
     @Published private(set) var status: Status = .idle
     @Published private(set) var lines: [Line] = []
     @Published private(set) var liveEnglish = ""
@@ -52,10 +58,11 @@ final class Interpreter: ObservableObject {
     private let translator = TranslationEngine()
     private let player = SpeechPlayer()
     private let liveActivity = LiveActivityController()
+    let diagnostics = DiagnosticsStore()
 
     private var engine: TranscriptionEngine?
     private var pipelineTask: Task<Void, Never>?
-    private var sentenceContinuation: AsyncStream<String>.Continuation?
+    private var sentenceContinuation: AsyncStream<PendingSentence>.Continuation?
     private var controlObserver: NSObjectProtocol?
 
     var isBusy: Bool {
@@ -68,6 +75,16 @@ final class Interpreter: ObservableObject {
     }
 
     init() {
+        player.onStart = { [weak self] id in
+            self?.diagnostics.markSpoken(id)
+        }
+        player.onFinish = { [weak self] id in
+            self?.diagnostics.markFinished(id)
+        }
+        player.onDrop = { [weak self] id in
+            self?.diagnostics.markDropped(id)
+        }
+
         // 灵动岛 / 锁屏按钮（LiveActivityIntent）会 post 这条通知。
         controlObserver = NotificationCenter.default.addObserver(
             forName: .interpreterControl,
@@ -111,7 +128,7 @@ final class Interpreter: ObservableObject {
             engine = transcription
 
             // 已定稿的句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
-            let (stream, continuation) = AsyncStream.makeStream(of: String.self)
+            let (stream, continuation) = AsyncStream.makeStream(of: PendingSentence.self)
             sentenceContinuation = continuation
             pipelineTask = Task { [weak self] in
                 for await sentence in stream {
@@ -190,25 +207,40 @@ final class Interpreter: ObservableObject {
 
         liveEnglish = text
         if isFinal {
-            sentenceContinuation?.yield(text)
+            sentenceContinuation?.yield(PendingSentence(text: text, finalizedAt: Date()))
         }
     }
 
-    private func translateAndSpeak(_ sentence: String) async {
-        guard status == .listening else { return }
+    private func translateAndSpeak(_ sentence: PendingSentence) async {
+        guard status == .listening else {
+            diagnostics.noteDrop()
+            return
+        }
         do {
-            let chinese = try await translator.translate(sentence)
-            guard !chinese.isEmpty, status == .listening else { return }
+            let chinese = try await translator.translate(sentence.text)
+            guard !chinese.isEmpty, status == .listening else {
+                diagnostics.noteDrop()
+                return
+            }
 
-            lines.append(Line(english: sentence, chinese: chinese))
+            let translatedAt = Date()
+            lines.append(Line(english: sentence.text, chinese: chinese))
             if lines.count > 60 {
                 lines.removeFirst(lines.count - 60)
             }
 
+            let traceID = diagnostics.record(
+                english: sentence.text,
+                chinese: chinese,
+                finalizedAt: sentence.finalizedAt,
+                translatedAt: translatedAt
+            )
+
             // 按句更新实时活动：每 2–4 秒一次，不做逐字刷新。
-            await liveActivity.update(english: sentence, chinese: chinese)
-            player.speak(chinese)
+            await liveActivity.update(english: sentence.text, chinese: chinese)
+            player.speak(chinese, id: traceID)
         } catch {
+            diagnostics.noteDrop()
             errorMessage = "翻译失败：\(error.localizedDescription)"
         }
     }
