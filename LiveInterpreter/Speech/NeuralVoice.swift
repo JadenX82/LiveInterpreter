@@ -246,7 +246,7 @@ final class NeuralVoiceEngine {
         append(UInt16(1))                  // PCM
         append(channels)                   // 2 声道
         append(UInt32(sampleRate))
-        append(UInt32(sampleRate * UInt32(blockAlign)))   // byte rate
+        append(UInt32(sampleRate * blockAlign))   // byte rate
         append(UInt16(blockAlign))
         append(bitsPerSample)
         data.append(contentsOf: Array("data".utf8))
