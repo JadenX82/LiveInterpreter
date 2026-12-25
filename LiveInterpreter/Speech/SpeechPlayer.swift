@@ -26,6 +26,12 @@ final class SpeechPlayer: NSObject {
     /// 当前播报音色（由 Interpreter 根据用户选择设置）。
     var style: SpeechVoiceStyle = .standardFemale
 
+    /// 播报语速档位（X0.8 / X1.0 / X1.2）。
+    var ratePreset: SpeechRatePreset = .normal
+
+    /// 英文播报口音（仅当待播报内容为英文时生效）。
+    var englishAccent: EnglishAccent = .american
+
     /// 待播队列上限：超过就丢最旧的，避免译文越积越晚。
     private let maxPending = 2
 
@@ -84,14 +90,38 @@ final class SpeechPlayer: NSObject {
         isBusy = true
 
         let utterance = AVSpeechUtterance(string: item.text)
-        utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
-        // 音色只在「标准女声 / 标准男声」之间切换；标准男声在无原生男声时下沉音高。
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * style.rate
-        utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
+        if Self.isPredominantlyEnglish(item.text) {
+            // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
+            utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
+                ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
+            utterance.pitchMultiplier = 1.0
+        } else {
+            // 中文译文：女声 / 男声两档；标准男声在无原生男声时下沉音高。
+            utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
+            utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
+        }
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * ratePreset.rate
         utterance.preUtteranceDelay = 0
         utterance.postUtteranceDelay = 0.05
         currentUtterance = utterance
         synthesizer.speak(utterance)
+    }
+
+    /// 待播报文本是否以英文为主：有拉丁字母，且不含汉字 / 假名 / 谚文。
+    private static func isPredominantlyEnglish(_ text: String) -> Bool {
+        var hasLatin = false
+        for scalar in text.unicodeScalars {
+            let value = scalar.value
+            if (0x4E00...0x9FFF).contains(value)
+                || (0x3040...0x30FF).contains(value)
+                || (0xAC00...0xD7AF).contains(value) {
+                return false
+            }
+            if (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value) {
+                hasLatin = true
+            }
+        }
+        return hasLatin
     }
 }
 

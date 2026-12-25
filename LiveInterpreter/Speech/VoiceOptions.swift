@@ -28,6 +28,14 @@ enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// 音色页分段控件上的选项名（女声 / 男声）。
+    var pickerTitle: String {
+        switch self {
+        case .standardFemale: return "女声"
+        case .standardMale: return "男声"
+        }
+    }
+
     var subtitle: String {
         switch self {
         case .standardFemale: return "系统普通话女声，自然清晰"
@@ -55,6 +63,64 @@ enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .standardFemale: return 1.0
         case .standardMale: return 1.0
+        }
+    }
+}
+
+/// 播报语速：对应音色页的 X0.8 / X1.0 / X1.2 三档，倍率作用于系统默认语速。
+enum SpeechRatePreset: String, CaseIterable, Identifiable, Sendable {
+    case slow = "0.8"
+    case normal = "1.0"
+    case fast = "1.2"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .slow: return "X0.8"
+        case .normal: return "X1.0"
+        case .fast: return "X1.2"
+        }
+    }
+
+    /// 相对 AVSpeechUtteranceDefaultSpeechRate 的倍率。
+    var rate: Float {
+        switch self {
+        case .slow: return 0.8
+        case .normal: return 1.0
+        case .fast: return 1.2
+        }
+    }
+
+    static func resolveSaved(_ raw: String?) -> SpeechRatePreset {
+        guard let raw else { return .normal }
+        return SpeechRatePreset(rawValue: raw) ?? .normal
+    }
+}
+
+/// 英文播报口音：只影响英文内容的播报语音（中文译文播报仍使用普通话语音）。
+enum EnglishAccent: String, CaseIterable, Identifiable, Sendable {
+    case american = "en-US"
+    case british = "en-GB"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .american: return "美式"
+        case .british: return "英式"
+        }
+    }
+
+    var languageIdentifier: String { rawValue }
+
+    static func resolveSaved(_ raw: String?) -> EnglishAccent {
+        guard let raw else { return .american }
+        switch raw {
+        case EnglishAccent.british.rawValue, "british":
+            return .british
+        default:
+            return .american
         }
     }
 }
@@ -144,6 +210,35 @@ enum VoiceCatalog {
         resolved.available
     }
 
+    /// 英文播报语音缓存：按「口音 + 性别」挑选，避免每次播报都枚举系统语音。
+    private static let englishCache: [String: AVSpeechSynthesisVoice] = makeEnglishCache()
+
+    private static func makeEnglishCache() -> [String: AVSpeechSynthesisVoice] {
+        let english = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.hasPrefix("en-") && !$0.voiceTraits.contains(.isNoveltyVoice)
+        }
+        var map: [String: AVSpeechSynthesisVoice] = [:]
+        for accent in EnglishAccent.allCases {
+            let candidates = english.filter { $0.language == accent.languageIdentifier }
+            for style in SpeechVoiceStyle.allCases {
+                let desired: AVSpeechSynthesisVoiceGender = style == .standardMale ? .male : .female
+                let picked = candidates.first { $0.gender == desired }
+                    ?? AVSpeechSynthesisVoice(language: accent.languageIdentifier)
+                    ?? candidates.first
+                if let picked {
+                    map["\(accent.rawValue)|\(style.rawValue)"] = picked
+                }
+            }
+        }
+        return map
+    }
+
+    /// 英文播报语音（美式 / 英式 × 女声 / 男声）；找不到时回退系统英文默认语音。
+    static func englishVoice(for accent: EnglishAccent, style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
+        englishCache["\(accent.rawValue)|\(style.rawValue)"]
+            ?? AVSpeechSynthesisVoice(language: accent.languageIdentifier)
+    }
+
     static func voice(for style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
         resolved.presets[style]
     }
@@ -200,7 +295,7 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
         synthesizer.delegate = self
     }
 
-    func play(sample: String, style: SpeechVoiceStyle) {
+    func play(sample: String, style: SpeechVoiceStyle, rate: SpeechRatePreset) {
         activateSessionIfNeeded()
 
         // 先停掉上一条；didCancel 会用 utterance 身份过滤旧回调，不会误清掉新的试听状态。
@@ -208,7 +303,7 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
 
         let utterance = AVSpeechUtterance(string: sample)
         utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * style.rate
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * rate.rate
         utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
         utterance.postUtteranceDelay = 0.05
         utterance.volume = 1.0

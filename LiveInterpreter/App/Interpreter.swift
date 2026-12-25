@@ -51,6 +51,8 @@ final class Interpreter: ObservableObject {
 
     private static let sourceLanguageKey = "interpreter.sourceLanguage"
     private static let voiceStyleKey = "interpreter.voiceStyle"
+    private static let speechRateKey = "interpreter.speechRate"
+    private static let englishAccentKey = "interpreter.englishAccent"
 
     @Published private(set) var status: Status = .idle
     @Published private(set) var lines: [Line] = []
@@ -71,6 +73,24 @@ final class Interpreter: ObservableObject {
             guard voiceStyle != oldValue else { return }
             UserDefaults.standard.set(voiceStyle.rawValue, forKey: Self.voiceStyleKey)
             player.style = voiceStyle
+        }
+    }
+
+    /// 播报语速档位（X0.8 / X1.0 / X1.2）。切换后保存并立即作用于后续播报。
+    @Published var speechRate: SpeechRatePreset {
+        didSet {
+            guard speechRate != oldValue else { return }
+            UserDefaults.standard.set(speechRate.rawValue, forKey: Self.speechRateKey)
+            player.ratePreset = speechRate
+        }
+    }
+
+    /// 英文播报口音（美式 / 英式）。切换后保存；仅影响英文内容的播报。
+    @Published var englishAccent: EnglishAccent {
+        didSet {
+            guard englishAccent != oldValue else { return }
+            UserDefaults.standard.set(englishAccent.rawValue, forKey: Self.englishAccentKey)
+            player.englishAccent = englishAccent
         }
     }
 
@@ -105,10 +125,20 @@ final class Interpreter: ObservableObject {
         let savedVoice = SpeechVoiceStyle.resolveSaved(
             UserDefaults.standard.string(forKey: Self.voiceStyleKey)
         )
+        let savedRate = SpeechRatePreset.resolveSaved(
+            UserDefaults.standard.string(forKey: Self.speechRateKey)
+        )
+        let savedAccent = EnglishAccent.resolveSaved(
+            UserDefaults.standard.string(forKey: Self.englishAccentKey)
+        )
 
         self.sourceLanguage = savedLanguage
         self.voiceStyle = savedVoice
+        self.speechRate = savedRate
+        self.englishAccent = savedAccent
         self.player.style = savedVoice
+        self.player.ratePreset = savedRate
+        self.player.englishAccent = savedAccent
 
         // 后台预热系统中文语音列表，避免首播 / 首次打开音色页时卡顿。
         DispatchQueue.global(qos: .utility).async {

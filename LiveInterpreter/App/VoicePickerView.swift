@@ -1,152 +1,247 @@
 import AVFoundation
 import SwiftUI
 
-/// 音色选择页：标准女声 / 标准男声两档可试听，底部列出本机可用的普通话语音与下载更高质量语音的提示。
+/// 音色与语速设置页（布局参考系统设置风格的分组卡片）：
+/// - 音色：女声 / 男声（仅部分语言支持男声）
+/// - 播报语速：X0.8 / X1.0 / X1.2
+/// - 英文播报口音：美式 / 英式（仅影响英文内容的播报）
+/// 底部提供「试听当前音色」按钮，用当前音色与语速朗读示例句。
 struct VoicePickerView: View {
     @Binding var selected: SpeechVoiceStyle
+    @Binding var speechRate: SpeechRatePreset
+    @Binding var englishAccent: EnglishAccent
     var previewEnabled: Bool = true
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var preview = VoicePreviewPlayer()
-    @State private var voices: [AVSpeechSynthesisVoice] = []
-    @State private var didLoadVoices = false
 
     private let sample = "这是耳译AI的试听示例，原声会被压低，译文按句播放。"
 
-    /// 每个预设对应的实际发音人；读取的是缓存映射，不在列表循环里反复枚举系统语音。
-    private var currentVoiceID: String? {
-        VoiceCatalog.voice(for: selected)?.identifier
+    private var isPreviewing: Bool {
+        preview.speakingStyle != nil
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(SpeechVoiceStyle.allCases) { style in
-                        row(for: style)
-                    }
-                } header: {
-                    Text("播报音色")
-                } footer: {
-                    Text(previewEnabled
-                         ? "只保留两档标准音色：标准女声使用本机普通话女声（婷婷）；标准男声由同一语音降低音高合成，系统未向第三方 App 开放普通话男声。点右侧按钮可试听。"
-                         : "同传进行中可切换音色；试听需等本次同传结束或暂停后再进行。")
-                }
+            ZStack {
+                Color(uiColor: .systemGroupedBackground)
+                    .ignoresSafeArea()
 
-                Section("本机可用的中文语音") {
-                    if !didLoadVoices {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("正在读取本机语音…")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else if voices.isEmpty {
-                        Text("未找到中文语音，请先在系统设置中安装中文语音。")
+                ScrollView {
+                    VStack(spacing: 14) {
+                        settingsCard
+                        previewButton
+
+                        Text(previewEnabled
+                             ? "试听会使用当前音色与语速朗读示例句；同传进行中也可切换，设置立即用于后续播报。"
+                             : "同传进行中可切换音色、语速与口音；试听需等本次同传结束或暂停后再进行。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(voices, id: \.identifier) { voice in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(voice.name)
-                                        .font(.subheadline)
-                                    Text("\(voice.language) · \(VoiceCatalog.qualityLabel(voice))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if voice.identifier == currentVoiceID {
-                                    Text("当前")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(Palette.teal)
-                                }
-                            }
-                        }
-                    }
-                }
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10)
 
-                Section("获得更好听的音色") {
-                    Text("打开「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」，下载「婷婷」的“增强”或“高级”语音，标准女声与标准男声都会更自然；刚下载的新语音重新打开耳译AI 后生效。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        Text("音色基于系统普通话语音合成；打开「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」下载婷婷的“增强 / 高级”语音后重新打开耳译AI，声音会更自然。")
+                            .font(.footnote)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
                 }
             }
-            .navigationTitle("音色")
+            .navigationTitle("音色与语速")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
                         preview.stop()
                         dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 36, height: 36, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("返回")
                 }
             }
-            .task {
-                guard !didLoadVoices else { return }
-                voices = VoiceCatalog.chineseVoices()
-                didLoadVoices = true
-            }
+            .onChange(of: selected) { _, _ in stopPreviewIfPlaying() }
+            .onChange(of: speechRate) { _, _ in stopPreviewIfPlaying() }
+            .onChange(of: englishAccent) { _, _ in stopPreviewIfPlaying() }
             .onDisappear {
                 preview.stop()
             }
         }
     }
 
-    private func row(for style: SpeechVoiceStyle) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                selected = style
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: style.symbol)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Palette.teal)
-                        .frame(width: 28)
+    // MARK: - 设置卡片
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(style.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text(style.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading)
-                    }
-
-                    Spacer(minLength: 6)
-
-                    if selected == style {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Palette.teal)
-                    }
-                }
-                .contentShape(Rectangle())
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            settingSection(title: "音色", hint: "仅部分语言支持男声") {
+                SegmentedOptionBar(
+                    options: SpeechVoiceStyle.allCases,
+                    selection: $selected,
+                    label: \.pickerTitle
+                )
             }
-            .buttonStyle(.plain)
 
-            Button {
-                if preview.speakingStyle == style {
-                    preview.stop()
-                } else {
-                    preview.play(sample: sample, style: style)
-                }
-            } label: {
-                Image(systemName: preview.speakingStyle == style ? "stop.fill" : "play.fill")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 26, height: 26)
+            settingSection(title: "播报语速") {
+                SegmentedOptionBar(
+                    options: SpeechRatePreset.allCases,
+                    selection: $speechRate,
+                    label: \.title
+                )
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-            .tint(Palette.teal)
-            .disabled(!previewEnabled)
-            .opacity(previewEnabled ? 1 : 0.35)
-            .accessibilityLabel(preview.speakingStyle == style ? "停止试听" : "试听\(style.title)")
+
+            settingSection(title: "英文播报口音", hint: "仅影响英文内容") {
+                SegmentedOptionBar(
+                    options: EnglishAccent.allCases,
+                    selection: $englishAccent,
+                    label: \.title
+                )
+            }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+        )
+    }
+
+    private func settingSection<Content: View>(
+        title: String,
+        hint: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 17))
+                    .foregroundStyle(.primary)
+                if let hint {
+                    Text(hint)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            content()
+        }
+    }
+
+    // MARK: - 试听
+
+    private var previewButton: some View {
+        Button {
+            if isPreviewing {
+                preview.stop()
+            } else {
+                preview.play(sample: sample, style: selected, rate: speechRate)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isPreviewing ? "stop.fill" : "play.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                Text(isPreviewing ? "停止试听" : "试听当前音色")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(Color(uiColor: .systemBlue))
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!previewEnabled)
+        .opacity(previewEnabled ? 1 : 0.4)
+        .accessibilityLabel(isPreviewing ? "停止试听" : "试听当前音色")
+    }
+
+    private func stopPreviewIfPlaying() {
+        guard isPreviewing else { return }
+        preview.stop()
+    }
+}
+
+/// 分段选择条：浅灰胶囊轨道 + 白色选中滑块 + 蓝色选中文字。
+private struct SegmentedOptionBar<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> String
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var thumbNamespace
+
+    private let blue = Color(uiColor: .systemBlue)
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.self) { option in
+                let isSelected = option == selection
+                Button {
+                    selection = option
+                } label: {
+                    Text(label(option))
+                        .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? blue : Color.primary.opacity(0.72))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background {
+                            if isSelected {
+                                Capsule(style: .continuous)
+                                    .fill(thumbFill)
+                                    .shadow(
+                                        color: Color.black.opacity(colorScheme == .dark ? 0 : 0.08),
+                                        radius: 3,
+                                        x: 0,
+                                        y: 1
+                                    )
+                                    .matchedGeometryEffect(id: "thumb", in: thumbNamespace)
+                            }
+                        }
+                        .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(label(option))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(trackFill)
+        )
+        .animation(.snappy(duration: 0.22), value: selection)
+    }
+
+    private var trackFill: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(white: 1, alpha: 0.08)
+                : UIColor(red: 0.945, green: 0.945, blue: 0.96, alpha: 1)
+        })
+    }
+
+    private var thumbFill: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(white: 1, alpha: 0.18)
+                : UIColor.white
+        })
     }
 }
 
 #Preview {
-    VoicePickerView(selected: .constant(.standardFemale))
+    VoicePickerView(
+        selected: .constant(.standardFemale),
+        speechRate: .constant(.normal),
+        englishAccent: .constant(.american)
+    )
 }

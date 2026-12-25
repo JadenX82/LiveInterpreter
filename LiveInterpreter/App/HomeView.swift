@@ -39,7 +39,12 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $showVoicePicker) {
-            VoicePickerView(selected: $interpreter.voiceStyle, previewEnabled: !interpreter.isBusy)
+            VoicePickerView(
+                selected: $interpreter.voiceStyle,
+                speechRate: $interpreter.speechRate,
+                englishAccent: $interpreter.englishAccent,
+                previewEnabled: !interpreter.isBusy
+            )
         }
     }
 
@@ -154,7 +159,7 @@ struct HomeView: View {
                     Text("播报音色")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text(interpreter.voiceStyle.title)
+                    Text("\(interpreter.voiceStyle.title) · \(interpreter.speechRate.title)")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                 }
