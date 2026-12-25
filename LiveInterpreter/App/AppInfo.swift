@@ -18,9 +18,9 @@ enum AppInfo {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
 
-    /// 对外展示的版本，例如 `v0.0.3 (Build 1)`。
+    /// 对外展示的版本，例如 `V0.0.3 (Build 1)`。
     static var versionDisplay: String {
-        "v\(releaseVersion) (Build \(buildNumber))"
+        "V\(releaseVersion) (Build \(buildNumber))"
     }
 
     /// 当前设备与系统，例如 `iPhone · iOS 27.0`。

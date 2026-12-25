@@ -1,8 +1,8 @@
-# 耳译 LiveInterpreter — iOS 27 骨架
+# 耳译AI LiveInterpreter — iOS 27 骨架
 
 iOS 27 only。系统音频（其他 App）→ 本地英语 / 日语 / 韩语转写 → 本地翻译为简体中文 → 译文进 AirPods 并压低原声 → 灵动岛做控制台。
 
-> 说明：这个工程按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit）编写，由 Codemagic（Xcode 27.3 / iOS 27.3 SDK）以 Release 配置构建，v0.0.1 至 v0.0.3 未签名包已发布在 GitHub Releases；v0.0.1 已在 iPhone 真机运行验证。
+> 说明：这个工程按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit）编写，由 Codemagic（Xcode 27.3 / iOS 27.3 SDK）以 Release 配置构建，V0.0.1 至 V0.0.3 未签名包已发布在 GitHub Releases；V0.0.1 已在 iPhone 真机运行验证。
 >
 > 更新日志见 [CHANGELOG.md](CHANGELOG.md)，安装包与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
 

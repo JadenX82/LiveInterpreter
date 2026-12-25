@@ -12,7 +12,7 @@ struct AboutView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .shadow(color: Palette.indigo.opacity(0.22), radius: 12, x: 0, y: 6)
 
-                    Text("耳译")
+                    Text("耳译AI")
                         .font(.title2.weight(.bold))
                     Text("LiveInterpreter")
                         .font(.subheadline)

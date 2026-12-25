@@ -31,7 +31,7 @@ targets:
     info:
       path: LiveInterpreter/Info.plist
       properties:
-        CFBundleDisplayName: 耳译
+        CFBundleDisplayName: 耳译AI
         CFBundleIconName: AppIcon
         AppReleaseVersion: "0.0.3"
         UILaunchScreen: {}
@@ -61,7 +61,7 @@ targets:
     info:
       path: LiveInterpreterWidget/Info.plist
       properties:
-        CFBundleDisplayName: 耳译
+        CFBundleDisplayName: 耳译AI
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 

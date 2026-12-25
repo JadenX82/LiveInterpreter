@@ -11,7 +11,7 @@ struct ReleaseInfo: Decodable, Identifiable, Sendable {
 
     var id: String { tagName }
 
-    /// 去掉前缀 v 的版本号，例如 `v0.0.3` → `0.0.3`。
+    /// 去掉前缀 v / V 的版本号，例如 `V0.0.3` → `0.0.3`。
     var displayVersion: String { UpdateChecker.normalized(tagName) }
 
     var pageURL: URL? { URL(string: htmlURL) }
@@ -72,7 +72,7 @@ enum UpdateChecker {
         }
     }
 
-    /// `v0.0.3` → `0.0.3`
+    /// `V0.0.3` → `0.0.3`
     static func normalized(_ tag: String) -> String {
         var value = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.hasPrefix("v") || value.hasPrefix("V") {

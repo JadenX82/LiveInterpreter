@@ -12,7 +12,7 @@ enum InterpreterError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .speechNotAuthorized:
-            return "未获得语音识别权限，请到系统设置里允许“耳译”使用语音识别。"
+            return "未获得语音识别权限，请到系统设置里允许“耳译AI”使用语音识别。"
         case .translationNotInstalled(let language):
             return "\(language.pairTitle) 语言包尚未安装，请先在「语言」页下载“\(language.pairTitle)”语言包。"
         case .translationUnsupported(let language):

@@ -11,7 +11,7 @@ struct VoicePickerView: View {
     @State private var voices: [AVSpeechSynthesisVoice] = []
     @State private var didLoadVoices = false
 
-    private let sample = "这是耳译的试听示例，原声会被压低，译文按句播放。"
+    private let sample = "这是耳译AI的试听示例，原声会被压低，译文按句播放。"
 
     /// 每个预设对应的实际发音人；读取的是缓存映射，不在列表循环里反复枚举系统语音。
     private var currentVoiceID: String? {
@@ -67,7 +67,7 @@ struct VoicePickerView: View {
                 }
 
                 Section("获得更好听的音色") {
-                    Text("打开「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」，下载“增强”或“高级”语音。耳译会自动优先选用音质更高的中文语音；刚下载的新语音重新打开耳译后生效。")
+                    Text("打开「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」，下载“增强”或“高级”语音。耳译AI会自动优先选用音质更高的中文语音；刚下载的新语音重新打开耳译AI后生效。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
