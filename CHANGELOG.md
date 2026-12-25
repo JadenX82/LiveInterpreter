@@ -2,6 +2,36 @@
 
 「耳译AI LiveInterpreter」的版本更新记录。安装包下载与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
 
+## V0.1.5 — 画中画（PiP）场景适配：采集流自动恢复、回环桥重连与小组件重试
+
+**发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.6 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/V0.1.5)
+
+针对「采集音源时视频开在画中画模式」的场景加固了整条链路：视频进入 / 退出画中画、横竖屏切换或源 App 上下文变化时，系统可能重建或停止采集流；本版会自动恢复采集，并保证桌面小组件在后台持续读到最新状态与字幕。
+
+### 调整
+
+| 项目 | 调整 |
+| --- | --- |
+| 采集流自动恢复 | `SystemAudioCapture` 记住最近一次 `SCContentFilter`；遇到 `systemStoppedStream`、`failedApplicationConnectionInvalid / Interrupted`、`failedNoMatchingApplicationContext` 等系统级停流错误时，间隔 0.9 秒自动重建采集流，最多连续尝试 3 次；收到新音频后重置计数 |
+| 用户主动停止 | 识别 `SCStreamError.Code.userStopped`：从系统共享指示条结束共享时按正常结束处理（回到「未开始」），不再显示错误；也不会误自动重启 |
+| 回环桥保活 | `WidgetSnapshotServer` 监听失败后 1.5 秒自动重试；主 App 回到前台时 `WidgetSnapshotPublisher` 重启监听并重新推送最新快照，避免画中画切回后桥接失效 |
+| 小组件读取重试 | `SubtitleProvider` 读取 `127.0.0.1:53147/snapshot` 首次超时（约 1.2 秒）后自动重试一次（1.5 秒）；Widget 扩展 `Info.plist` 补充 `NSAllowsArbitraryLoads`，确保回环 HTTP 不被 ATS 拦截 |
+| 界面提示 | 首页状态副标题与底部提示、关于页「设备与系统」补充：视频切到画中画也会继续同传，桌面小组件同步刷新 |
+
+### 画中画场景说明
+
+- 采集源请选「整个屏幕」；视频 App 切到画中画后，其音频仍属于系统音频，会被继续采集。
+- 同传期间主 App 依赖 `UIBackgroundModes` 的 `audio` 与 `screen-capture` 在后台保持采集、翻译与回环桥响应；桌面小组件优先从回环桥读取最新快照。
+- 若系统在画中画切换时停掉采集流，本版会自动重建；若源 App 切换后持续失败，3 次重试后仍会明确报错并结束，不会静默卡住。
+
+### 回归清单
+
+- [ ] 开始同传并确认共享后，把视频 App 切到画中画：译文播报不中断，桌面小组件持续刷新到最新译文。
+- [ ] 在桌面看画中画视频：小组件状态为绿点「同传中」并按句更新；暂停变红点，继续变绿点，结束变灰点。
+- [ ] 画中画放大 / 还原、横竖屏切换后等待 1～2 秒：翻译继续，无「出现错误」。
+- [ ] 从系统共享指示条点停止：App 回到「准备就绪」，小组件变灰点「已结束」。
+- [ ] 强杀 App 约 3 分钟：小组件回落「已结束」并保留最后缓存字幕。
+
 ## V0.1.4 — 桌面小组件改走本机回环桥，修复开启同传后仍显示「未开始」与无实时字幕
 
 **发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.6 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/V0.1.4)
