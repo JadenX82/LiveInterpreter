@@ -2,6 +2,37 @@
 
 「耳译AI LiveInterpreter」的版本更新记录。安装包下载与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
 
+## V0.1.4 — 桌面小组件改走本机回环桥，修复开启同传后仍显示「未开始」与无实时字幕
+
+**发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.6 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/V0.1.4)
+
+### 现象
+
+开启同传后，App 内实时字幕与灵动岛都正常，但桌面小组件一直停在「未开始 · 等待开始同传」，状态圆点不变绿，也不显示译文。
+
+### 原因
+
+上一版让小组件优先读取 `Activity<TranslationActivityAttributes>.activities`，但 **ActivityKit 不向 Widget 扩展开放这个接口**，在小组件进程里列表始终为空；再回落到 App Group 快照时，免费 Apple ID 重签又不授予 App Group 能力，主 App 写入的快照小组件读不到。两条路径在真机上都拿不到数据，于是永远显示初始的「未开始」。
+
+### 修复
+
+| 项目 | 调整 |
+| --- | --- |
+| 主 App 本机桥 | 新增 `WidgetSnapshotServer`（Network.framework `NWListener`）：App 启动后在 `127.0.0.1:53147` 提供只读 `GET /snapshot`，返回最新 `SubtitleSnapshot` JSON；每次开始 / 暂停 / 继续 / 结束 / 新译文 / 心跳都会同步更新返回内容 |
+| 小组件读取 | `SubtitleProvider` 改为优先从本机回环桥读取（约 1.2 秒超时），不再依赖 `Activity.activities` 与 App Group；取到后写入小组件自己沙箱的本地缓存（`widget.localSnapshot.v1`） |
+| 回退链 | 本机桥不可达 → App Group 快照（付费账号签名可用）→ 小组件本地缓存；超过 3 分钟无心跳的「同传中 / 已暂停」统一回落「已结束」 |
+| 小组件配置 | Widget 扩展 `Info.plist` 补齐 `NSSupportsLiveActivities = true`（实时活动与小组件同扩展）与 `NSAppTransportSecurity.NSAllowsLocalNetworking = true`（允许回环 HTTP） |
+
+- 回环地址通信不需要 App Group，也不触发本地网络权限；同传期间主 App 处于后台音频 + 屏幕采集活跃状态，服务可持续响应；App 被挂起或杀掉后小组件按超时回退缓存并显示「已结束」。
+
+### 回归清单
+
+- [ ] 点「开始同传」并确认共享屏幕后回到桌面：小组件 1～2 秒内变绿点「同传中」，无译文时显示「正在聆听…」。
+- [ ] 播放英语 / 日语 / 韩语内容：每句译文到达后，小组件显示最新译文与原文（小 / 中 / 大三种尺寸）。
+- [ ] 暂停 → 红点「已暂停」；继续 → 绿点「同传中」；结束 → 灰点「已结束」并保留最后 4 句。
+- [ ] 同传中静音超过 3 分钟仍显示「同传中」；强杀 App 约 3 分钟后回落「已结束」。
+- [ ] 深色 / 浅色模式切换正常。
+
 ## V0.1.3 — 男声合成音高下调至 0.58，减轻女声感
 
 **发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.6 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/V0.1.3)
