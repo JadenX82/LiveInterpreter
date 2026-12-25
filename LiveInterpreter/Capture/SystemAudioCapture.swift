@@ -153,6 +153,7 @@ private final class PickerObserver: NSObject, SCContentSharingPickerObserver {
 
     init(owner: SystemAudioCapture) {
         self.owner = owner
+        super.init()
     }
 
     func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
