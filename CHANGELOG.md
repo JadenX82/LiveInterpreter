@@ -2,6 +2,26 @@
 
 「耳译AI LiveInterpreter」的版本更新记录。安装包下载与安装方式见 [Releases](https://github.com/JadenX82/LiveInterpreter/releases)。
 
+## V0.1.3 — 男声合成音高下调至 0.58，减轻女声感
+
+**发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.6 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/V0.1.3)
+
+上一版合成的男声仍偏女声：系统没有对第三方 App 开放普通话男声，男声是婷婷降调合成的，0.78 倍音高大致只到中性嗓音，离男声基频还有距离。
+
+### 修复
+
+| 项目 | 调整 |
+| --- | --- |
+| 男声音高倍率 | `SpeechVoiceStyle.standardMale.pitch` 由 0.78 降到 **0.58**，按成年男女基频比（约 120 Hz : 210 Hz ≈ 0.57）取值，接近 `AVSpeechUtterance` 的系统下限 0.5 但保留一点余量，避免过低发闷、失真 |
+| 生效范围 | 正式播报（`SpeechPlayer`）与音色页试听（`VoicePreviewPlayer`）共用 `VoiceCatalog.pitch(for:)`，两处同步生效；若本机存在可用的原生普通话男声，仍优先使用原声、不再降调 |
+| 语速 | 不受音高调整影响，仍按用户选择的 X0.8 / X1.0 / X1.2 播报 |
+
+### 回归清单
+
+- [ ] 音色页切到「男声」试听：听感应明显低沉，不再接近女声；无破音、无明显金属感。
+- [ ] 切回「女声」试听：与之前一致。
+- [ ] 正式同传播报男声，与 X0.8 / X1.0 / X1.2 三档语速分别配合正常。
+
 ## V0.1.2 — 音色页改版为「音色与语速」：女声 / 男声、三档语速、英文播报口音
 
 **发布日期**：2026-12-25　|　**适用**：iPhone · iOS 27.0 及以上　|　**安装包**：`LiveInterpreter-unsigned.ipa`（约 3.6 MB，未签名）　|　[下载](https://github.com/JadenX82/LiveInterpreter/releases/tag/V0.1.2)
