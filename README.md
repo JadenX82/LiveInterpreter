@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/平台-iOS%2027%2B-0E8B8C?style=flat-square" alt="iOS 27+">
-  <img src="https://img.shields.io/badge/版本-V0.1.0-4B50E6?style=flat-square" alt="V0.1.0">
+  <img src="https://img.shields.io/badge/版本-V0.1.1-4B50E6?style=flat-square" alt="V0.1.1">
   <img src="https://img.shields.io/badge/处理-全程端侧-1F2937?style=flat-square" alt="On-device">
   <img src="https://img.shields.io/badge/构建-Codemagic-05C3DD?style=flat-square" alt="Codemagic">
 </p>
@@ -25,8 +25,8 @@
 - **系统音频采集**：iOS 27 的 `SCContentSharingPicker` + `SCStream`，直接采集其他 App 正在播放的声音，不录麦克风、不用 Broadcast 扩展。
 - **端侧转写与翻译**：`SpeechAnalyzer` 流式转写 + Apple Translation 本地翻译，音频与文字不离开设备，无账号、无 API 费用。
 - **多源语言**：英语 / 日语 / 韩语 → 简体中文；语言包在「语言」页按需下载，可提前准备。
-- **4 档播报音色**：标准女声 / 温柔女声 / 清亮女声 / 沉稳男声，支持试听；播报时压低原声（`.duckOthers`），播完自动恢复。
-- **桌面实时字幕小组件**：小 / 中 / 大三种尺寸，显示最新原文与译文；**浅色、深色模式自动适配**，背景使用品牌渐变。
+- **两档标准音色**：标准女声 / 标准男声，支持试听；标准女声使用本机普通话女声（婷婷，优先增强 / 高级），标准男声由同一语音降低音高合成（系统未开放普通话男声）。播报时压低原声（`.duckOthers`），播完自动恢复。
+- **桌面实时字幕小组件**：小 / 中 / 大三种尺寸，显示最新原文与译文；右上角圆点标示状态（**未开始灰 / 同传中绿 / 已暂停红**）；**浅色、深色模式自动适配**，背景使用品牌渐变。
 - **灵动岛 & 锁屏**：紧凑区显示译文片段，展开态显示原文 / 译文并提供暂停、继续、结束按钮。
 - **延迟诊断**：每句记录「定稿 → 译文 → 开始播报 → 播完」四个时间点，支持查看与导出 CSV。
 - **应用内检测更新**：读取 GitHub Releases 与当前版本比较，有新版本时提示并跳转。
@@ -54,8 +54,8 @@
 从 [Releases](https://github.com/JadenX82/LiveInterpreter/releases) 下载最新安装包 `LiveInterpreter-unsigned.ipa`。
 
 > **未签名包说明**：安装包没有签名，不能直接安装，需要用你自己的 Apple ID 重签。
-> - 免费 Apple ID：用 Windows 上的 Sideloadly 重签安装，证书 7 天过期需重签；但**免费账号通常不支持 Widget 扩展与 App Group**，桌面小组件、灵动岛可能不可用。
-> - 付费开发者账号（$99/年）：用 AltStore / Xcode 自签，或用 TestFlight 分发；**桌面小组件依赖 App Group（`group.com.example.liveinterpreter`）在 App 与扩展之间共享字幕**，重签时请保留该能力。
+> - 免费 Apple ID：用 Windows 上的 Sideloadly 重签安装，证书 7 天过期需重签；免费账号不支持 App Group，但桌面小组件与实时活动已改为通过系统同步状态与字幕，**同传进行中的状态、暂停 / 继续与最新字幕仍可正常显示**；只有结束后的上次字幕保留依赖 App Group。
+> - 付费开发者账号（$99/年）：用 AltStore / Xcode 自签，或用 TestFlight 分发；重签时请保留 App Group（`group.com.example.liveinterpreter`），「已结束」后的上次字幕与兜底刷新才能完整工作。
 
 **首次使用**：到「语言」页为需要的源语言下载语言包 → 回「首页」点「开始同传」→ 允许语音识别 → 在系统共享面板选「整个屏幕」→ 切到要听的 App。之后长按桌面 → 添加小组件 → 搜索「耳译AI」，即可实时查看译文。
 
@@ -71,8 +71,9 @@ SpeechAnalyzer / SpeechTranscriber（端侧流式转写，系统断句）
 Translation framework（端侧翻译 → 简体中文）
    ├─► AVAudioSession(.playback, .spokenAudio, [.mixWithOthers, .duckOthers])
    │      └─ AVSpeechSynthesizer 按句播报，发声时压低原声
-   ├─► ActivityKit（灵动岛 / 锁屏实时活动）
-   └─► App Group 字幕快照 → WidgetKit 桌面小组件（浅色 / 深色）
+   ├─► ActivityKit（灵动岛 / 锁屏实时活动，含最近 4 句字幕与心跳）
+   │      └─► WidgetKit 桌面小组件优先读取（浅色 / 深色）
+   └─► App Group 字幕快照 → 结束态与兜底
 ```
 
 ## 项目结构
@@ -102,14 +103,14 @@ LiveInterpreter/
 | 采集 | `Capture/SystemAudioCapture.swift` | `SCContentFilter` → `SCStream`，`excludesCurrentProcessAudio = true` 避免回环；`copyPCMData(fromRange:into:)` 转 `AVAudioPCMBuffer` |
 | 转写 | `Speech/TranscriptionEngine.swift` | `SpeechAnalyzer` + `SpeechTranscriber`，按源语言解析区域；`.volatileResults` 用于实时字幕 |
 | 翻译 | `Speech/TranslationEngine.swift` | `TranslationSession(installedSource:target:preferredStrategy: .lowLatency)` |
-| 播报 | `Speech/SpeechPlayer.swift`、`Speech/VoiceOptions.swift` | 队列上限 2 句；音色预设与系统语音映射做进程内缓存与后台预热，避免音色页卡顿 |
+| 播报 | `Speech/SpeechPlayer.swift`、`Speech/VoiceOptions.swift` | 队列上限 2 句；标准女声 / 标准男声两档，过滤趣味语音与 Siri 语音；语音映射做进程内缓存与后台预热 |
 | 编排 | `App/Interpreter.swift` | 采集 → 转写 → 翻译 → 实时活动 / 小组件快照 → 播报；暂停 / 继续 / 结束与错误收敛 |
-| 桌面小组件 | `LiveInterpreterWidget/SubtitleWidget.swift` | 小 / 中 / 大三种尺寸；`containerBackground` + 自定义渐变，随系统外观切换；`TimelineProvider` 兜底将超时未更新的会话显示为「已结束」 |
-| 字幕快照 | `Shared/SubtitleSnapshot.swift`、`App/WidgetSnapshotPublisher.swift` | 通过 App Group 共享最近 4 句；写快照后按 1.2 秒节流调用 `WidgetCenter.reloadTimelines` |
-| 实时活动 | `LiveInterpreterWidget/TranslationLiveActivity.swift`、`LiveActivity/LiveActivityController.swift` | 灵动岛展开态、紧凑态、最小态与锁屏卡片；按钮通过 `LiveActivityIntent` + `NotificationCenter` 通知主 App |
+| 桌面小组件 | `LiveInterpreterWidget/SubtitleWidget.swift` | 小 / 中 / 大三种尺寸；优先读取活跃实时活动的状态、最近 4 句字幕与更新时间，读不到时回落 App Group 快照；状态圆点灰 / 绿 / 红；浅色、深色自适应 |
+| 字幕快照 | `Shared/SubtitleSnapshot.swift`、`App/WidgetSnapshotPublisher.swift`、`Shared/TranslationActivityAttributes.swift` | 实时活动状态携带最近 4 句 `history` 与 `updatedAt`（首选，跨进程由系统同步）；App Group 快照负责结束态与兜底，写快照后按 1.2 秒节流调用 `WidgetCenter.reloadTimelines`；60 秒心跳防止静默误判 |
+| 实时活动 | `LiveInterpreterWidget/TranslationLiveActivity.swift`、`LiveActivity/LiveActivityController.swift` | 灵动岛展开态、紧凑态、最小态与锁屏卡片；状态含当前句、最近 4 句与时间戳；按钮通过 `LiveActivityIntent` + `NotificationCenter` 通知主 App |
 | 导航 | `App/RootView.swift` | 系统默认 Liquid Glass `TabView`：首页 / 语言 / 我的；`Interpreter` 放在根视图，切 Tab 不中断同传 |
 | 页面 | `App/HomeView.swift`、`App/LanguageView.swift`、`App/ProfileView.swift`、`App/AboutView.swift` | 首页（状态、控制、音色、字幕）；语言页（源语言 + 语言包状态与下载）；我的（设备与版本、检测更新、关于、诊断）；关于 |
-| 更新检测 | `App/UpdateChecker.swift`、`App/AppInfo.swift` | 读取 `releases/latest`，语义比较版本；展示用 `AppReleaseVersion`（当前 `0.1.0`） |
+| 更新检测 | `App/UpdateChecker.swift`、`App/AppInfo.swift` | 读取 `releases/latest`，语义比较版本；展示用 `AppReleaseVersion`（当前 `0.1.1`） |
 | 诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 最近 20 句的四段时间戳、丢句计数、CSV 导出 |
 
 ## 从源码构建
@@ -131,16 +132,17 @@ open LiveInterpreter.xcodeproj
 
 - 仅支持 **iOS 27.0 及以上**、iPhone。
 - 受 DRM 保护的内容（Apple Music、Netflix 等）无法采集；Zoom、Teams 等通话类 App 可能返回静音数据。
-- 译文固定为简体中文；播报语速为音色预设的固定倍率，尚未按原句时长自适应。
-- 桌面小组件刷新由 WidgetKit 调度，系统可能合并或延后刷新；App 被强制退出后，小组件会在约 3 分钟后把会话显示为「已结束」。
-- 桌面小组件与主 App 需要 App Group 才能共享字幕；签名时若 App Group 不可用，小组件只显示引导态。
+- 译文固定为简体中文；播报语速为系统标准语速（1.0×），尚未按原句时长自适应；系统未向第三方 App 开放普通话男声，标准男声由女声降低音高合成。
+- 桌面小组件刷新由 WidgetKit 调度，系统可能合并或延后刷新；App 被强制退出后，心跳停止，小组件会在约 3 分钟后把会话显示为「已结束」。
+- 同传进行中的小组件状态与字幕优先来自实时活动（不依赖 App Group）；「已结束」后的上次字幕保留与实时活动被关闭时的兜底仍需要 App Group。
 - 实时活动约 8 小时上限；锁屏直接显示译文，尚无隐藏开关。
 - 应用内「检测更新」只提示并跳转 GitHub Releases，不自动下载安装。
 
 ## 版本记录
 
-当前版本 **V0.1.0**，完整记录见 [CHANGELOG.md](CHANGELOG.md)：
+当前版本 **V0.1.1**，完整记录见 [CHANGELOG.md](CHANGELOG.md)：
 
+- **V0.1.1** — 音色精简为标准女声 / 标准男声、小组件状态与字幕改由实时活动同步、状态圆点灰 / 绿 / 红、60 秒心跳
 - **V0.1.0** — 桌面实时字幕小组件（浅色 / 深色）、播报状态与采集竞态修复、工程与文档整理
 - **V0.0.3** — 液态玻璃底部导航、语言页、我的、音色修复
 - **V0.0.2** — 界面改版、日语 / 韩语、4 档音色、三套图标
