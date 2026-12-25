@@ -45,7 +45,7 @@ final class ConversationTranscriber {
                 locale: locale,
                 transcriptionOptions: [],
                 reportingOptions: [.volatileResults],
-                attributeOptions: [.audioTimeRange]
+                attributeOptions: [.transcriptionConfidence]
             )
             transcribers[language] = transcriber
             modules.append(transcriber)
@@ -77,7 +77,8 @@ final class ConversationTranscriber {
                     for try await result in transcriber.results {
                         let text = String(result.text.characters)
                         if result.isFinal {
-                            self?.handleFinal(text: text, language: language)
+                            let confidence = Self.averageConfidence(of: result.text)
+                            self?.handleFinal(text: text, language: language, confidence: confidence)
                         } else {
                             let partial = text.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !partial.isEmpty {
@@ -120,13 +121,31 @@ final class ConversationTranscriber {
 
     // MARK: - 自动检测仲裁
 
-    private func handleFinal(text: String, language: ConversationLanguage) {
+    private func handleFinal(text: String, language: ConversationLanguage, confidence: Double?) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         // 字符特征校验：只接受文本特征与该 transcriber 语言一致的结果。
         guard Self.detectedLanguage(for: trimmed) == language else { return }
+        // 置信度过滤：错配语言的 transcriber 会输出低置信度的“乱码”（如英文语音被日文/韩文
+        // transcriber 转成假名/谚文、被中文 transcriber 转成汉字），用引擎置信度兜底丢弃。
+        if let confidence, confidence < Self.minimumConfidence { return }
         onUtterance?(language, trimmed)
     }
+
+    /// 平均整段文本的每词置信度（0-1）；读不到置信度时返回 nil（不参与过滤，交给字符特征仲裁兜底）。
+    private static func averageConfidence(of text: AttributedString) -> Double? {
+        var values: [Double] = []
+        for run in text.runs {
+            if let value = run[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] {
+                values.append(value)
+            }
+        }
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    /// 错配语言乱码的置信度下限：实测匹配语言平均 ≥ 0.84、错配语言 ≤ 0.21，0.3 作为安全分界。
+    private static let minimumConfidence: Double = 0.3
 
     /// 根据字符特征判断一段文本最可能是哪种语言；无法判断时返回 nil。
     static func detectedLanguage(for text: String) -> ConversationLanguage? {

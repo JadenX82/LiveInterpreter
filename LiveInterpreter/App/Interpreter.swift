@@ -390,7 +390,12 @@ final class Interpreter: ObservableObject {
         if let pending = pendingFinalLanguage, pending != language, !pendingFinalText.isEmpty {
             flushFinal()
         }
-        let merged = pendingFinalText.isEmpty ? text : pendingFinalText + text
+        let merged: String
+        if pendingFinalText.isEmpty {
+            merged = text
+        } else {
+            merged = Self.mergeText(pendingFinalText, text)
+        }
         pendingFinalText = merged
         pendingFinalLanguage = language
 
@@ -431,6 +436,26 @@ final class Interpreter: ObservableObject {
     private static func hasSentenceEnding(_ text: String) -> Bool {
         guard let last = text.last else { return false }
         return "。！？.!?…；;".contains(last)
+    }
+
+    /// 合并两个 final 片段：拉丁字母 / 数字之间补空格（英文等空格分词语言），
+    /// 中文 / 日文 / 韩文直接拼接，避免 “Hello” + “world” 变成 “Helloworld”。
+    private static func mergeText(_ lhs: String, _ rhs: String) -> String {
+        guard let last = lhs.last, let first = rhs.first else { return lhs + rhs }
+        if isAsciiAlphaNumeric(last), isAsciiAlphaNumeric(first) {
+            return lhs + " " + rhs
+        }
+        return lhs + rhs
+    }
+
+    private static func isAsciiAlphaNumeric(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1,
+              let scalar = character.unicodeScalars.first
+        else { return false }
+        let value = scalar.value
+        return (0x30...0x39).contains(value)      // 0-9
+            || (0x41...0x5A).contains(value)      // A-Z
+            || (0x61...0x7A).contains(value)      // a-z
     }
 
     private func translateAndSpeak(_ sentence: PendingSentence) async {
