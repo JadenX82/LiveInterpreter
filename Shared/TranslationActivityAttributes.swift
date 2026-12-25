@@ -21,6 +21,7 @@ struct TranslationActivityAttributes: ActivityAttributes {
     var targetLanguage: String
 
     var sourceDisplayName: String {
-        SourceLanguage(rawValue: sourceLanguage)?.displayName ?? "英语"
+        if sourceLanguage == "auto" { return "自动识别" }
+        return SourceLanguage(rawValue: sourceLanguage)?.displayName ?? "英语"
     }
 }

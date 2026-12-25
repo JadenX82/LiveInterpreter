@@ -26,7 +26,7 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("耳译AI")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
@@ -291,14 +291,19 @@ struct HomeView: View {
         }
     }
 
+    /// 当前源语言描述：自动识别开启时显示「自动识别（中英日韩）」，否则显示「英语 → 中文」等。
+    private var sourceDescription: String {
+        interpreter.autoDetectSource ? "自动识别（中英日韩）" : interpreter.sourceLanguage.pairTitle
+    }
+
     private var statusDetail: String {
         switch interpreter.status {
         case .idle:
-            return "\(interpreter.sourceLanguage.pairTitle) · 耳机里听原声，译文按句插入并压低原声"
+            return "\(sourceDescription) · 耳机里听原声，译文按句插入并压低原声"
         case .preparing:
             return "在系统面板里选“整个屏幕”，才会带上其他 App 的音频"
         case .listening:
-            return "\(interpreter.sourceLanguage.pairTitle) · 可切到其他 App 或画中画看视频，灵动岛与桌面小组件会同步进度"
+            return "\(sourceDescription) · 可切到其他 App 或画中画看视频，灵动岛与桌面小组件会同步进度"
         case .paused:
             return "点继续恢复翻译，或结束本次同传"
         case .failed(let message):

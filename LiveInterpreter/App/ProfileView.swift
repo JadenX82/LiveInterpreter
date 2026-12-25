@@ -20,6 +20,7 @@ struct ProfileView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("我的")
+            .navigationBarTitleDisplayMode(.large)
             .sheet(item: $availableUpdate) { release in
                 UpdateSheet(release: release)
             }

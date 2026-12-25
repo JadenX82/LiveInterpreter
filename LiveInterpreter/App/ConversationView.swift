@@ -23,7 +23,7 @@ struct ConversationView: View {
                 }
             }
             .navigationTitle("对话")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .safeAreaInset(edge: .bottom) {
                 controlBar
             }
