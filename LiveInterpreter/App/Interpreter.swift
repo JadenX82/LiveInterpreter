@@ -77,6 +77,7 @@ final class Interpreter: ObservableObject {
     private let capture = SystemAudioCapture()
     private let player = SpeechPlayer()
     private let liveActivity = LiveActivityController()
+    private let widgets = WidgetSnapshotPublisher()
     let diagnostics = DiagnosticsStore()
 
     private var translator: TranslationEngine?
@@ -84,6 +85,8 @@ final class Interpreter: ObservableObject {
     private var pipelineTask: Task<Void, Never>?
     private var sentenceContinuation: AsyncStream<PendingSentence>.Continuation?
     private var controlObserver: NSObjectProtocol?
+    /// 本次同传是否已经写入过桌面小组件快照；用于只在真正开始后收尾。
+    private var widgetSessionActive = false
 
     var isBusy: Bool {
         switch status {
@@ -202,13 +205,16 @@ final class Interpreter: ObservableObject {
         guard status == .listening else { return }
         player.stop()
         status = .paused
+        liveSource = ""
         await liveActivity.setPaused(true)
+        widgets.setPhase(.paused)
     }
 
     func resume() async {
         guard status == .paused else { return }
         status = .listening
         await liveActivity.setPaused(false)
+        widgets.setPhase(.running)
     }
 
     func stop() async {
@@ -222,6 +228,8 @@ final class Interpreter: ObservableObject {
         guard status == .preparing else { return }
         status = .listening
         await liveActivity.start(sourceLanguage: sourceLanguage.rawValue)
+        widgets.start(language: sourceLanguage.displayName)
+        widgetSessionActive = true
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -238,6 +246,14 @@ final class Interpreter: ObservableObject {
     // MARK: - 转写 → 翻译 → 播报
 
     private func handleTranscript(_ raw: String, isFinal: Bool) {
+        // 暂停 / 失败 / 空闲时不再刷新实时字幕，避免界面和状态对不上。
+        switch status {
+        case .preparing, .listening:
+            break
+        case .idle, .paused, .failed:
+            return
+        }
+
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
@@ -272,8 +288,9 @@ final class Interpreter: ObservableObject {
                 translatedAt: translatedAt
             )
 
-            // 按句更新实时活动：每 2–4 秒一次，不做逐字刷新。
+            // 按句更新实时活动与桌面小组件：每 2–4 秒一次，不做逐字刷新。
             await liveActivity.update(source: sentence.text, translation: translation)
+            widgets.append(source: sentence.text, translation: translation)
             player.speak(translation, id: traceID)
         } catch {
             diagnostics.noteDrop()
@@ -316,6 +333,10 @@ final class Interpreter: ObservableObject {
         await liveActivity.end()
 
         liveSource = ""
+        if widgetSessionActive {
+            widgetSessionActive = false
+            widgets.setPhase(.finished)
+        }
     }
 
     // MARK: - 前置检查

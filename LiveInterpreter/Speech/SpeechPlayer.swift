@@ -19,6 +19,8 @@ final class SpeechPlayer: NSObject {
     private let synthesizer = AVSpeechSynthesizer()
     private var pending: [Pending] = []
     private var currentID: UUID?
+    /// 当前正在合成的 utterance。代理回调按对象身份过滤，避免旧回调误伤新一句的状态。
+    private var currentUtterance: AVSpeechUtterance?
     private var isBusy = false
 
     /// 当前播报音色（由 Interpreter 根据用户选择设置）。
@@ -58,13 +60,20 @@ final class SpeechPlayer: NSObject {
         drainIfNeeded()
     }
 
+    /// 立刻停止并清空队列。
+    /// 同步重置内部状态，不依赖 `didCancel` 回调——即使系统没有回调，也不会卡在“正在播报”。
     func stop() {
+        if let currentID {
+            onDrop?(currentID)
+        }
         for item in pending {
             onDrop?(item.id)
         }
         pending.removeAll()
+        currentID = nil
+        currentUtterance = nil
+        isBusy = false
         synthesizer.stopSpeaking(at: .immediate)
-        // didCancel 回调会清掉 currentID / isBusy 并继续排空队列。
     }
 
     private func drainIfNeeded() {
@@ -81,6 +90,7 @@ final class SpeechPlayer: NSObject {
         utterance.pitchMultiplier = style.pitch
         utterance.preUtteranceDelay = 0
         utterance.postUtteranceDelay = 0.05
+        currentUtterance = utterance
         synthesizer.speak(utterance)
     }
 }
@@ -88,30 +98,35 @@ final class SpeechPlayer: NSObject {
 extension SpeechPlayer: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.currentUtterance === utterance else { return }
             self.onStart?(self.currentID)
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            let id = self.currentID
-            self.currentID = nil
-            self.isBusy = false
-            self.onFinish?(id)
-            self.drainIfNeeded()
+            self?.finishCurrent(utterance, dropped: false)
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            let id = self.currentID
-            self.currentID = nil
-            self.isBusy = false
-            self.onDrop?(id)
-            self.drainIfNeeded()
+            self?.finishCurrent(utterance, dropped: true)
         }
+    }
+
+    @MainActor
+    private func finishCurrent(_ utterance: AVSpeechUtterance, dropped: Bool) {
+        guard currentUtterance === utterance else { return }
+        let id = currentID
+        currentUtterance = nil
+        currentID = nil
+        isBusy = false
+        if dropped {
+            onDrop?(id)
+        } else {
+            onFinish?(id)
+        }
+        drainIfNeeded()
     }
 }

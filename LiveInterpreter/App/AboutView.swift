@@ -33,12 +33,17 @@ struct AboutView: View {
                 Text("当前支持英语、日语、韩语 → 简体中文；采集、转写、翻译与朗读全部在本机完成。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                Text("除灵动岛与锁屏实时活动外，还可以把「实时翻译字幕」小组件添加到桌面，随时查看最新原文与译文。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
 
             Section("设备与系统") {
                 Label("支持 iPhone，系统要求 \(AppInfo.minimumSystem) 及以上", systemImage: "iphone")
                     .font(.subheadline)
                 Label("灵动岛需要 iPhone 14 Pro 及以上；其他机型使用锁屏实时活动", systemImage: "capsule")
+                    .font(.subheadline)
+                Label("桌面小组件支持小、中、大三种尺寸，浅色与深色模式自动适配", systemImage: "square.grid.2x2")
                     .font(.subheadline)
                 Label("采集其他 App 音频需要允许「屏幕与音频录制」（系统弹窗）", systemImage: "rectangle.inset.filled.and.person.filled")
                     .font(.subheadline)
@@ -67,7 +72,7 @@ struct AboutView: View {
             }
 
             Section("致谢") {
-                Text("基于 Apple 的 ScreenCaptureKit、Speech、Translation、AVSpeechSynthesizer 与 ActivityKit 构建；界面与图标为原创设计。")
+                Text("基于 Apple 的 ScreenCaptureKit、Speech、Translation、AVSpeechSynthesizer、ActivityKit 与 WidgetKit 构建；界面与图标为原创设计。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

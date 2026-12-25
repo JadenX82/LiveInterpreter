@@ -16,6 +16,8 @@ final class SystemAudioCapture: NSObject {
     private var stream: SCStream?
     private var pickerObserver: PickerObserver?
     private let audioQueue = DispatchQueue(label: "com.example.liveinterpreter.audio", qos: .userInitiated)
+    /// 每次 stop / 重新选择都会自增，用来识别“启动途中被取消”的采集流。
+    private var startGeneration = 0
 
     // MARK: - 生命周期
 
@@ -32,6 +34,7 @@ final class SystemAudioCapture: NSObject {
     }
 
     func stop() async {
+        startGeneration &+= 1
         guard let stream else { return }
         self.stream = nil
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -67,6 +70,7 @@ final class SystemAudioCapture: NSObject {
 
     private func start(with filter: SCContentFilter) async {
         await stop()
+        let generation = startGeneration
 
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = true
@@ -79,10 +83,26 @@ final class SystemAudioCapture: NSObject {
         do {
             try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
             try await startCapture(stream)
+
+            // 启动过程中用户已经点了结束 / 重新选择：这条流已经过期，立刻收掉，避免“幽灵采集”。
+            guard generation == startGeneration else {
+                await stopStream(stream)
+                return
+            }
             self.stream = stream
             onStarted?()
         } catch {
-            onStopped?(error)
+            if generation == startGeneration {
+                onStopped?(error)
+            }
+        }
+    }
+
+    private func stopStream(_ stream: SCStream) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            stream.stopCapture { _ in
+                continuation.resume()
+            }
         }
     }
 

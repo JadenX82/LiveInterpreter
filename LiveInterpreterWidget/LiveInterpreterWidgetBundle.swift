@@ -5,5 +5,6 @@ import WidgetKit
 struct LiveInterpreterWidgetBundle: WidgetBundle {
     var body: some Widget {
         TranslationLiveActivity()
+        SubtitleWidget()
     }
 }

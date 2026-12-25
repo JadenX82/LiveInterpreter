@@ -262,7 +262,7 @@ struct HomeView: View {
     private var hintFooter: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "info.circle")
-            Text("在系统共享面板里选择“整个屏幕”，才能采集其他 App 的音频；受 DRM 保护的内容可能没有声音。")
+            Text("在系统共享面板里选择“整个屏幕”，才能采集其他 App 的音频；受 DRM 保护的内容可能没有声音。长按桌面可添加「耳译AI」小组件，实时查看最新译文。")
         }
         .font(.caption2)
         .foregroundStyle(.secondary)

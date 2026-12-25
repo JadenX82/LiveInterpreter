@@ -64,6 +64,7 @@ struct ProfileView: View {
         Section("设备与版本") {
             infoRow("支持的设备", value: AppInfo.supportedDevicesShort)
             infoRow("系统要求", value: "\(AppInfo.minimumSystem) 及以上")
+            infoRow("桌面小组件", value: "小 / 中 / 大 · 浅色与深色")
             infoRow("当前设备", value: AppInfo.currentDeviceDescription)
             infoRow("当前版本", value: AppInfo.versionDisplay)
         }
