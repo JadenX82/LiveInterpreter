@@ -116,7 +116,7 @@ final class SystemAudioCapture: NSObject {
             sampleBuffer,
             at: 0,
             frameCount: Int32(frameCount),
-            into: pcmBuffer.mutableAudioBufferList
+            into: pcmBuffer.mutableAudioBufferList.unsafeMutablePointer
         )
         return status == noErr ? pcmBuffer : nil
     }

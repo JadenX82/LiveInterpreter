@@ -4,14 +4,11 @@ import Speech
 
 enum TranscriptionError: LocalizedError {
     case unsupportedLocale
-    case noAudioFormat
 
     var errorDescription: String? {
         switch self {
         case .unsupportedLocale:
             return "当前设备不支持英语（美国）的语音识别模型。"
-        case .noAudioFormat:
-            return "无法获取语音分析所需的音频格式。"
         }
     }
 }
@@ -39,7 +36,7 @@ final class TranscriptionEngine {
             attributeOptions: [.audioTimeRange]
         )
         self.transcriber = transcriber
-        self.analyzer = SpeechAnalyzer(modules: [transcriber])
+        self.analyzer = SpeechAnalyzer(modules: [transcriber], options: nil)
 
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.inputStream = stream
@@ -62,10 +59,8 @@ final class TranscriptionEngine {
             try await request.downloadAndInstall()
         }
 
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw TranscriptionError.noAudioFormat
-        }
-        converter = AnalyzerInputConverter(analyzerFormat: format)
+        // 由 Speech 框架生成与当前转写模块匹配的格式转换器（内部已含重采样）。
+        converter = try await AnalyzerInputConverter.converter(compatibleWith: [transcriber])
 
         try await analyzer.start(inputSequence: inputStream)
 
