@@ -44,6 +44,12 @@ final class WidgetSnapshotPublisher {
         reloadNow()
     }
 
+    /// 心跳：只刷新时间戳，防止长时间没有新句子时被误判为“已结束”；不需要触发时间线刷新。
+    func touch() {
+        snapshot.updatedAt = Date()
+        persist()
+    }
+
     private func persist() {
         SubtitleSnapshotStore.save(snapshot)
     }

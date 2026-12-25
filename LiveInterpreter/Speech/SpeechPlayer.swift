@@ -85,9 +85,9 @@ final class SpeechPlayer: NSObject {
 
         let utterance = AVSpeechUtterance(string: item.text)
         utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
-        // 音色预设决定音高与语速；真正的“按原句时长自适应语速”留作后续优化。
+        // 音色只在「标准女声 / 标准男声」之间切换；标准男声在无原生男声时下沉音高。
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * style.rate
-        utterance.pitchMultiplier = style.pitch
+        utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
         utterance.preUtteranceDelay = 0
         utterance.postUtteranceDelay = 0.05
         currentUtterance = utterance

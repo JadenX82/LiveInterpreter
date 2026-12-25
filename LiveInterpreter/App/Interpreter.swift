@@ -85,6 +85,8 @@ final class Interpreter: ObservableObject {
     private var pipelineTask: Task<Void, Never>?
     private var sentenceContinuation: AsyncStream<PendingSentence>.Continuation?
     private var controlObserver: NSObjectProtocol?
+    /// 心跳任务：每分钟刷新一次实时活动与小组件的时间戳，避免长时间静音被误判为“已结束”。
+    private var heartbeatTask: Task<Void, Never>?
     /// 本次同传是否已经写入过桌面小组件快照；用于只在真正开始后收尾。
     private var widgetSessionActive = false
 
@@ -100,8 +102,9 @@ final class Interpreter: ObservableObject {
     init() {
         let savedLanguage = UserDefaults.standard.string(forKey: Self.sourceLanguageKey)
             .flatMap(SourceLanguage.init(rawValue:)) ?? .english
-        let savedVoice = UserDefaults.standard.string(forKey: Self.voiceStyleKey)
-            .flatMap(SpeechVoiceStyle.init(rawValue:)) ?? .standardFemale
+        let savedVoice = SpeechVoiceStyle.resolveSaved(
+            UserDefaults.standard.string(forKey: Self.voiceStyleKey)
+        )
 
         self.sourceLanguage = savedLanguage
         self.voiceStyle = savedVoice
@@ -230,6 +233,30 @@ final class Interpreter: ObservableObject {
         await liveActivity.start(sourceLanguage: sourceLanguage.rawValue)
         widgets.start(language: sourceLanguage.displayName)
         widgetSessionActive = true
+        startHeartbeat()
+    }
+
+    private func startHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { return }
+                await self?.heartbeat()
+            }
+        }
+    }
+
+    private func stopHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+    }
+
+    /// 同传进行中或暂停时每分钟刷新一次时间戳；App 失联后时间戳停更，小组件据此回落为「已结束」。
+    private func heartbeat() async {
+        guard isBusy else { return }
+        await liveActivity.refresh()
+        widgets.touch()
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -312,6 +339,7 @@ final class Interpreter: ObservableObject {
     }
 
     private func cleanup() async {
+        stopHeartbeat()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
         capture.onStarted = nil

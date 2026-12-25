@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// 音色选择页：4 个预设可试听，底部列出本机可用的中文语音与下载更高质量语音的提示。
+/// 音色选择页：标准女声 / 标准男声两档可试听，底部列出本机可用的普通话语音与下载更高质量语音的提示。
 struct VoicePickerView: View {
     @Binding var selected: SpeechVoiceStyle
     var previewEnabled: Bool = true
@@ -29,7 +29,7 @@ struct VoicePickerView: View {
                     Text("播报音色")
                 } footer: {
                     Text(previewEnabled
-                         ? "音色基于系统中文语音合成，并叠加不同的音高与语速；点右侧按钮可立即试听。"
+                         ? "只保留两档标准音色：标准女声使用本机普通话女声（婷婷）；标准男声由同一语音降低音高合成，系统未向第三方 App 开放普通话男声。点右侧按钮可试听。"
                          : "同传进行中可切换音色；试听需等本次同传结束或暂停后再进行。")
                 }
 
@@ -67,7 +67,7 @@ struct VoicePickerView: View {
                 }
 
                 Section("获得更好听的音色") {
-                    Text("打开「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」，下载“增强”或“高级”语音。耳译AI会自动优先选用音质更高的中文语音；刚下载的新语音重新打开耳译AI后生效。")
+                    Text("打开「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」，下载「婷婷」的“增强”或“高级”语音，标准女声与标准男声都会更自然；刚下载的新语音重新打开耳译AI 后生效。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

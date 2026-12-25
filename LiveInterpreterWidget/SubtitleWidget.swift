@@ -1,3 +1,4 @@
+import ActivityKit
 import SwiftUI
 import WidgetKit
 
@@ -35,22 +36,62 @@ struct SubtitleProvider: TimelineProvider {
         let entry = SubtitleEntry(date: Date(), snapshot: snapshot)
         let policy: TimelineReloadPolicy
         switch snapshot.phase {
-        case .running:
-            // 同传进行中：App 会按句刷新；这里再加一层兜底轮询，App 被杀后也能自动回到“已结束”。
+        case .running, .paused:
+            // 同传进行中：App 会按句刷新；这里再加一层 60 秒兜底轮询，
+            // 既能跟上心跳，也能在 App 失联后自动回到「已结束」。
             policy = .after(Date().addingTimeInterval(60))
-        case .paused, .finished, .idle:
+        case .finished, .idle:
             policy = .never
         }
         completion(Timeline(entries: [entry], policy: policy))
     }
 
+    /// 小组件展示用的快照，优先级：
+    /// 1. 正在进行的实时活动（ActivityKit 由系统跨进程同步，不依赖 App Group，
+    ///    免费证书重签导致 App Group 不可用时也能拿到「同传中 / 已暂停」与最新字幕）；
+    /// 2. App Group 共享快照（同传结束后的「已结束」与上次字幕保留靠它）。
     static func currentSnapshot() -> SubtitleSnapshot {
+        if let live = liveActivitySnapshot() {
+            return live
+        }
         var snapshot = SubtitleSnapshotStore.load()
         // 主 App 被杀或崩溃后，快照可能残留 running；超过 3 分钟没有更新就按已结束展示。
         if snapshot.phase == .running, Date().timeIntervalSince(snapshot.updatedAt) > 180 {
             snapshot.phase = .finished
         }
         return snapshot
+    }
+
+    /// 从活跃的实时活动构造快照；没有活动、或活动超过 3 分钟没有心跳时返回 nil。
+    private static func liveActivitySnapshot() -> SubtitleSnapshot? {
+        let active = Activity<TranslationActivityAttributes>.activities.filter { activity in
+            switch activity.activityState {
+            case .active, .stale:
+                return true
+            case .ended, .dismissed:
+                return false
+            @unknown default:
+                return false
+            }
+        }
+        guard let activity = active.max(by: { $0.content.state.startedAt < $1.content.state.startedAt }) else {
+            return nil
+        }
+        let state = activity.content.state
+        // App 被杀后实时活动可能仍在系统里挂着；心跳停止超过 3 分钟就不再采信。
+        guard Date().timeIntervalSince(state.updatedAt) <= 180 else { return nil }
+
+        var lines = state.history
+        if lines.isEmpty, !state.translation.isEmpty {
+            lines = [SubtitleLine(source: state.source, translation: state.translation)]
+        }
+        let language = SourceLanguage(rawValue: activity.attributes.sourceLanguage)?.displayName ?? "英语"
+        return SubtitleSnapshot(
+            phase: state.isPaused ? .paused : .running,
+            sourceLanguage: language,
+            lines: lines,
+            updatedAt: state.updatedAt
+        )
     }
 }
 
@@ -94,6 +135,7 @@ private struct WidgetColors {
     let hairline: Color
     let statusRunning: Color
     let statusPaused: Color
+    let statusIdle: Color
 
     init(_ scheme: ColorScheme) {
         if scheme == .dark {
@@ -103,15 +145,17 @@ private struct WidgetColors {
             accent = Color(hex: 0x5FE3D8)
             hairline = Color.white.opacity(0.14)
             statusRunning = Color(hex: 0x4ADE80)
-            statusPaused = Color(hex: 0xFDBA74)
+            statusPaused = Color(hex: 0xFF6B6B)
+            statusIdle = Color(hex: 0x94A3B8)
         } else {
             primary = Color(hex: 0x14283F)
             secondary = Color(hex: 0x56667C)
             tertiary = Color(hex: 0x7E8CA0)
             accent = Color(hex: 0x0E8B8C)
             hairline = Color(hex: 0x14283F, opacity: 0.09)
-            statusRunning = Color(hex: 0x0F9D6E)
-            statusPaused = Color(hex: 0xD97706)
+            statusRunning = Color(hex: 0x16A34A)
+            statusPaused = Color(hex: 0xDC2626)
+            statusIdle = Color(hex: 0x94A3B8)
         }
     }
 }
@@ -224,7 +268,7 @@ private struct WidgetHeader: View {
             HStack(spacing: 4) {
                 Circle()
                     .fill(statusColor)
-                    .frame(width: 6, height: 6)
+                    .frame(width: 7, height: 7)
                 Text(statusText)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(statusColor)
@@ -241,11 +285,12 @@ private struct WidgetHeader: View {
         }
     }
 
+    /// 右上角状态圆点：未开始 / 已结束为灰色，同传中为绿色，已暂停为红色。
     private var statusColor: Color {
         switch snapshot.phase {
         case .running: return colors.statusRunning
         case .paused: return colors.statusPaused
-        case .finished, .idle: return colors.tertiary
+        case .finished, .idle: return colors.statusIdle
         }
     }
 }

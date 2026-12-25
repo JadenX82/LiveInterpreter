@@ -2,125 +2,175 @@ import AVFoundation
 import Combine
 import Foundation
 
-/// 译文播报音色预设：不同的系统中文语音 + 音高 / 语速组合。
+/// 译文播报音色：只保留「标准女声」与「标准男声」两档。
+/// 旧版本保存过「温柔女声 / 清亮女声 / 沉稳男声」的取值，读取时统一迁移到这两档。
 enum SpeechVoiceStyle: String, CaseIterable, Identifiable, Sendable {
     case standardFemale = "standardFemale"
-    case gentleFemale = "gentleFemale"
-    case brightFemale = "brightFemale"
-    case calmMale = "calmMale"
+    case standardMale = "standardMale"
 
     var id: String { rawValue }
+
+    /// 把本地保存的音色（含旧版四档取值）解析为当前可选音色。
+    static func resolveSaved(_ raw: String?) -> SpeechVoiceStyle {
+        guard let raw else { return .standardFemale }
+        switch raw {
+        case SpeechVoiceStyle.standardMale.rawValue, "calmMale":
+            return .standardMale
+        default:
+            return .standardFemale
+        }
+    }
 
     var title: String {
         switch self {
         case .standardFemale: return "标准女声"
-        case .gentleFemale: return "温柔女声"
-        case .brightFemale: return "清亮女声"
-        case .calmMale: return "沉稳男声"
+        case .standardMale: return "标准男声"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .standardFemale: return "系统默认音高与语速，清晰稳妥"
-        case .gentleFemale: return "音高略高、语速放慢，适合长时间听"
-        case .brightFemale: return "语调明亮、节奏稍快，信息密度更高"
-        case .calmMale: return "低沉男声，适合讲解与纪录片"
+        case .standardFemale: return "系统普通话女声，自然清晰"
+        case .standardMale: return "低沉男声，适合长时间听"
         }
     }
 
     var symbol: String {
         switch self {
         case .standardFemale: return "waveform"
-        case .gentleFemale: return "leaf.fill"
-        case .brightFemale: return "sun.max.fill"
-        case .calmMale: return "moon.stars.fill"
+        case .standardMale: return "person.wave.2"
         }
     }
 
-    /// AVSpeechUtterance.pitchMultiplier（0.5–2.0）。
+    /// 音高倍率（0.5–2.0）。标准女声保持原声；标准男声在系统没有可用男声时下沉音高。
     var pitch: Float {
         switch self {
         case .standardFemale: return 1.0
-        case .gentleFemale: return 1.04
-        case .brightFemale: return 1.12
-        case .calmMale: return 0.80
+        case .standardMale: return 0.78
         }
     }
 
-    /// 相对 AVSpeechUtteranceDefaultSpeechRate 的倍率。
+    /// 相对 AVSpeechUtteranceDefaultSpeechRate 的倍率。两档都使用系统标准语速，不再人为加快。
     var rate: Float {
         switch self {
-        case .standardFemale: return 1.12
-        case .gentleFemale: return 1.06
-        case .brightFemale: return 1.20
-        case .calmMale: return 1.06
+        case .standardFemale: return 1.0
+        case .standardMale: return 1.0
         }
     }
 }
 
-/// 从本机已安装的中文语音里为每个预设挑选合适的发音人。
-/// 有任何男声时“沉稳男声”用真正的男声；没有时退回女声再压低音高。
+/// 为本机挑选用中文播报语音。
 ///
-/// 系统语音列表（`speechVoices()`）枚举与排序较慢，这里整个进程只算一次并缓存，
-/// 避免 SwiftUI 每次刷新列表都重新计算导致卡顿。
+/// 关键点（也是旧版「温柔女声 / 清亮女声 / 沉稳男声」听起来不对的原因）：
+/// - iOS 17 起 `speechVoices()` 会混入 Eddy、Grandma、Grandpa、Reed、Rocky、Sandy 等“趣味语音”，
+///   按音质排序后很容易被选中，听起来像角色配音而不是正常朗读；
+/// - Siri 语音虽然出现在列表里，但系统不允许第三方 App 通过 `AVSpeechSynthesizer` 使用，
+///   请求时会被替换成别的语音（男声因此失效）；
+/// - 普通话真正开放给第三方 App 的常规语音只有婷婷（Tingting）系列，没有独立男声，
+///   所以「标准男声」在找不到可用男声时，用婷婷下沉音高合成。
+///
+/// 系统语音列表枚举较慢，这里整个进程只算一次并缓存。
 enum VoiceCatalog {
-    private static let allChineseVoices: [AVSpeechSynthesisVoice] = makeChineseVoices()
-    private static let presetVoices: [SpeechVoiceStyle: AVSpeechSynthesisVoice] = makePresetVoices(from: allChineseVoices)
-
-    private static func makeChineseVoices() -> [AVSpeechSynthesisVoice] {
-        let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("zh") }
-        return all.sorted { lhs, rhs in
-            if lhs.quality.rawValue != rhs.quality.rawValue {
-                return lhs.quality.rawValue > rhs.quality.rawValue
-            }
-            let lhsMainland = lhs.language == "zh-CN"
-            let rhsMainland = rhs.language == "zh-CN"
-            if lhsMainland != rhsMainland { return lhsMainland }
-            return lhs.name < rhs.name
-        }
+    private struct Resolved {
+        /// 可展示、可用的中文语音（排除趣味语音、Siri 语音与个人声音）。
+        let available: [AVSpeechSynthesisVoice]
+        let female: AVSpeechSynthesisVoice?
+        let nativeMale: AVSpeechSynthesisVoice?
+        let presets: [SpeechVoiceStyle: AVSpeechSynthesisVoice]
     }
 
-    private static func makePresetVoices(from voices: [AVSpeechSynthesisVoice]) -> [SpeechVoiceStyle: AVSpeechSynthesisVoice] {
-        let mainland = voices.filter { $0.language == "zh-CN" }
-        let pool = mainland.isEmpty ? voices : mainland
-        let female = pool.filter { $0.gender != .male }
-        let male = pool.filter { $0.gender == .male }
-        let fallback = AVSpeechSynthesisVoice(language: "zh-CN") ?? pool.first
+    private static let resolved: Resolved = makeResolved()
 
-        var map: [SpeechVoiceStyle: AVSpeechSynthesisVoice] = [:]
-        for style in SpeechVoiceStyle.allCases {
-            let picked: AVSpeechSynthesisVoice?
-            switch style {
-            case .standardFemale:
-                picked = female.first ?? pool.first ?? fallback
-            case .gentleFemale:
-                picked = female.count > 2 ? female[2] : (female.first ?? pool.first ?? fallback)
-            case .brightFemale:
-                picked = female.count > 1 ? female[1] : (female.first ?? pool.first ?? fallback)
-            case .calmMale:
-                picked = male.first ?? female.first ?? pool.first ?? fallback
-            }
-            if let picked {
-                map[style] = picked
-            }
+    private static func makeResolved() -> Resolved {
+        let chinese = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("zh") }
+        let eligible = chinese
+            .filter(isThirdPartyUsable)
+            .sorted(by: sortPriority)
+
+        let mainland = eligible.filter { $0.language == "zh-CN" }
+        let pool = mainland.isEmpty ? eligible : mainland
+
+        // 优先婷婷（Tingting）系列；没有时退回任意普通女声。
+        let femaleCandidates = pool.filter { $0.gender != .male }
+        let female = femaleCandidates.first(where: isTingting) ?? femaleCandidates.first
+        let nativeMale = pool.first { $0.gender == .male }
+
+        var presets: [SpeechVoiceStyle: AVSpeechSynthesisVoice] = [:]
+        let femaleBase = female ?? AVSpeechSynthesisVoice(language: "zh-CN") ?? pool.first
+        if let femaleBase {
+            presets[.standardFemale] = femaleBase
+            // 没有可用男声时，男声复用女声底座，再通过 pitch 下沉得到低沉音色。
+            presets[.standardMale] = nativeMale ?? femaleBase
         }
-        return map
+
+        return Resolved(available: eligible, female: femaleBase, nativeMale: nativeMale, presets: presets)
     }
 
-    /// 本机所有中文语音：高质量优先，其次普通话（zh-CN）。结果已缓存。
+    /// 过滤掉彩蛋 / 趣味语音、个人声音以及第三方 App 无法使用的 Siri 语音。
+    private static func isThirdPartyUsable(_ voice: AVSpeechSynthesisVoice) -> Bool {
+        let traits = voice.voiceTraits
+        if traits.contains(.isNoveltyVoice) || traits.contains(.isPersonalVoice) {
+            return false
+        }
+        let id = voice.identifier.lowercased()
+        let blockedIdentifiers = [
+            "siri", "eddy", "flo", "grandma", "grandpa", "reed", "rocky", "sandy", "shelley"
+        ]
+        return !blockedIdentifiers.contains { id.contains($0) }
+    }
+
+    private static func isTingting(_ voice: AVSpeechSynthesisVoice) -> Bool {
+        let id = voice.identifier.lowercased()
+        let name = voice.name.lowercased()
+        return id.contains("tingting") || id.contains("ting-ting") || name.contains("tingting") || name.contains("婷婷")
+    }
+
+    /// 音质（高级 > 增强 > 标准）优先，其次普通话（zh-CN），最后按名称稳定排序。
+    private static func sortPriority(_ lhs: AVSpeechSynthesisVoice, _ rhs: AVSpeechSynthesisVoice) -> Bool {
+        if lhs.quality.rawValue != rhs.quality.rawValue {
+            return lhs.quality.rawValue > rhs.quality.rawValue
+        }
+        let lhsMainland = lhs.language == "zh-CN"
+        let rhsMainland = rhs.language == "zh-CN"
+        if lhsMainland != rhsMainland { return lhsMainland }
+        let lhsPreferred = isTingting(lhs)
+        let rhsPreferred = isTingting(rhs)
+        if lhsPreferred != rhsPreferred { return lhsPreferred }
+        return lhs.name < rhs.name
+    }
+
+    /// 本机可用的中文语音（已排除趣味语音与 Siri 语音）：高质量优先，普通话在前。
     static func chineseVoices() -> [AVSpeechSynthesisVoice] {
-        allChineseVoices
+        resolved.available
     }
 
     static func voice(for style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
-        presetVoices[style]
+        resolved.presets[style]
+    }
+
+    /// 标准男声是否用到了系统原生的普通话男声；没有时靠下沉音高合成。
+    static var hasNativeMaleVoice: Bool {
+        resolved.nativeMale != nil
+    }
+
+    /// 实际生效的音高：原生男声不再额外压低，合成男声使用 0.78 倍音高。
+    static func pitch(for style: SpeechVoiceStyle) -> Float {
+        switch style {
+        case .standardFemale:
+            return 1.0
+        case .standardMale:
+            return hasNativeMaleVoice ? 1.0 : style.pitch
+        }
+    }
+
+    /// 当前音色实际使用的发音人名称，供界面展示。
+    static func voiceName(for style: SpeechVoiceStyle) -> String? {
+        resolved.presets[style]?.name
     }
 
     /// 在后台提前触发语音列表缓存，避免首次打开音色页或首次播报时卡一下。
     static func warmUp() {
-        _ = allChineseVoices
-        _ = presetVoices
+        _ = resolved
     }
 
     static func qualityLabel(_ voice: AVSpeechSynthesisVoice) -> String {
@@ -159,7 +209,7 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
         let utterance = AVSpeechUtterance(string: sample)
         utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * style.rate
-        utterance.pitchMultiplier = style.pitch
+        utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
         utterance.postUtteranceDelay = 0.05
         utterance.volume = 1.0
 
