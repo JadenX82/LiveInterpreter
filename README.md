@@ -1,8 +1,8 @@
 # 耳译 LiveInterpreter — iOS 27 骨架
 
-iOS 27 only。系统音频（其他 App）→ 本地英文转写 → 本地中英翻译 → 译文进 AirPods 并压低原声 → 灵动岛做控制台。
+iOS 27 only。系统音频（其他 App）→ 本地英语 / 日语 / 韩语转写 → 本地翻译为简体中文 → 译文进 AirPods 并压低原声 → 灵动岛做控制台。
 
-> 说明：这个工程是在 Linux 环境下按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit 的符号已逐个核对）写的骨架，**没有在 Xcode 里编译、也没有真机跑过**。首次打开如果遇到签名或参数默认值的差异，按 Xcode 的 fix-it 修即可，需要改的地方集中列在文末。
+> 说明：这个工程按 Apple iOS 27 文档（SCK / Speech / Translation / ActivityKit）编写，由 Codemagic（Xcode 27.3 / iOS 27.3 SDK）以 Release 配置构建，v0.0.1 与 v0.0.2 未签名包已发布在 GitHub Releases；v0.0.1 已在 iPhone 真机运行验证。
 
 ## 跑起来
 
@@ -17,7 +17,7 @@ open LiveInterpreter.xcodeproj
 2. 把 `project.yml` 里的 bundle id 改成你自己的：`com.example.liveinterpreter` 与 `com.example.liveinterpreter.widget`（后者必须是前者的子域），重新 `xcodegen generate`。
 3. 选 iPhone 真机（iOS 27）。灵动岛需要 iPhone 14 Pro 及以上；其他机型自动退化为锁屏卡片。
 
-第一次使用流程：首页点 **下载 / 准备英→中语言包** → 允许语音识别 → **开始翻译** → 系统共享面板里选 **整个屏幕** → 切到 YouTube / QQ 音乐 / 播客试听。
+第一次使用流程：首页选源语言（英语 / 日语 / 韩语）→ 点 **准备 XX → 中文 语言包** → 允许语音识别 → **开始同传** → 系统共享面板里选 **整个屏幕** → 切到 YouTube / QQ 音乐 / 播客试听。播报音色可在首页「播报音色」里切换与试听。
 
 ## 没有 Mac 怎么编译（GitHub Actions）
 
@@ -47,22 +47,24 @@ git push -u origin main
 | --- | --- | --- |
 | 捕获系统音频 | `Capture/SystemAudioCapture.swift` | `SCContentSharingPicker` 取 `SCContentFilter` → `SCStream`，`capturesAudio = true`、`excludesCurrentProcessAudio = true`、48 kHz 单声道 |
 | CMSampleBuffer → PCM | 同上 | `sampleBuffer.copyPCMData(fromRange:into:)` 转成 `AVAudioPCMBuffer`，再由 `AnalyzerInputConverter` 转为分析器所需格式 |
-| 流式转写 | `Speech/TranscriptionEngine.swift` | `SpeechAnalyzer` + `SpeechTranscriber(en-US)`，开 `.volatileResults`；断句交给它自带的 endpointing，没另做 VAD |
-| 本地翻译 | `Speech/TranslationEngine.swift` | `TranslationSession(installedSource:target:preferredStrategy: .lowLatency)`，逐句翻译 |
-| 播报 + 压低原声 | `Speech/SpeechPlayer.swift` | `AVAudioSession(.playback, .spokenAudio, [.mixWithOthers, .duckOthers])`；只在真正发声时 duck，队列上限 2 句 |
+| 流式转写 | `Speech/TranscriptionEngine.swift` | `SpeechAnalyzer` + `SpeechTranscriber`（en-US / ja-JP / ko-KR 按源语言选择），开 `.volatileResults`；断句交给它自带的 endpointing，没另做 VAD |
+| 本地翻译 | `Speech/TranslationEngine.swift` | `TranslationSession(installedSource:target:preferredStrategy: .lowLatency)`，源语言由 `Shared/SourceLanguage.swift` 决定，译文固定简体中文 |
+| 播报 + 压低原声 | `Speech/SpeechPlayer.swift` | `AVAudioSession(.playback, .spokenAudio, [.mixWithOthers, .duckOthers])`；只在真正发声时 duck，队列上限 2 句；音色由 `Speech/VoiceOptions.swift` 的 4 个预设决定 |
 | 实时活动 | `LiveActivity/LiveActivityController.swift` | 按句 `activity.update`；启动前先清掉上次残留的 activity |
-| 灵动岛 / 锁屏 UI | `LiveInterpreterWidget/TranslationLiveActivity.swift` | 紧凑=图标+末尾 5 字；展开=英中两行+暂停/结束；锁屏=3 行 |
+| 灵动岛 / 锁屏 UI | `LiveInterpreterWidget/TranslationLiveActivity.swift` | 紧凑=图标+末尾 5 字；展开=原文与译文两行+暂停/结束；锁屏=3 行；标题随源语言变化 |
 | 悬浮按钮 | `Shared/InterpreterIntents.swift` | 三个 `LiveActivityIntent`，`NotificationCenter` 通知主 App；不打开 App |
 | 编排 | `App/Interpreter.swift` | 采集→转写→翻译→播报、暂停/继续/结束、错误收敛 |
 | 延迟诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 每句记 4 个时间点（定稿 / 译文 / 开始播报 / 播完），首页可看最近 20 句与丢句数，支持导出 CSV |
-| 首页 | `App/HomeView.swift` | 状态、权限、语言包下载（`.translationTask` + `prepareTranslation()`）、字幕列表、诊断入口 |
+| 首页 | `App/HomeView.swift` | 卡片式首页：状态、开始/暂停/继续/结束、语言切换与语言包下载（`.translationTask` + `prepareTranslation()`）、音色入口、字幕列表、诊断入口 |
+| 音色 | `App/VoicePickerView.swift`、`Speech/VoiceOptions.swift` | 4 个预设（标准女声 / 温柔女声 / 清亮女声 / 沉稳男声），支持试听；列出本机中文语音与质量 |
+| App 图标 | `Assets.xcassets/AppIcon.appiconset` | 1024×1024，青绿→靛蓝渐变 + 白色线描耳朵、声波与译文气泡 |
 
 配置项（`project.yml` 生成进 Info.plist）：`UIBackgroundModes = [audio, screen-capture]`、`NSSupportsLiveActivities = YES`、`NSScreenCaptureUsageDescription`、`NSSpeechRecognitionUsageDescription`。
 
 ## 这个骨架刻意没做的
 
 - **PiP 悬浮字幕**：目前只有 App 内列表 + 灵动岛 + 锁屏。悬浮阅读要另做 PiP 视频层自绘文字，是独立工作量。
-- **语速自适应**：`SpeechPlayer` 固定 1.12x；还没有按原句时长估算语速、也没有“只译最近一句”的跳句策略（队列上限 2 已够防积压）。
+- **语速自适应**：`SpeechPlayer` 使用音色预设在 1.06x–1.20x 之间固定倍率；还没有按原句时长估算语速、也没有“只译最近一句”的跳句策略（队列上限 2 已够防积压）。
 - **锁屏隐藏译文开关**：现在译文会直接上锁屏，旁边的人能看到。上线前应加设置项。
 - **采集流被 duck 后的 AGC**：如果实测发现 duck 把送给 ASR 的 PCM 也一起压低了，需要在 `SystemAudioCapture` 输出前加自动增益。
 - **横屏紧凑宽度**：没读 `isDynamicIslandLimitedInWidth`，横屏时 compact 文案可能被挤。
