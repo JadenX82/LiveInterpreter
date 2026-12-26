@@ -182,8 +182,8 @@ struct HomeView: View {
 
     /// 字幕卡片内容区固定高度：约显示 4~5 句，超出后可用滚动条翻看历史字幕。
     private static let subtitleCardHeight: CGFloat = 280
-    /// 字幕滚动到底部的锚点 ID。
-    private static let subtitleBottomAnchor = "subtitle.bottom"
+    /// 字幕滚动到顶部的锚点 ID（最新一句在最上方）。
+    private static let subtitleTopAnchor = "subtitle.top"
 
     private var subtitleCard: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -222,19 +222,20 @@ struct HomeView: View {
         .cardSurface()
     }
 
-    /// 固定高度、可滚动的字幕区：按时间顺序旧上、新下，最新一句自动滚到底部，右侧带滚动条。
+    /// 固定高度、可滚动的字幕区：最新一句在最上方，旧的往下顺延，右侧带滚动条。
     private var subtitleScrollView: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(interpreter.lines) { line in
-                        subtitleRow(line)
-                    }
+                    // 顶部锚点：用于自动滚动到最新。
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.subtitleTopAnchor)
 
-                    // 正在说的原文固定在底部。
+                    // 正在说的原文固定在顶部（最新、尚未定稿）。
                     if !interpreter.liveSource.isEmpty {
                         Text(interpreter.liveSource)
-                            .font(.footnote)
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
@@ -244,41 +245,42 @@ struct HomeView: View {
                             )
                     }
 
-                    // 底部锚点：用于自动滚动到最新。
-                    Color.clear
-                        .frame(height: 1)
-                        .id(Self.subtitleBottomAnchor)
+                    // 最新一句在前，依次往下顺延显示历史字幕。
+                    ForEach(Array(interpreter.lines.reversed())) { line in
+                        subtitleRow(line)
+                    }
                 }
             }
             .frame(height: Self.subtitleCardHeight)
             .scrollIndicators(.visible)
             .onChange(of: interpreter.lines.count) { _, _ in
-                scrollToBottom(proxy)
+                scrollToTop(proxy)
             }
             .onChange(of: interpreter.liveSource) { _, _ in
-                scrollToBottom(proxy)
+                scrollToTop(proxy)
             }
             .onAppear {
-                scrollToBottom(proxy)
+                scrollToTop(proxy)
             }
         }
     }
 
     private func subtitleRow(_ line: Interpreter.Line) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(line.source)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
             Text(line.translation)
-                .font(.body.weight(.medium))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
+            Text(line.source)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+    private func scrollToTop(_ proxy: ScrollViewProxy) {
         withAnimation(.easeOut(duration: 0.2)) {
-            proxy.scrollTo(Self.subtitleBottomAnchor, anchor: .bottom)
+            proxy.scrollTo(Self.subtitleTopAnchor, anchor: .top)
         }
     }
 
