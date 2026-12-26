@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import CoreVideo
 import UIKit
 
 /// 画中画浮窗主题。
