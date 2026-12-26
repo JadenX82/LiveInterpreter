@@ -54,7 +54,6 @@ targets:
         UIBackgroundModes:
           - audio
           - screen-capture
-        NSSupportsLiveActivities: true
         NSScreenCaptureUsageDescription: 用于采集正在播放的音频（视频、播客、音乐等），在本机实时生成双语字幕与译文语音，不保存也不上传原始音频。
         NSSpeechRecognitionUsageDescription: 用于在本机把英语、日语、韩语或中文语音转写成文字，音频不会离开设备。
         NSMicrophoneUsageDescription: 用于在对话模式中采集面对面的说话声，在本机实时互译并分声道播报，音频不会离开设备。
@@ -86,7 +85,6 @@ targets:
       path: LiveInterpreterWidget/Info.plist
       properties:
         CFBundleDisplayName: 耳译AI
-        NSSupportsLiveActivities: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoads: true

@@ -99,7 +99,6 @@ final class Interpreter: ObservableObject {
     private let player = SpeechPlayer()
     /// 后台静音保活：同传期间循环播放静音，防止切后台后译文播报无声、进程被挂起。
     private let keepAlive = AudioKeepAlive()
-    private let liveActivity = LiveActivityController()
     private let widgets = WidgetSnapshotPublisher()
     let diagnostics = DiagnosticsStore()
 
@@ -110,8 +109,7 @@ final class Interpreter: ObservableObject {
     /// 累积尚未翻译的 final 片段，合并被断句切碎的短句，提升翻译准确率。
     private var pendingFinalText = ""
     private var flushTask: Task<Void, Never>?
-    private var controlObserver: NSObjectProtocol?
-    /// 心跳任务：每分钟刷新一次实时活动与小组件的时间戳，避免长时间静音被误判为“已结束”。
+    /// 心跳任务：每分钟刷新一次小组件的时间戳，避免长时间静音被误判为“已结束”。
     private var heartbeatTask: Task<Void, Never>?
     /// 本次同传是否已经写入过桌面小组件快照；用于只在真正开始后收尾。
     private var widgetSessionActive = false
@@ -163,25 +161,6 @@ final class Interpreter: ObservableObject {
             self?.diagnostics.markDropped(id)
         }
 
-        // 灵动岛 / 锁屏按钮（LiveActivityIntent）会 post 这条通知。
-        controlObserver = NotificationCenter.default.addObserver(
-            forName: .interpreterControl,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let raw = note.userInfo?["command"] as? String,
-                  let command = InterpreterCommand(rawValue: raw)
-            else { return }
-            Task { @MainActor [weak self] in
-                await self?.handle(command)
-            }
-        }
-    }
-
-    deinit {
-        if let controlObserver {
-            NotificationCenter.default.removeObserver(controlObserver)
-        }
     }
 
     // MARK: - 生命周期
@@ -249,14 +228,12 @@ final class Interpreter: ObservableObject {
         status = .paused
         liveSource = ""
         flushPendingFinal()
-        await liveActivity.setPaused(true)
         widgets.setPhase(.paused)
     }
 
     func resume() async {
         guard status == .paused else { return }
         status = .listening
-        await liveActivity.setPaused(false)
         widgets.setPhase(.running)
     }
 
@@ -272,7 +249,6 @@ final class Interpreter: ObservableObject {
         status = .listening
         // 采集真正开始后再启动后台保活，保证切后台后播报与采集都不被系统中断。
         keepAlive.start()
-        await liveActivity.start(sourceLanguage: sourceLanguage.rawValue)
         widgets.start(language: sourceLanguage.displayName)
         widgetSessionActive = true
         startHeartbeat()
@@ -297,7 +273,6 @@ final class Interpreter: ObservableObject {
     /// 同传进行中或暂停时每分钟刷新一次时间戳；App 失联后时间戳停更，小组件据此回落为「已结束」。
     private func heartbeat() async {
         guard isBusy else { return }
-        await liveActivity.refresh()
         widgets.touch()
     }
 
@@ -327,16 +302,22 @@ final class Interpreter: ObservableObject {
         guard !text.isEmpty else { return }
 
         liveSource = text
-        // 实时原文推送到灵动岛：译文翻译完成前就逐句滚动，灵动岛是真正的实时字幕通道。
-        Task { await liveActivity.updateSource(text) }
         if isFinal {
             enqueueFinal(text)
         }
     }
 
-    /// 把 final 文本并入待翻译缓冲：句末标点或足够长的句子立即翻译，短碎句等一个极短的合并窗口。
-    /// 系统断句有时会把一句完整的话切成多个 final 片段，逐段翻译会缺上下文、也不够连贯；
-    /// 合并后既能提高翻译准确率，也减少翻译请求积压带来的延迟。
+    /// 合并窗口：等待相邻 final 片段合并的时长（毫秒）。
+    /// 系统端点检测有时把一句完整的话切成多个 final 片段，这个窗口让它们重新拼回完整句，
+    /// 减少“碎句”导致的翻译割裂。比旧值（350ms）更长，能兜住正常语速下的句中停顿。
+    private static let mergeWindowMilliseconds: UInt64 = 650
+
+    /// 触发立即 flush 的句长阈值（中英感知的“字 / 词”数），达到后即使没有句末标点也不再等，
+    /// 避免句子无限累积、播报越拖越晚。
+    private static let flushLengthThreshold = 20
+
+    /// 把 final 文本并入待翻译缓冲：句末标点或足够长的句子立即翻译，短碎句等一个合并窗口。
+    /// 合并后句子更完整、上下文更足，翻译准确率更高、播报更连贯。
     private func enqueueFinal(_ text: String) {
         let merged: String
         if pendingFinalText.isEmpty {
@@ -347,11 +328,11 @@ final class Interpreter: ObservableObject {
         pendingFinalText = merged
 
         flushTask?.cancel()
-        if Self.hasSentenceEnding(text) || merged.count >= 40 {
+        if Self.hasSentenceEnding(text) || Self.perceivedLength(merged) >= Self.flushLengthThreshold {
             flushFinal()
         } else {
             flushTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(350))
+                try? await Task.sleep(for: .milliseconds(Self.mergeWindowMilliseconds))
                 guard !Task.isCancelled else { return }
                 self?.flushFinal()
             }
@@ -382,14 +363,38 @@ final class Interpreter: ObservableObject {
         return "。！？.!?…；;".contains(last)
     }
 
-    /// 合并两个 final 片段：拉丁字母 / 数字之间补空格（英文等空格分词语言），
+    /// 合并两个 final 片段：先做重复 / 重叠去重，再在拉丁字母 / 数字之间补空格（英文等空格分词语言），
     /// 中文 / 日文 / 韩文直接拼接，避免 “Hello” + “world” 变成 “Helloworld”。
     private static func mergeText(_ lhs: String, _ rhs: String) -> String {
+        // 去重：端点检测偶尔会把同一段话重发（lhs 是 rhs 的前缀、或 rhs 是 lhs 的重复）。
+        if lhs == rhs { return lhs }
+        if rhs.hasPrefix(lhs) { return rhs }
+        if lhs.hasSuffix(rhs) { return lhs }
+
         guard let last = lhs.last, let first = rhs.first else { return lhs + rhs }
         if isAsciiAlphaNumeric(last), isAsciiAlphaNumeric(first) {
             return lhs + " " + rhs
         }
         return lhs + rhs
+    }
+
+    /// 中英感知的“句长”：中文 / 日文 / 韩文等无空格语言按字数，英文等按单词数，
+    /// 让 flush 阈值对各类语言语义一致（一个字 ≈ 一个词的信息量）。
+    private static func perceivedLength(_ text: String) -> Int {
+        if containsCJK(text) {
+            return text.count
+        }
+        return text.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    /// 是否包含中日韩文字（用于判断按字数还是按单词数计长）。
+    private static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let value = scalar.value
+            return (0x4E00...0x9FFF).contains(value)      // 汉字
+                || (0x3040...0x30FF).contains(value)      // 平假名 / 片假名
+                || (0xAC00...0xD7AF).contains(value)      // 谚文
+        }
     }
 
     private static func isAsciiAlphaNumeric(_ character: Character) -> Bool {
@@ -427,8 +432,7 @@ final class Interpreter: ObservableObject {
                 translatedAt: translatedAt
             )
 
-            // 按句更新实时活动与桌面小组件。
-            await liveActivity.update(source: sentence.text, translation: translation)
+            // 按句更新桌面小组件。
             widgets.append(source: sentence.text, translation: translation)
             player.speak(translation, id: traceID)
         } catch {
@@ -438,17 +442,6 @@ final class Interpreter: ObservableObject {
     }
 
     // MARK: - 控制
-
-    private func handle(_ command: InterpreterCommand) async {
-        switch command {
-        case .pause:
-            await pause()
-        case .resume:
-            await resume()
-        case .stop:
-            await stop()
-        }
-    }
 
     private func cleanup() async {
         stopHeartbeat()
@@ -472,7 +465,6 @@ final class Interpreter: ObservableObject {
         player.stop()
         player.deactivateSession()
         keepAlive.stop()
-        await liveActivity.end()
 
         liveSource = ""
         if widgetSessionActive {

@@ -56,8 +56,7 @@ struct SubtitleProvider: TimelineProvider {
     }
 
     /// 小组件展示用的快照，优先级：
-    /// 1. 主 App 的本机回环桥（实时状态 + 最近 4 句；不依赖 App Group，
-    ///    也不依赖 ActivityKit；Widget 扩展里无法访问 `Activity.activities`）；
+    /// 1. 主 App 的本机回环桥（实时状态 + 最近 4 句，不依赖 App Group）；
     /// 2. App Group 共享快照（付费账号签名时可用）；
     /// 3. 小组件自己沙箱内缓存的最近一次快照（主 App 不可达时延续显示）。
     static func currentSnapshot() async -> SubtitleSnapshot {

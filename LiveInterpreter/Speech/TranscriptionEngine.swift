@@ -33,7 +33,7 @@ final class TranscriptionEngine {
             locale: locale,
             transcriptionOptions: [],
             reportingOptions: [.volatileResults],
-            attributeOptions: [.audioTimeRange]
+            attributeOptions: [.transcriptionConfidence]
         )
         self.transcriber = transcriber
         self.analyzer = SpeechAnalyzer(modules: [transcriber], options: nil)
@@ -70,6 +70,13 @@ final class TranscriptionEngine {
             do {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
+                    // 定稿结果做置信度过滤：丢弃明显低置信度的误识别（背景噪音、含混音节等），
+                    // 减少错字被送进翻译。volatile（实时原文）不过滤，保持字幕跟手。
+                    if result.isFinal,
+                       let confidence = Self.averageConfidence(of: result.text),
+                       confidence < Self.minimumConfidence {
+                        continue
+                    }
                     self?.onResult?(text, result.isFinal)
                 }
             } catch {
@@ -78,6 +85,21 @@ final class TranscriptionEngine {
         }
         isPrepared = true
     }
+
+    /// 平均整段文本的每词置信度（0-1）；读不到置信度时返回 nil（不参与过滤，直接放行）。
+    private static func averageConfidence(of text: AttributedString) -> Double? {
+        var values: [Double] = []
+        for run in text.runs {
+            if let value = run[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] {
+                values.append(value)
+            }
+        }
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    /// 单语言同传的置信度下限：正常识别通常 ≥ 0.84，0.3 作为安全分界，只拦截明显的误识别。
+    private static let minimumConfidence: Double = 0.3
 
     /// 音频线程调用：转换格式并推进分析器。
     func append(_ buffer: AVAudioPCMBuffer) {
