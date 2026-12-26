@@ -6,17 +6,17 @@ import Translation
 
 enum InterpreterError: LocalizedError {
     case speechNotAuthorized
-    case translationNotInstalled(SourceLanguage)
-    case translationUnsupported(SourceLanguage)
+    case translationNotInstalled(String)   // 语言对标题，如「英语 → 中文」
+    case translationUnsupported(String)
 
     var errorDescription: String? {
         switch self {
         case .speechNotAuthorized:
             return "未获得语音识别权限，请到系统设置里允许“耳译AI”使用语音识别。"
-        case .translationNotInstalled(let language):
-            return "\(language.pairTitle) 语言包尚未安装，请先在「语言」页下载“\(language.pairTitle)”语言包。"
-        case .translationUnsupported(let language):
-            return "当前系统不支持\(language.pairTitle)的翻译。"
+        case .translationNotInstalled(let pair):
+            return "\(pair) 语言包尚未安装，请先在「语言」页下载“\(pair)”语言包。"
+        case .translationUnsupported(let pair):
+            return "当前系统不支持\(pair)的翻译。"
         }
     }
 }
@@ -50,6 +50,7 @@ final class Interpreter: ObservableObject {
     }
 
     private static let sourceLanguageKey = "interpreter.sourceLanguage"
+    private static let directionKey = "interpreter.translationDirection"
     private static let voiceStyleKey = "interpreter.voiceStyle"
     private static let speechRateKey = "interpreter.speechRate"
     private static let englishAccentKey = "interpreter.englishAccent"
@@ -64,6 +65,14 @@ final class Interpreter: ObservableObject {
         didSet {
             guard sourceLanguage != oldValue else { return }
             UserDefaults.standard.set(sourceLanguage.rawValue, forKey: Self.sourceLanguageKey)
+        }
+    }
+
+    /// 翻译方向：外译中（默认）/ 中译外。切换后持久化。
+    @Published var direction: TranslationDirection {
+        didSet {
+            guard direction != oldValue else { return }
+            UserDefaults.standard.set(direction.rawValue, forKey: Self.directionKey)
         }
     }
 
@@ -111,7 +120,18 @@ final class Interpreter: ObservableObject {
     private var flushTask: Task<Void, Never>?
     /// 翻译上下文窗口：最近 K 句「原文」，用于拼接重译提升跨句连贯性（代词 / 省略句）。
     private var contextWindow: [String] = []
+    /// 上次定稿句子的时间戳，用于「停顿清空」判断。
+    private var lastContextFinalizedAt: Date?
+
+    // MARK: 上下文窗口调优参数（阶段二）
+    /// 上下文窗口大小：保留最近 K 句上文。
     private static let contextWindowSize = 2
+    /// 停顿清空阈值：相邻两句定稿间隔超过该秒数即清空窗口，避免跨主题串上下文。
+    private static let contextGapResetSeconds: TimeInterval = 5
+    /// 拼接翻译的输入长度上限：超过后只保留最近 1 句上文，控制单次翻译文本量与切分风险。
+    private static let contextMaxInputLength = 500
+    /// 句末标点集（切分当前句译文用）。
+    private static let sentenceEnders: Set<Character> = ["。", "！", "？", ".", "!", "?", "…", "；", ";"]
     /// 心跳任务：每分钟刷新一次小组件的时间戳，避免长时间静音被误判为“已结束”。
     private var heartbeatTask: Task<Void, Never>?
     /// 本次同传是否已经写入过桌面小组件快照；用于只在真正开始后收尾。
@@ -126,9 +146,30 @@ final class Interpreter: ObservableObject {
         }
     }
 
+    /// 当前语言对（源语言，目标语言）。
+    var sourceTargetPair: (source: SourceLanguage, target: SourceLanguage) {
+        switch direction {
+        case .toChinese: return (sourceLanguage, .chinese)
+        case .fromChinese: return (.chinese, sourceLanguage)
+        }
+    }
+
+    /// 当前语言对标题，例如「英语 → 中文」/「中文 → 英语」。
+    var currentPairTitle: String {
+        let pair = sourceTargetPair
+        return pair.source.pairTitle(to: pair.target)
+    }
+
+    /// 按方向设置译文播报语言（决定音色）。
+    private func applySpokenLanguage() {
+        player.outputLanguage = direction.spokenLanguage
+    }
+
     init() {
         let savedLanguage = UserDefaults.standard.string(forKey: Self.sourceLanguageKey)
             .flatMap(SourceLanguage.init(rawValue:)) ?? .english
+        let savedDirection = UserDefaults.standard.string(forKey: Self.directionKey)
+            .flatMap(TranslationDirection.init(rawValue:)) ?? .toChinese
         let savedVoice = SpeechVoiceStyle.resolveSaved(
             UserDefaults.standard.string(forKey: Self.voiceStyleKey)
         )
@@ -140,6 +181,7 @@ final class Interpreter: ObservableObject {
         )
 
         self.sourceLanguage = savedLanguage
+        self.direction = savedDirection
         self.voiceStyle = savedVoice
         self.speechRate = savedRate
         self.englishAccent = savedAccent
@@ -175,13 +217,13 @@ final class Interpreter: ObservableObject {
         liveSource = ""
         clearContext()
 
-        let language = sourceLanguage
+        let pair = sourceTargetPair
         do {
             try await ensureSpeechAuthorization()
-            try await ensureTranslationAvailable(for: language)
+            try await ensureTranslationAvailable()
 
-            // 建立单语言转写与翻译引擎（译文固定为简体中文）。
-            let transcription = try await TranscriptionEngine.make(source: language)
+            // 按方向建立转写与翻译引擎：外译中 = 外语 → 中文；中译外 = 中文 → 外语。
+            let transcription = try await TranscriptionEngine.make(source: pair.source)
             transcription.onResult = { [weak self] text, isFinal in
                 Task { @MainActor [weak self] in
                     self?.handleTranscript(text, isFinal: isFinal)
@@ -189,7 +231,8 @@ final class Interpreter: ObservableObject {
             }
             try await transcription.prepare()
             engine = transcription
-            translator = TranslationEngine(source: language)
+            translator = TranslationEngine(source: pair.source, target: pair.target)
+            applySpokenLanguage()
 
             // 已定稿的句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
             let (stream, continuation) = AsyncStream.makeStream(of: PendingSentence.self)
@@ -256,7 +299,7 @@ final class Interpreter: ObservableObject {
         status = .listening
         // 采集真正开始后再启动后台保活，保证切后台后播报与采集都不被系统中断。
         keepAlive.start()
-        widgets.start(language: sourceLanguage.displayName)
+        widgets.start(language: sourceTargetPair.source.displayName)
         widgetSessionActive = true
         startHeartbeat()
     }
@@ -421,6 +464,11 @@ final class Interpreter: ObservableObject {
             diagnostics.noteDrop()
             return
         }
+        // 停顿超过阈值：清空上下文窗口，新主题第一句走单句翻译，避免跨主题串上下文。
+        if let last = lastContextFinalizedAt,
+           sentence.finalizedAt.timeIntervalSince(last) > Self.contextGapResetSeconds {
+            contextWindow.removeAll()
+        }
         do {
             // 带上下文窗口的翻译：拼接最近 K 句上文 + 当前句整体翻译，再切出当前句译文。
             let translation = try await translateWithContext(sentence.text, engine: translator)
@@ -429,8 +477,9 @@ final class Interpreter: ObservableObject {
                 return
             }
 
-            // 翻译成功后再把当前句推入上下文窗口，供下一句使用。
+            // 翻译成功后再把当前句推入上下文窗口，供下一句使用；记录定稿时刻用于停顿判断。
             appendContext(sentence.text)
+            lastContextFinalizedAt = sentence.finalizedAt
 
             let translatedAt = Date()
             lines.append(Line(source: sentence.text, translation: translation))
@@ -459,16 +508,21 @@ final class Interpreter: ObservableObject {
     /// 带上下文窗口的翻译：把最近 K 句上文 + 当前句拼成整块文本翻译，让翻译器在句间建立上下文，
     /// 再按「换行 → 句末标点 → 回退」三级切出当前句译文。上文译文只陪跑，不播报、不显示。
     private func translateWithContext(_ text: String, engine: TranslationEngine) async throws -> String {
-        let segments = contextWindow + [text]
-        guard segments.count > 1 else {
+        let joined = (contextWindow + [text]).joined(separator: "\n")
+        // 拼接总长超限时只保留最近 1 句上文，控制单次翻译文本量、降低延迟与切分风险。
+        let segments = joined.count > Self.contextMaxInputLength
+            ? Array(contextWindow.suffix(1))
+            : contextWindow
+
+        guard !segments.isEmpty else {
             // 无上文（窗口为空）时直接单句翻译，无需拼接。
             return try await engine.translate(text)
         }
 
-        let contextInput = segments.joined(separator: "\n")
+        let contextInput = (segments + [text]).joined(separator: "\n")
         let full = try await engine.translate(contextInput)
 
-        if let current = Self.extractCurrentSegment(full, originalText: text, expectedSegments: segments.count) {
+        if let current = Self.extractCurrentSegment(full, originalText: text, expectedSegments: segments.count + 1) {
             diagnostics.noteContextHit()
             return current
         }
@@ -516,11 +570,13 @@ final class Interpreter: ObservableObject {
 
     /// 按句末标点把文本切成句子（中文 / 英文 / 日文 / 韩文通用）。
     private static func splitSentences(_ text: String) -> [String] {
+        // 英文省略号 "..." 视作一个省略号，避免被拆成三个空句。
+        let normalized = text.replacingOccurrences(of: "...", with: "…")
         var sentences: [String] = []
         var current = ""
-        for ch in text {
+        for ch in normalized {
             current.append(ch)
-            if "。！？.!?…；;".contains(ch) {
+            if sentenceEnders.contains(ch) {
                 let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { sentences.append(trimmed) }
                 current = ""
@@ -542,6 +598,7 @@ final class Interpreter: ObservableObject {
     /// 清空上下文窗口（暂停 / 停止后调用，避免跨主题串上下文）。
     private func clearContext() {
         contextWindow.removeAll()
+        lastContextFinalizedAt = nil
     }
 
     // MARK: - 控制
@@ -595,17 +652,22 @@ final class Interpreter: ObservableObject {
         }
     }
 
-    private func ensureTranslationAvailable(for language: SourceLanguage) async throws {
-        let status = await LanguageAvailability().status(from: language.translationLanguage, to: TranslationPair.target)
+    private func ensureTranslationAvailable() async throws {
+        let pair = sourceTargetPair
+        let pairTitle = pair.source.pairTitle(to: pair.target)
+        let status = await LanguageAvailability().status(
+            from: pair.source.translationLanguage,
+            to: pair.target.translationLanguage
+        )
         switch status {
         case .installed:
             return
         case .supported:
-            throw InterpreterError.translationNotInstalled(language)
+            throw InterpreterError.translationNotInstalled(pairTitle)
         case .unsupported:
-            throw InterpreterError.translationUnsupported(language)
+            throw InterpreterError.translationUnsupported(pairTitle)
         @unknown default:
-            throw InterpreterError.translationUnsupported(language)
+            throw InterpreterError.translationUnsupported(pairTitle)
         }
     }
 

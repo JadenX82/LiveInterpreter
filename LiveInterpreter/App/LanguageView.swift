@@ -1,8 +1,7 @@
 import SwiftUI
 import Translation
 
-/// 「语言」Tab：源语言选择 + 各语言包状态与下载。
-/// 列表由 `SourceLanguage.allCases` 驱动，后续新增语言只需在枚举里加 case。
+/// 「语言」Tab：翻译方向 + 外语选择 + 各语言包状态与下载。
 struct LanguageView: View {
     @ObservedObject var interpreter: Interpreter
 
@@ -21,7 +20,8 @@ struct LanguageView: View {
     var body: some View {
         NavigationStack {
             List {
-                sourceSection
+                directionSection
+                languageSection
                 packSection
                 if let message {
                     messageSection(message)
@@ -33,12 +33,13 @@ struct LanguageView: View {
             .navigationBarTitleDisplayMode(.inline)
             .translationTask(prepareConfiguration) { session in
                 guard let language = preparingLanguage else { return }
+                let title = pairTitle(for: language)
                 do {
                     // 首次会弹出系统下载授权；已安装时立即返回。
                     try await session.prepareTranslation()
-                    message = "\(language.pairTitle) 语言包已就绪，可以开始同传。"
+                    message = "\(title) 语言包已就绪，可以开始同传。"
                 } catch {
-                    message = "\(language.pairTitle) 语言包准备失败：\(error.localizedDescription)"
+                    message = "\(title) 语言包准备失败：\(error.localizedDescription)"
                 }
                 preparingLanguage = nil
                 prepareConfiguration = nil
@@ -50,14 +51,44 @@ struct LanguageView: View {
             .onChange(of: interpreter.sourceLanguage) { _, _ in
                 message = nil
             }
+            .onChange(of: interpreter.direction) { _, _ in
+                message = nil
+                Task { await refreshPackStates() }
+            }
         }
     }
 
-    // MARK: - 源语言
+    // MARK: - 翻译方向
 
-    private var sourceSection: some View {
+    private var directionSection: some View {
         Section {
-            ForEach(SourceLanguage.allCases) { language in
+            Picker("翻译方向", selection: $interpreter.direction) {
+                ForEach(TranslationDirection.allCases) { direction in
+                    Text(direction.title).tag(direction)
+                }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("翻译方向")
+        } footer: {
+            Text(directionFooter)
+        }
+    }
+
+    private var directionFooter: String {
+        switch interpreter.direction {
+        case .toChinese:
+            return "外语 → 简体中文：听外语视频 / 播客，译文按句插进耳朵。"
+        case .fromChinese:
+            return "中文 → 外语：你说中文，译文用外语播报给外语朋友听。"
+        }
+    }
+
+    // MARK: - 语言选择
+
+    private var languageSection: some View {
+        Section {
+            ForEach(SourceLanguage.foreignLanguages) { language in
                 Button {
                     select(language)
                 } label: {
@@ -84,9 +115,28 @@ struct LanguageView: View {
                 .opacity(opacity(for: language))
             }
         } header: {
-            Text("源语言")
+            Text(languageSectionHeader)
         } footer: {
-            Text(sourceFooter)
+            Text(languageSectionFooter)
+        }
+    }
+
+    private var languageSectionHeader: String {
+        switch interpreter.direction {
+        case .toChinese: return "源语言"
+        case .fromChinese: return "目标语言"
+        }
+    }
+
+    private var languageSectionFooter: String {
+        if interpreter.isBusy {
+            return "同传进行中，暂停或结束后才能切换语言。"
+        }
+        switch interpreter.direction {
+        case .toChinese:
+            return "选择要翻译的语音语言；译文固定为简体中文。"
+        case .fromChinese:
+            return "选择译文要播报的外语；源语言固定为中文。"
         }
     }
 
@@ -96,21 +146,14 @@ struct LanguageView: View {
         return 1
     }
 
-    private var sourceFooter: String {
-        if interpreter.isBusy {
-            return "同传进行中，暂停或结束后才能切换源语言。"
-        }
-        return "选择要翻译的语音语言；译文固定为简体中文。"
-    }
-
     // MARK: - 语言包
 
     private var packSection: some View {
         Section {
-            ForEach(SourceLanguage.allCases) { language in
+            ForEach(SourceLanguage.foreignLanguages) { language in
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(language.pairTitle)
+                        Text(pairTitle(for: language))
                             .font(.body.weight(.medium))
                         Text(packDescription(for: language))
                             .font(.caption)
@@ -204,13 +247,28 @@ struct LanguageView: View {
         interpreter.sourceLanguage = language
     }
 
+    /// 当前方向下，某个外语对应的翻译语言对（源，目标）。
+    private func translationPair(for language: SourceLanguage) -> (source: SourceLanguage, target: SourceLanguage) {
+        switch interpreter.direction {
+        case .toChinese: return (language, .chinese)
+        case .fromChinese: return (.chinese, language)
+        }
+    }
+
+    /// 当前方向下，某个外语的语言对标题（如「英语 → 中文」/「中文 → 英语」）。
+    private func pairTitle(for language: SourceLanguage) -> String {
+        let pair = translationPair(for: language)
+        return pair.source.pairTitle(to: pair.target)
+    }
+
     private func prepare(_ language: SourceLanguage) {
         guard !interpreter.isBusy, preparingLanguage == nil else { return }
         message = nil
         preparingLanguage = language
+        let pair = translationPair(for: language)
         prepareConfiguration = TranslationSession.Configuration(
-            source: language.translationLanguage,
-            target: TranslationPair.target,
+            source: pair.source.translationLanguage,
+            target: pair.target.translationLanguage,
             preferredStrategy: .lowLatency
         )
     }
@@ -219,8 +277,12 @@ struct LanguageView: View {
     private func refreshPackStates() async {
         let availability = LanguageAvailability()
         var result: [SourceLanguage: PackState] = [:]
-        for language in SourceLanguage.allCases {
-            let status = await availability.status(from: language.translationLanguage, to: TranslationPair.target)
+        for language in SourceLanguage.foreignLanguages {
+            let pair = translationPair(for: language)
+            let status = await availability.status(
+                from: pair.source.translationLanguage,
+                to: pair.target.translationLanguage
+            )
             switch status {
             case .installed:
                 result[language] = .installed

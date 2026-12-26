@@ -291,9 +291,9 @@ struct HomeView: View {
         }
     }
 
-    /// 当前源语言描述，例如「英语 → 中文」。
+    /// 当前语言对描述，例如「英语 → 中文」/「中文 → 英语」。
     private var sourceDescription: String {
-        interpreter.sourceLanguage.pairTitle
+        interpreter.currentPairTitle
     }
 
     private var statusDetail: String {
@@ -303,7 +303,7 @@ struct HomeView: View {
         case .preparing:
             return "在系统面板里选“整个屏幕”，才会带上其他 App 的音频"
         case .listening:
-            return "\(sourceDescription) · 可切到其他 App 或画中画看视频，灵动岛与桌面小组件会同步进度"
+            return "\(sourceDescription) · 可切到其他 App 或画中画看视频，桌面小组件会同步进度"
         case .paused:
             return "点继续恢复翻译，或结束本次同传"
         case .failed(let message):

@@ -27,10 +27,10 @@ struct AboutView: View {
             }
 
             Section("简介") {
-                Text("戴耳机，点「开始同传」，在系统面板里选「整个屏幕」，切到你想听的 App，译文会用中文念进耳朵里，原声自动压低。")
+                Text("戴耳机，点「开始同传」，在系统面板里选「整个屏幕」，切到你想听的 App，译文会按句念进耳朵里，原声自动压低。")
                     .font(.subheadline)
                     .foregroundStyle(.primary)
-                Text("支持英语、日语、韩语 → 简体中文；采集、转写、翻译与朗读全部在本机完成。")
+                Text("支持英语、日语、韩语 ↔ 简体中文双向翻译；采集、转写、翻译与朗读全部在本机完成。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text("可以把「实时翻译字幕」小组件添加到桌面，随时查看最新原文与译文。")

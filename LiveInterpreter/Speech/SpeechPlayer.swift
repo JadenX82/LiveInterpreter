@@ -43,6 +43,10 @@ final class SpeechPlayer: NSObject {
     /// 英文播报口音（仅当待播报内容为英文时生效）。
     var englishAccent: EnglishAccent = .american
 
+    /// 译文播报语言：决定走中文神经网络还是外语系统语音。
+    /// 外译中 → .chinese（神经网络「小雅」）；中译外 → .foreign（按文本检测英 / 日 / 韩选系统语音）。
+    var outputLanguage: SpokenLanguage = .chinese
+
     /// 待播队列上限：超过就丢最旧的，避免译文越积越晚。
     private let maxPending = 2
 
@@ -162,10 +166,12 @@ final class SpeechPlayer: NSObject {
         currentID = item.id
         isBusy = true
 
-        if Self.isPredominantlyEnglish(item.text) || !NeuralVoiceEngine.hasModel(for: style) {
-            speakWithSystem(item.text)
-        } else {
+        if outputLanguage == .chinese,
+           !Self.isPredominantlyEnglish(item.text),
+           NeuralVoiceEngine.hasModel(for: style) {
             speakWithNeural(item.text)
+        } else {
+            speakWithSystem(item.text)
         }
     }
 
@@ -206,21 +212,39 @@ final class SpeechPlayer: NSObject {
 
     private func speakWithSystem(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        if Self.isPredominantlyEnglish(text) {
-            // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
-            utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
-                ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
-            utterance.pitchMultiplier = 1.0
-        } else {
-            // 模型缺失时的中文兜底：系统女声。
-            utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
-            utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
-        }
+        utterance.voice = systemVoice(for: text)
+        utterance.pitchMultiplier = 1.0
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * ratePreset.rate
         utterance.preUtteranceDelay = 0
         utterance.postUtteranceDelay = 0.05
         currentUtterance = utterance
         synthesizer.speak(utterance)
+    }
+
+    /// 按译文语言选系统语音：中文用普通话（婷婷女声），英文按口音，日文 / 韩文用对应系统语音。
+    private func systemVoice(for text: String) -> AVSpeechSynthesisVoice? {
+        switch outputLanguage {
+        case .chinese:
+            // 中文译文里偶尔夹英文（专有名词等）整体仍按中文处理；纯英文才走英文口音。
+            if Self.isPredominantlyEnglish(text) {
+                return VoiceCatalog.englishVoice(for: englishAccent, style: style)
+                    ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
+            }
+            return VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        case .foreign:
+            // 反向翻译：译文是外语，按文本特征识别英 / 日 / 韩。
+            if Self.isPredominantlyEnglish(text) {
+                return VoiceCatalog.englishVoice(for: englishAccent, style: style)
+                    ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
+            }
+            if text.unicodeScalars.contains(where: { (0x3040...0x30FF).contains($0.value) }) {
+                return AVSpeechSynthesisVoice(language: "ja-JP")
+            }
+            if text.unicodeScalars.contains(where: { (0xAC00...0xD7AF).contains($0.value) }) {
+                return AVSpeechSynthesisVoice(language: "ko-KR")
+            }
+            return AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
+        }
     }
 
     /// 待播报文本是否以英文为主：有拉丁字母，且不含汉字 / 假名 / 谚文。
