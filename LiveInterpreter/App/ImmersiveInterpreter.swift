@@ -1,0 +1,304 @@
+import AVFoundation
+import Foundation
+import Speech
+import Translation
+
+/// 沉浸式翻译浮窗：独立的「采集 → 转写 → 翻译 → 浮窗显示」功能。
+/// 与同声同传互斥（两者都占用系统音频采集），但不播报、不写小组件、不做静音保活，
+/// 只把「原文 + 译文」悬浮到画中画。识别与翻译复用同一套系统 Speech + Translation 引擎，
+/// 译文固定为简体中文。
+@MainActor
+final class ImmersiveInterpreter: ObservableObject {
+    enum Status: Equatable {
+        case idle
+        case preparing
+        case listening
+        case failed(String)
+    }
+
+    @Published private(set) var status: Status = .idle
+    /// 实时（未定稿）原文，浮窗里跟手显示。
+    @Published private(set) var liveSource = ""
+    @Published var errorMessage: String?
+
+    /// 画中画浮窗（渲染原文 + 译文）。
+    let pip = SubtitlePipController()
+
+    private let capture = SystemAudioCapture()
+    private var engine: TranscriptionEngine?
+    private var translator: TranslationEngine?
+    private var pipelineTask: Task<Void, Never>?
+    private var sentenceContinuation: AsyncStream<String>.Continuation?
+    private var pendingFinalText = ""
+    private var flushTask: Task<Void, Never>?
+
+    /// 最近一次译文：volatile 原文刷新时译文保持不变，直到下一句定稿翻译完成。
+    private var currentTranslation = ""
+
+    var isBusy: Bool {
+        switch status {
+        case .preparing, .listening: return true
+        case .idle, .failed: return false
+        }
+    }
+
+    // MARK: - 生命周期
+
+    /// 开启沉浸式浮窗：拉起画中画 → 授权 → 建引擎 → 弹共享面板选音源。
+    func start(sourceLanguage: SourceLanguage) async {
+        guard !isBusy else { return }
+        status = .preparing
+        errorMessage = nil
+        liveSource = ""
+        currentTranslation = ""
+
+        // 先拉起画中画浮窗（此时显示“等待声音…”）。画中画启动必须在用户手势链路里，
+        // 放在同步前缀（任何 await 之前），避免语音模型首次下载等长耗时让启动脱离交互上下文而被系统拒绝。
+        if !pip.isActive {
+            pip.start()
+        }
+
+        do {
+            try await ensureSpeechAuthorization()
+            try await ensureTranslationAvailable(for: sourceLanguage)
+
+            let transcription = try await TranscriptionEngine.make(source: sourceLanguage)
+            transcription.onResult = { [weak self] text, isFinal in
+                Task { @MainActor [weak self] in
+                    self?.handleTranscript(text, isFinal: isFinal)
+                }
+            }
+            try await transcription.prepare()
+            engine = transcription
+            translator = TranslationEngine(source: sourceLanguage)
+
+            // 定稿句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
+            let (stream, continuation) = AsyncStream.makeStream(of: String.self)
+            sentenceContinuation = continuation
+            pipelineTask = Task { [weak self] in
+                for await sentence in stream {
+                    await self?.translateAndShow(sentence)
+                }
+            }
+
+            capture.onBuffer = { buffer in
+                transcription.append(buffer)
+            }
+            capture.onStarted = { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.captureDidStart()
+                }
+            }
+            capture.onStopped = { [weak self] error in
+                Task { @MainActor [weak self] in
+                    await self?.captureDidStop(error)
+                }
+            }
+
+            capture.presentPicker()
+        } catch {
+            errorMessage = error.localizedDescription
+            status = .failed(error.localizedDescription)
+            await cleanup()
+        }
+    }
+
+    func stop() async {
+        await cleanup()
+        status = .idle
+    }
+
+    // MARK: - 采集回调
+
+    private func captureDidStart() async {
+        guard status == .preparing else { return }
+        status = .listening
+    }
+
+    private func captureDidStop(_ error: Error?) async {
+        guard status == .preparing || status == .listening else { return }
+        await cleanup()
+        if let error {
+            errorMessage = error.localizedDescription
+            status = .failed(error.localizedDescription)
+        } else {
+            status = .idle
+        }
+    }
+
+    // MARK: - 转写 → 翻译 → 浮窗
+
+    private func handleTranscript(_ raw: String, isFinal: Bool) {
+        switch status {
+        case .preparing, .listening: break
+        case .idle, .failed: return
+        }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        liveSource = text
+        // 原文实时进浮窗、译文保持上一句：体现“读速快、跟手”，译文等定稿句翻译完成后再更新。
+        if pip.isActive {
+            pip.update(source: text, translation: currentTranslation)
+        }
+        if isFinal {
+            enqueueFinal(text)
+        }
+    }
+
+    /// 把 final 文本并入待翻译缓冲：句末标点或足够长的句子立即翻译，短碎句等一个合并窗口。
+    /// 与同传同策略，保证翻译准确率；浮窗不播报，合并窗口略短，出译文更快。
+    private func enqueueFinal(_ text: String) {
+        let merged: String
+        if pendingFinalText.isEmpty {
+            merged = text
+        } else {
+            merged = Self.mergeText(pendingFinalText, text)
+        }
+        pendingFinalText = merged
+
+        flushTask?.cancel()
+        if Self.hasSentenceEnding(text) || Self.perceivedLength(merged) >= Self.flushLengthThreshold {
+            flushFinal()
+        } else {
+            flushTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(Self.mergeWindowMilliseconds))
+                guard !Task.isCancelled else { return }
+                self?.flushFinal()
+            }
+        }
+    }
+
+    private func flushFinal() {
+        flushTask?.cancel()
+        flushTask = nil
+        let text = pendingFinalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingFinalText = ""
+        guard !text.isEmpty else { return }
+        sentenceContinuation?.yield(text)
+    }
+
+    private func flushPendingFinal() {
+        flushTask?.cancel()
+        flushTask = nil
+        pendingFinalText = ""
+    }
+
+    private func translateAndShow(_ sentence: String) async {
+        guard status == .listening, let translator else { return }
+        do {
+            let translation = try await translator.translate(sentence)
+            guard !translation.isEmpty, status == .listening else { return }
+            currentTranslation = translation
+            // 原文用当前最新的 volatile，译文用新翻译结果，各自独立更新。
+            pip.update(source: liveSource, translation: translation)
+        } catch {
+            errorMessage = "翻译失败：\(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - 清理
+
+    private func cleanup() async {
+        flushPendingFinal()
+        // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
+        capture.onBuffer = nil
+        capture.onStarted = nil
+        capture.onStopped = nil
+        await capture.stop()
+        capture.flushPendingAudio()
+
+        sentenceContinuation?.finish()
+        sentenceContinuation = nil
+        pipelineTask?.cancel()
+        pipelineTask = nil
+
+        await engine?.finish()
+        engine = nil
+        translator = nil
+
+        liveSource = ""
+        currentTranslation = ""
+        pip.stop()
+    }
+
+    // MARK: - 前置检查（与同传一致）
+
+    private func ensureSpeechAuthorization() async throws {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized { return }
+
+        let granted = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+        guard granted == .authorized else {
+            throw InterpreterError.speechNotAuthorized
+        }
+    }
+
+    private func ensureTranslationAvailable(for language: SourceLanguage) async throws {
+        let status = await LanguageAvailability().status(from: language.translationLanguage, to: TranslationPair.target)
+        switch status {
+        case .installed:
+            return
+        case .supported:
+            throw InterpreterError.translationNotInstalled(language)
+        case .unsupported:
+            throw InterpreterError.translationUnsupported(language)
+        @unknown default:
+            throw InterpreterError.translationUnsupported(language)
+        }
+    }
+
+    // MARK: - 碎句合并（与同传同策略）
+
+    private static let mergeWindowMilliseconds: UInt64 = 500
+    private static let flushLengthThreshold = 20
+
+    private static func hasSentenceEnding(_ text: String) -> Bool {
+        guard let last = text.last else { return false }
+        return "。！？.!?…；;".contains(last)
+    }
+
+    /// 合并两个 final 片段：先做重复 / 重叠去重，再在拉丁字母 / 数字之间补空格（英文等空格分词语言），
+    /// 中文 / 日文 / 韩文直接拼接，避免 “Hello” + “world” 变成 “Helloworld”。
+    private static func mergeText(_ lhs: String, _ rhs: String) -> String {
+        if lhs == rhs { return lhs }
+        if rhs.hasPrefix(lhs) { return rhs }
+        if lhs.hasSuffix(rhs) { return lhs }
+
+        guard let last = lhs.last, let first = rhs.first else { return lhs + rhs }
+        if isAsciiAlphaNumeric(last), isAsciiAlphaNumeric(first) {
+            return lhs + " " + rhs
+        }
+        return lhs + rhs
+    }
+
+    /// 中英感知的“句长”：中文 / 日文 / 韩文等无空格语言按字数，英文等按单词数。
+    private static func perceivedLength(_ text: String) -> Int {
+        if containsCJK(text) {
+            return text.count
+        }
+        return text.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    private static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let value = scalar.value
+            return (0x4E00...0x9FFF).contains(value)      // 汉字
+                || (0x3040...0x30FF).contains(value)      // 平假名 / 片假名
+                || (0xAC00...0xD7AF).contains(value)      // 谚文
+        }
+    }
+
+    private static func isAsciiAlphaNumeric(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1,
+              let scalar = character.unicodeScalars.first
+        else { return false }
+        let value = scalar.value
+        return (0x30...0x39).contains(value)      // 0-9
+            || (0x41...0x5A).contains(value)      // A-Z
+            || (0x61...0x7A).contains(value)      // a-z
+    }
+}

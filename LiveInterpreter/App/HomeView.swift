@@ -3,6 +3,7 @@ import UIKit
 
 struct HomeView: View {
     @ObservedObject var interpreter: Interpreter
+    @ObservedObject var immersive: ImmersiveInterpreter
     @State private var showVoicePicker = false
     @State private var showPipSettings = false
 
@@ -48,7 +49,7 @@ struct HomeView: View {
             )
         }
         .sheet(isPresented: $showPipSettings) {
-            PipSettingsView(pip: interpreter.pip)
+            PipSettingsView(pip: immersive.pip)
         }
     }
 
@@ -137,6 +138,8 @@ struct HomeView: View {
                     Label("开始同传", systemImage: "play.fill")
                 }
                 .buttonStyle(PrimaryActionButtonStyle(colors: [Palette.teal, Palette.indigo]))
+                .disabled(immersive.isBusy)
+                .opacity(immersive.isBusy ? 0.5 : 1)
             }
         }
         .padding(16)
@@ -209,7 +212,7 @@ struct HomeView: View {
 
                 Toggle("", isOn: pipToggleBinding)
                     .labelsHidden()
-                    .disabled(!interpreter.pip.isSupported)
+                    .disabled(!immersive.pip.isSupported || interpreter.isBusy)
             }
 
             Button {
@@ -237,30 +240,34 @@ struct HomeView: View {
 
     private var pipToggleBinding: Binding<Bool> {
         Binding(
-            get: { interpreter.pip.isActive },
+            get: { immersive.isBusy },
             set: { newValue in
-                if newValue != interpreter.pip.isActive {
-                    interpreter.togglePip()
+                if newValue != immersive.isBusy {
+                    if newValue {
+                        Task { await immersive.start(sourceLanguage: interpreter.sourceLanguage) }
+                    } else {
+                        Task { await immersive.stop() }
+                    }
                 }
             }
         )
     }
 
     private var pipStatusText: String {
-        if interpreter.pip.isActive {
-            return "浮窗已开启，可切到其他 App 看视频"
+        if immersive.isBusy {
+            return "浮窗翻译中，可切到其他 App 看视频"
         }
-        if let error = interpreter.pip.lastErrorMessage, !error.isEmpty {
+        if let error = immersive.errorMessage, !error.isEmpty {
             return "启动失败：\(error)"
         }
-        if !interpreter.pip.isSupported {
+        if !immersive.pip.isSupported {
             return "当前设备不支持画中画"
         }
-        return "开启后字幕将悬浮显示在其他 App 之上"
+        return "开启后选音源，原文与译文悬浮显示"
     }
 
     private var pipSettingsSummary: String {
-        let appearance = interpreter.pip.appearance
+        let appearance = immersive.pip.appearance
         var parts: [String] = [appearance.theme.title, appearance.fontSize.title + "号"]
         if appearance.showSource {
             parts.append("显示原文")
