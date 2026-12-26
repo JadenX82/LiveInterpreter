@@ -291,9 +291,9 @@ struct HomeView: View {
         }
     }
 
-    /// 当前源语言描述：自动识别开启时显示「自动识别（中英日韩）」，否则显示「英语 → 中文」等。
+    /// 当前源语言描述，例如「英语 → 中文」。
     private var sourceDescription: String {
-        interpreter.autoDetectSource ? "自动识别（中英日韩）" : interpreter.sourceLanguage.pairTitle
+        interpreter.sourceLanguage.pairTitle
     }
 
     private var statusDetail: String {

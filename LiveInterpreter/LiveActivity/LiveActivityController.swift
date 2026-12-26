@@ -82,6 +82,17 @@ final class LiveActivityController {
         await activity.update(content())
     }
 
+    /// 转写过程中的实时原文更新：只更新 source 与 updatedAt，不动 translation / history，
+    /// 让灵动岛在译文翻译完成前就逐句滚动显示原文——这是真正的实时字幕通道。
+    func updateSource(_ text: String) async {
+        let clipped = Self.clip(text)
+        guard clipped != source else { return }
+        source = clipped
+        updatedAt = Date()
+        guard let activity else { return }
+        await activity.update(content())
+    }
+
     func setPaused(_ paused: Bool) async {
         isPaused = paused
         updatedAt = Date()

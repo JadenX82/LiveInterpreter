@@ -50,9 +50,6 @@ struct LanguageView: View {
             .onChange(of: interpreter.sourceLanguage) { _, _ in
                 message = nil
             }
-            .onChange(of: interpreter.autoDetectSource) { _, _ in
-                message = nil
-            }
         }
     }
 
@@ -60,19 +57,6 @@ struct LanguageView: View {
 
     private var sourceSection: some View {
         Section {
-            // 自动识别开关：开启后自动检测中 / 英 / 日 / 韩，关闭后用手动选择的语言。
-            Toggle(isOn: $interpreter.autoDetectSource) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("自动识别")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                    Text("自动检测中、英、日、韩文")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .disabled(interpreter.isBusy)
-
             ForEach(SourceLanguage.allCases) { language in
                 Button {
                     select(language)
@@ -87,7 +71,7 @@ struct LanguageView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        if !interpreter.autoDetectSource && interpreter.sourceLanguage == language {
+                        if interpreter.sourceLanguage == language {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.title3)
                                 .foregroundStyle(Palette.teal)
@@ -96,7 +80,7 @@ struct LanguageView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(interpreter.isBusy || interpreter.autoDetectSource)
+                .disabled(interpreter.isBusy)
                 .opacity(opacity(for: language))
             }
         } header: {
@@ -106,9 +90,8 @@ struct LanguageView: View {
         }
     }
 
-    /// 语言项的显示透明度：自动识别开启或同传进行中时，未生效的项变灰。
+    /// 语言项的显示透明度：同传进行中时，未选中的项变灰。
     private func opacity(for language: SourceLanguage) -> Double {
-        if interpreter.autoDetectSource { return 0.45 }
         if interpreter.isBusy && interpreter.sourceLanguage != language { return 0.45 }
         return 1
     }
@@ -116,9 +99,6 @@ struct LanguageView: View {
     private var sourceFooter: String {
         if interpreter.isBusy {
             return "同传进行中，暂停或结束后才能切换源语言。"
-        }
-        if interpreter.autoDetectSource {
-            return "已开启自动识别：自动检测中文、英语、日语、韩文，外语译成中文、中文直接显示。关闭后可手动指定单一源语言。"
         }
         return "选择要翻译的语音语言；译文固定为简体中文。"
     }

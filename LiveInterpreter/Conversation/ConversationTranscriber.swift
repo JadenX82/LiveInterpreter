@@ -13,7 +13,7 @@ enum ConversationTranscriberError: LocalizedError {
     }
 }
 
-/// 对话 / 自动识别模式的多语言转写：为每种候选语言各建一条独立「通道」（lane），
+/// 对话模式的多语言转写：为每种候选语言各建一条独立「通道」（lane），
 /// 每条通道一个 `SpeechTranscriber` + 一个 `SpeechAnalyzer` + 一个 `AnalyzerInputConverter`，
 /// 并行处理同一路音频。
 ///
@@ -21,8 +21,8 @@ enum ConversationTranscriberError: LocalizedError {
 /// 不同语言的 `SpeechTranscriber` 对输入音频格式（采样率 / 声道）要求可能不同，把多个
 /// transcriber 塞进同一个 `SpeechAnalyzer`、共用一个 `AnalyzerInputConverter` 时，转换出的
 /// 音频往往只匹配其中一个模块，其余模块收不到正确格式的输入、完全不产生结果（甚至每个
-/// buffer 都转换失败被丢弃）。独立通道保证每个 transcriber 都拿到自己需要的格式，是自动识别
-/// 能否出结果的关键。
+/// buffer 都转换失败被丢弃）。独立通道保证每个 transcriber 都拿到自己需要的格式，是多语言
+/// 转写能否出结果的关键。
 ///
 /// iOS 26+ 的 SpeechTranscriber 没有原生的自动语言检测，每个 transcriber 只认单一语言；
 /// 错配语言的 transcriber 会输出“看起来自信”的乱码，因此对定稿文本做字符特征校验 + 置信度
