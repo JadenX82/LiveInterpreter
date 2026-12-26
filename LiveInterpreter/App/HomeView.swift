@@ -180,6 +180,11 @@ struct HomeView: View {
 
     // MARK: - 字幕卡片
 
+    /// 字幕卡片内容区固定高度：约显示 4~5 句，超出后可用滚动条翻看历史字幕。
+    private static let subtitleCardHeight: CGFloat = 280
+    /// 字幕滚动到底部的锚点 ID。
+    private static let subtitleBottomAnchor = "subtitle.bottom"
+
     private var subtitleCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -210,38 +215,71 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 18)
             } else {
-                if !interpreter.liveSource.isEmpty {
-                    Text(interpreter.liveSource)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(
-                            Palette.teal.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                }
-
-                ForEach(recentLines) { line in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(line.source)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(line.translation)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(.primary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 2)
-                }
+                subtitleScrollView
             }
         }
         .padding(16)
         .cardSurface()
     }
 
-    private var recentLines: [Interpreter.Line] {
-        Array(interpreter.lines.suffix(8).reversed())
+    /// 固定高度、可滚动的字幕区：按时间顺序旧上、新下，最新一句自动滚到底部，右侧带滚动条。
+    private var subtitleScrollView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(interpreter.lines) { line in
+                        subtitleRow(line)
+                    }
+
+                    // 正在说的原文固定在底部。
+                    if !interpreter.liveSource.isEmpty {
+                        Text(interpreter.liveSource)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(
+                                Palette.teal.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                    }
+
+                    // 底部锚点：用于自动滚动到最新。
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.subtitleBottomAnchor)
+                }
+            }
+            .frame(height: Self.subtitleCardHeight)
+            .scrollIndicators(.visible)
+            .onChange(of: interpreter.lines.count) { _, _ in
+                scrollToBottom(proxy)
+            }
+            .onChange(of: interpreter.liveSource) { _, _ in
+                scrollToBottom(proxy)
+            }
+            .onAppear {
+                scrollToBottom(proxy)
+            }
+        }
+    }
+
+    private func subtitleRow(_ line: Interpreter.Line) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(line.source)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(line.translation)
+                .font(.body.weight(.medium))
+                .foregroundStyle(.primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo(Self.subtitleBottomAnchor, anchor: .bottom)
+        }
     }
 
     // MARK: - 其他
