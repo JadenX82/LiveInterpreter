@@ -100,6 +100,8 @@ final class Interpreter: ObservableObject {
     /// 后台静音保活：同传期间循环播放静音，防止切后台后译文播报无声、进程被挂起。
     private let keepAlive = AudioKeepAlive()
     private let widgets = WidgetSnapshotPublisher()
+    /// 沉浸式翻译浮窗（画中画），把「原文 + 译文」悬浮在其他 App 之上。
+    let pip = SubtitlePipController()
     let diagnostics = DiagnosticsStore()
 
     private var translator: TranslationEngine?
@@ -240,6 +242,15 @@ final class Interpreter: ObservableObject {
     func stop() async {
         await cleanup()
         status = .idle
+    }
+
+    /// 切换沉浸式翻译浮窗（画中画）的开启 / 关闭。
+    func togglePip() {
+        if pip.isActive {
+            pip.stop()
+        } else {
+            pip.start()
+        }
     }
 
     // MARK: - 采集回调
@@ -434,6 +445,8 @@ final class Interpreter: ObservableObject {
 
             // 按句更新桌面小组件。
             widgets.append(source: sentence.text, translation: translation)
+            // 沉浸式浮窗：有新译文时刷新画中画字幕。
+            pip.update(source: sentence.text, translation: translation)
             player.speak(translation, id: traceID)
         } catch {
             diagnostics.noteDrop()
@@ -467,6 +480,8 @@ final class Interpreter: ObservableObject {
         keepAlive.stop()
 
         liveSource = ""
+        // 结束同传时同步收起沉浸式浮窗，避免残留空浮窗。
+        pip.stop()
         if widgetSessionActive {
             widgetSessionActive = false
             widgets.setPhase(.finished)

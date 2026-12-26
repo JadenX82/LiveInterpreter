@@ -4,6 +4,7 @@ import UIKit
 struct HomeView: View {
     @ObservedObject var interpreter: Interpreter
     @State private var showVoicePicker = false
+    @State private var showPipSettings = false
 
     var body: some View {
         NavigationStack {
@@ -16,6 +17,7 @@ struct HomeView: View {
                             errorBanner(message)
                         }
                         voiceCard
+                        pipCard
                         controlCard
                         subtitleCard
                         hintFooter
@@ -44,6 +46,9 @@ struct HomeView: View {
                 englishAccent: $interpreter.englishAccent,
                 previewEnabled: !interpreter.isBusy
             )
+        }
+        .sheet(isPresented: $showPipSettings) {
+            PipSettingsView(pip: interpreter.pip)
         }
     }
 
@@ -176,6 +181,91 @@ struct HomeView: View {
             .cardSurface()
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - 沉浸式浮窗卡片
+
+    private var pipCard: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(Palette.indigo.opacity(0.14))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "pip.enter")
+                        .font(.headline)
+                        .foregroundStyle(Palette.indigo)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("沉浸式浮窗")
+                        .font(.headline)
+                    Text(pipStatusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Toggle("", isOn: pipToggleBinding)
+                    .labelsHidden()
+                    .disabled(!interpreter.pip.isSupported || (!interpreter.isBusy && !interpreter.pip.isActive))
+            }
+
+            Button {
+                showPipSettings = true
+            } label: {
+                HStack(spacing: 6) {
+                    Text("设置")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(pipSettingsSummary)
+                        .font(.footnote)
+                        .foregroundStyle(Palette.teal)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 2)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .cardSurface()
+    }
+
+    private var pipToggleBinding: Binding<Bool> {
+        Binding(
+            get: { interpreter.pip.isActive },
+            set: { newValue in
+                if newValue != interpreter.pip.isActive {
+                    interpreter.togglePip()
+                }
+            }
+        )
+    }
+
+    private var pipStatusText: String {
+        if interpreter.pip.isActive {
+            return "浮窗已开启，可切到其他 App 看视频"
+        }
+        if !interpreter.pip.isSupported {
+            return "当前设备不支持画中画"
+        }
+        if interpreter.isBusy {
+            return "开启后字幕将悬浮显示在其他 App 之上"
+        }
+        return "开始同传后可开启浮窗"
+    }
+
+    private var pipSettingsSummary: String {
+        let appearance = interpreter.pip.appearance
+        var parts: [String] = [appearance.theme.title, appearance.fontSize.title + "号"]
+        if appearance.showSource {
+            parts.append("显示原文")
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - 字幕卡片
