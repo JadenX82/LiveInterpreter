@@ -128,8 +128,12 @@ final class SubtitlePipRenderer {
                 .paragraphStyle: centeredParagraph()
             ]
 
-            let trimmedTranslation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            var trimmedTranslation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 空状态：尚无字幕时显示占位文案，避免浮窗一片空白。
+            if trimmedTranslation.isEmpty {
+                trimmedTranslation = "等待声音…"
+            }
 
             // 先放译文，再在其上方放原文。
             let translationHeight = Self.measure(trimmedTranslation, attributes: translationAttrs, width: textRect.width)

@@ -209,7 +209,7 @@ struct HomeView: View {
 
                 Toggle("", isOn: pipToggleBinding)
                     .labelsHidden()
-                    .disabled(!interpreter.pip.isSupported || (!interpreter.isBusy && !interpreter.pip.isActive))
+                    .disabled(!interpreter.pip.isSupported)
             }
 
             Button {
@@ -253,10 +253,7 @@ struct HomeView: View {
         if !interpreter.pip.isSupported {
             return "当前设备不支持画中画"
         }
-        if interpreter.isBusy {
-            return "开启后字幕将悬浮显示在其他 App 之上"
-        }
-        return "开始同传后可开启浮窗"
+        return "开启后字幕将悬浮显示在其他 App 之上"
     }
 
     private var pipSettingsSummary: String {
