@@ -75,11 +75,13 @@ struct SubtitleProvider: TimelineProvider {
     }
 
     /// 超过 3 分钟没有心跳（主 App 被杀 / 崩溃 / 被挂起）时，把进行中或暂停中的会话按已结束展示。
+    /// 转成「已结束」时必须同时清空字幕，否则会出现「已结束却残留旧字幕」的错位。
     private static func normalize(_ snapshot: SubtitleSnapshot) -> SubtitleSnapshot {
         var result = snapshot
         if result.phase == .running || result.phase == .paused {
             if Date().timeIntervalSince(result.updatedAt) > 180 {
                 result.phase = .finished
+                result.lines = []
             }
         }
         return result

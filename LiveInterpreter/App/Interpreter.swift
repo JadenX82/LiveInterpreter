@@ -243,8 +243,10 @@ final class Interpreter: ObservableObject {
     }
 
     func stop() async {
-        await cleanup()
+        // 先置空闲，让翻译队列里尚未完成的句子在 translateAndSpeak 的 guard 处被拦截，
+        // 避免 cleanup 清空字幕之后又有译文写回小组件、造成「已结束却残留字幕」。
         status = .idle
+        await cleanup()
     }
 
     // MARK: - 采集回调
@@ -283,13 +285,15 @@ final class Interpreter: ObservableObject {
 
     private func captureDidStop(_ error: Error?) async {
         guard status == .preparing || status == .listening || status == .paused else { return }
-        await cleanup()
+        // 先置状态，拦截翻译队列里尚未完成句子的后续写回（与 stop() 同理），
+        // 避免 cleanup 清空字幕之后又有译文写回小组件。
         if let error {
             errorMessage = error.localizedDescription
             status = .failed(error.localizedDescription)
         } else {
             status = .idle
         }
+        await cleanup()
     }
 
     // MARK: - 转写 → 翻译 → 播报
