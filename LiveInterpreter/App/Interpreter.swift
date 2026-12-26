@@ -571,6 +571,9 @@ final class Interpreter: ObservableObject {
         keepAlive.stop()
 
         liveSource = ""
+        // 清空 App 内实时字幕：结束 / 失败后首页「实时字幕」卡片应回到空态，
+        // 不能残留上一次同传的译文（小组件快照已在 setPhase 里清空，这里补 App 内这一份）。
+        lines.removeAll()
         if widgetSessionActive {
             widgetSessionActive = false
             widgets.setPhase(.finished)
