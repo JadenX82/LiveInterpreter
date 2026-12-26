@@ -9,6 +9,8 @@ import UIKit
 final class SubtitlePipController: NSObject, ObservableObject {
     @Published private(set) var isActive = false
     @Published private(set) var isSupported = false
+    /// 最近一次启动失败的提示，透出到主界面，方便定位「开关点了没反应」。
+    @Published private(set) var lastErrorMessage: String?
 
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
     @Published var appearance: PipAppearance {
@@ -44,6 +46,19 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 启动画中画浮窗。需在用户交互（按钮点击）中调用，否则系统可能拒绝启动。
     func start() {
         guard isSupported, pipController == nil else { return }
+        lastErrorMessage = nil
+
+        // PiP 即使内容是纯视频、没有音轨，也强制要求一个「已激活的 .playback 音频会话」，
+        // 否则 startPictureInPicture() 会静默失败、isActive 永远为 false —— 表现就是开关点了没反应。
+        // 同传进行中会话已由 SpeechPlayer 激活，这里重复 setActive 是幂等的，无副作用。
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+            try session.setActive(true)
+        } catch {
+            lastErrorMessage = "音频会话激活失败：\(error.localizedDescription)"
+        }
+
         let contentSource = AVPictureInPictureController.ContentSource(
             sampleBufferDisplayLayer: displayLayer,
             playbackDelegate: self
@@ -54,6 +69,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
 
         // 先喂一帧，避免启动瞬间黑屏。
         refresh()
+
+        if !controller.isPictureInPicturePossible {
+            lastErrorMessage = "当前上下文暂不支持画中画（音频会话或后台模式未就绪）"
+        }
         controller.startPictureInPicture()
     }
 
@@ -120,8 +139,9 @@ extension SubtitlePipController: AVPictureInPictureSampleBufferPlaybackDelegate 
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        // 给一个足够长的时间范围，表示内容持续可用，避免系统判定“播放结束”而关闭浮窗。
-        return CMTimeRange(start: .zero, duration: CMTime(seconds: 86_400, preferredTimescale: 600))
+        // 实时字幕流是「直播」性质：返回无限时长，避免系统判定“播放结束”而关闭浮窗，
+        // 也避免因有限时长对不上当前时点而一直转加载圈。
+        return CMTimeRange(start: .zero, duration: .positiveInfinity)
     }
 
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
@@ -146,6 +166,7 @@ extension SubtitlePipController: AVPictureInPictureSampleBufferPlaybackDelegate 
 
 extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        lastErrorMessage = nil
         isActive = true
         refresh()
     }
@@ -160,6 +181,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController,
         failedToStartPictureInPictureWithError error: Error
     ) {
+        lastErrorMessage = error.localizedDescription
         isActive = false
         pipController = nil
     }

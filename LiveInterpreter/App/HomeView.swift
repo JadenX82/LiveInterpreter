@@ -250,6 +250,9 @@ struct HomeView: View {
         if interpreter.pip.isActive {
             return "浮窗已开启，可切到其他 App 看视频"
         }
+        if let error = interpreter.pip.lastErrorMessage, !error.isEmpty {
+            return "启动失败：\(error)"
+        }
         if !interpreter.pip.isSupported {
             return "当前设备不支持画中画"
         }
