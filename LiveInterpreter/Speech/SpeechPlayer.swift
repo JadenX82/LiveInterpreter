@@ -77,8 +77,13 @@ final class SpeechPlayer: NSObject {
     /// 播报前兜底：若会话因画中画 / 后台被系统或视频 App 抢占（标志被置 false），重新激活。
     /// 这样每次出声前都保证 duckOthers 生效，且不会出现“有字幕无声音”。
     private func ensureSessionActive() {
-        guard !isSessionActive else { return }
-        try? activateSession()
+        if !isSessionActive {
+            try? activateSession()
+        } else {
+            // 标志仍为 true，但后台时系统可能已悄悄把会话失活（未触发 interruption 通知）。
+            // setActive 幂等且代价低，每次出声前再确认一次，避免“字幕在走、却没声音”。
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
     }
 
     /// 监听系统音频会话中断：中断结束后（如画中画视频暂停、来电结束）自动恢复会话。

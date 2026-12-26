@@ -97,6 +97,8 @@ final class Interpreter: ObservableObject {
 
     private let capture = SystemAudioCapture()
     private let player = SpeechPlayer()
+    /// 后台静音保活：同传期间循环播放静音，防止切后台后译文播报无声、进程被挂起。
+    private let keepAlive = AudioKeepAlive()
     private let liveActivity = LiveActivityController()
     private let widgets = WidgetSnapshotPublisher()
     let diagnostics = DiagnosticsStore()
@@ -268,6 +270,8 @@ final class Interpreter: ObservableObject {
     private func captureDidStart() async {
         guard status == .preparing else { return }
         status = .listening
+        // 采集真正开始后再启动后台保活，保证切后台后播报与采集都不被系统中断。
+        keepAlive.start()
         await liveActivity.start(sourceLanguage: sourceLanguage.rawValue)
         widgets.start(language: sourceLanguage.displayName)
         widgetSessionActive = true
@@ -467,6 +471,7 @@ final class Interpreter: ObservableObject {
 
         player.stop()
         player.deactivateSession()
+        keepAlive.stop()
         await liveActivity.end()
 
         liveSource = ""
