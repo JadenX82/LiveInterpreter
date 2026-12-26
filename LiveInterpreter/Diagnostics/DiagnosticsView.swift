@@ -39,6 +39,9 @@ struct DiagnosticsView: View {
             Section("统计与导出") {
                 Text("丢弃句数：\(diagnostics.droppedCount)")
                     .font(.subheadline)
+                Text("上下文命中 \(diagnostics.contextHits) 次 · 回退 \(diagnostics.contextFallbacks) 次")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 ShareLink("导出 CSV", item: diagnostics.exportCSV())
             }
         }

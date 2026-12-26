@@ -33,6 +33,9 @@ final class DiagnosticsStore: ObservableObject {
 
     @Published private(set) var traces: [Trace] = []
     @Published private(set) var droppedCount = 0
+    /// 上下文窗口切分统计：一级换行命中次数 / 回退单句翻译次数。
+    @Published private(set) var contextHits = 0
+    @Published private(set) var contextFallbacks = 0
 
     @discardableResult
     func record(source: String, translation: String, finalizedAt: Date, translatedAt: Date) -> UUID {
@@ -76,6 +79,16 @@ final class DiagnosticsStore: ObservableObject {
     /// 尚未生成 Trace 就被丢弃（例如翻译期间用户暂停）时累计一次。
     func noteDrop() {
         droppedCount += 1
+    }
+
+    /// 上下文窗口切分成功命中（一级换行或二级标点）时累计一次。
+    func noteContextHit() {
+        contextHits += 1
+    }
+
+    /// 上下文窗口切分失败、回退单句翻译时累计一次。
+    func noteContextFallback() {
+        contextFallbacks += 1
     }
 
     func exportCSV() -> String {

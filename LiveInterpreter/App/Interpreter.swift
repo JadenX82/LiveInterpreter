@@ -109,6 +109,9 @@ final class Interpreter: ObservableObject {
     /// 累积尚未翻译的 final 片段，合并被断句切碎的短句，提升翻译准确率。
     private var pendingFinalText = ""
     private var flushTask: Task<Void, Never>?
+    /// 翻译上下文窗口：最近 K 句「原文」，用于拼接重译提升跨句连贯性（代词 / 省略句）。
+    private var contextWindow: [String] = []
+    private static let contextWindowSize = 2
     /// 心跳任务：每分钟刷新一次小组件的时间戳，避免长时间静音被误判为“已结束”。
     private var heartbeatTask: Task<Void, Never>?
     /// 本次同传是否已经写入过桌面小组件快照；用于只在真正开始后收尾。
@@ -170,6 +173,7 @@ final class Interpreter: ObservableObject {
         status = .preparing
         errorMessage = nil
         liveSource = ""
+        clearContext()
 
         let language = sourceLanguage
         do {
@@ -228,6 +232,7 @@ final class Interpreter: ObservableObject {
         status = .paused
         liveSource = ""
         flushPendingFinal()
+        clearContext()
         widgets.setPhase(.paused)
     }
 
@@ -413,11 +418,15 @@ final class Interpreter: ObservableObject {
             return
         }
         do {
-            let translation = try await translator.translate(sentence.text)
+            // 带上下文窗口的翻译：拼接最近 K 句上文 + 当前句整体翻译，再切出当前句译文。
+            let translation = try await translateWithContext(sentence.text, engine: translator)
             guard !translation.isEmpty, status == .listening else {
                 diagnostics.noteDrop()
                 return
             }
+
+            // 翻译成功后再把当前句推入上下文窗口，供下一句使用。
+            appendContext(sentence.text)
 
             let translatedAt = Date()
             lines.append(Line(source: sentence.text, translation: translation))
@@ -441,11 +450,102 @@ final class Interpreter: ObservableObject {
         }
     }
 
+    // MARK: - 翻译上下文窗口
+
+    /// 带上下文窗口的翻译：把最近 K 句上文 + 当前句拼成整块文本翻译，让翻译器在句间建立上下文，
+    /// 再按「换行 → 句末标点 → 回退」三级切出当前句译文。上文译文只陪跑，不播报、不显示。
+    private func translateWithContext(_ text: String, engine: TranslationEngine) async throws -> String {
+        let segments = contextWindow + [text]
+        guard segments.count > 1 else {
+            // 无上文（窗口为空）时直接单句翻译，无需拼接。
+            return try await engine.translate(text)
+        }
+
+        let contextInput = segments.joined(separator: "\n")
+        let full = try await engine.translate(contextInput)
+
+        if let current = Self.extractCurrentSegment(full, originalText: text, expectedSegments: segments.count) {
+            diagnostics.noteContextHit()
+            return current
+        }
+
+        // 切分失败：回退单句翻译，保证不劣化。
+        diagnostics.noteContextFallback()
+        return try await engine.translate(text)
+    }
+
+    /// 从整块译文中切出「当前句」的译文。
+    /// 一级按换行切（段数需与输入段数一致）；二级按句末标点切取最后一句；
+    /// 结果疑似含上文残留（远长于原文）时返回 nil，交由调用方回退。
+    private static func extractCurrentSegment(
+        _ translated: String,
+        originalText: String,
+        expectedSegments: Int
+    ) -> String? {
+        let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        var candidate: String?
+
+        // 一级：按换行切，段数与输入一致时取最后一段。
+        let lines = trimmed
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if lines.count == expectedSegments {
+            candidate = lines.last
+        }
+
+        // 二级：按句末标点切，取最后一个非空句。
+        if candidate == nil {
+            candidate = splitSentences(trimmed).last
+        }
+
+        guard let result = candidate, !result.isEmpty else { return nil }
+
+        // 长度校验：切出的当前句译文不应远长于原文（避免把上文译文也切进来）。
+        if result.count > max(originalText.count * 3, 30) {
+            return nil
+        }
+        return result
+    }
+
+    /// 按句末标点把文本切成句子（中文 / 英文 / 日文 / 韩文通用）。
+    private static func splitSentences(_ text: String) -> [String] {
+        var sentences: [String] = []
+        var current = ""
+        for ch in text {
+            current.append(ch)
+            if "。！？.!?…；;".contains(ch) {
+                let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { sentences.append(trimmed) }
+                current = ""
+            }
+        }
+        let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { sentences.append(tail) }
+        return sentences
+    }
+
+    /// 把当前句推入上下文窗口（FIFO，超出窗口大小则移除最旧的）。
+    private func appendContext(_ text: String) {
+        contextWindow.append(text)
+        if contextWindow.count > Self.contextWindowSize {
+            contextWindow.removeFirst(contextWindow.count - Self.contextWindowSize)
+        }
+    }
+
+    /// 清空上下文窗口（暂停 / 停止后调用，避免跨主题串上下文）。
+    private func clearContext() {
+        contextWindow.removeAll()
+    }
+
     // MARK: - 控制
 
     private func cleanup() async {
         stopHeartbeat()
         flushPendingFinal()
+        clearContext()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
         capture.onStarted = nil
