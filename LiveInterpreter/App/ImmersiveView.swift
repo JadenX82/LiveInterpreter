@@ -1,36 +1,55 @@
 import SwiftUI
 import UIKit
+import Combine
 
-/// 「沉浸式浮窗」页：开启画中画双语字幕（采集 → 转写 → 翻译 → 悬浮显示，不播报）。
-/// 设置区带与画中画实际渲染一致的实时预览。
+/// 「沉浸式翻译」页（学习讯飞交互模式）：
+/// 示例图轮播 → 「音视频翻译」功能模块（快捷开启）→ 引导浮层确认 → 外观设置 → 诊断。
+/// 点「快捷开启」先弹引导浮层，用户点「开始」后才拉起画中画并弹系统共享面板选音源。
+/// 采集 → 转写 → 翻译 → 浮窗显示 的链路复用 ImmersiveInterpreter，本页只负责交互编排。
 struct ImmersiveView: View {
     @ObservedObject var immersive: ImmersiveInterpreter
     let sourceLanguage: SourceLanguage
 
-    private let sampleSource = "This upgrade is a game changer for our workflow."
-    private let sampleTranslation = "这次升级彻底改变了我们的工作方式。"
-
+    @State private var showGuide = false
     @State private var showDiagnostics = false
+    @State private var sampleIndex = 0
+
+    private let carouselTimer = Timer.publish(every: 3.2, on: .main, in: .common).autoconnect()
+
+    /// 示例图轮播素材：原文 + 译文，展示浮窗的实际效果。
+    private static let samples: [(source: String, translation: String)] = [
+        ("This upgrade is a game changer for our workflow.", "这次升级彻底改变了我们的工作方式。"),
+        ("本日の会議は午後三時に始まります。", "今天的会议下午三点开始。"),
+        ("The keynote starts at three in the afternoon.", "主题演讲在下午三点开始。"),
+    ]
 
     var body: some View {
         ZStack {
             background
             ScrollView {
                 VStack(spacing: 16) {
-                    toggleCard
-                    if let error = immersive.errorMessage {
+                    heroPreview
+                    if let error = immersive.errorMessage, !error.isEmpty {
                         errorBanner(error)
                     }
+                    featureModuleCard
+                    appearanceCard
                     diagnosticsButton
-                    settingsCard
-                    infoCard
                 }
                 .padding(16)
+            }
+            if showGuide {
+                guideOverlay
             }
         }
         .navigationTitle("沉浸式翻译")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .onReceive(carouselTimer) { _ in
+            withAnimation(.easeInOut(duration: 0.35)) {
+                sampleIndex = (sampleIndex + 1) % Self.samples.count
+            }
+        }
         .sheet(isPresented: $showDiagnostics) {
             PipDiagnosticsSheet(
                 log: immersive.pip.diagnosticLog,
@@ -55,107 +74,188 @@ struct ImmersiveView: View {
         }
     }
 
-    // MARK: - 开关卡片
+    // MARK: - 示例图轮播（浮窗效果预览）
 
-    private var toggleCard: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(Palette.purple.opacity(0.14))
-                    .frame(width: 44, height: 44)
-                Image(systemName: "pip.enter")
-                    .font(.headline)
+    private var heroPreview: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("悬浮双语字幕", systemImage: "pip.enter")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Palette.purple)
+                Spacer()
+                carouselDots
             }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("悬浮双语字幕")
-                    .font(.headline)
-                Text(statusText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            Toggle("", isOn: toggleBinding)
-                .labelsHidden()
-                .disabled(!immersive.pip.isSupported)
+            let sample = Self.samples[sampleIndex]
+            PipPreview(
+                appearance: immersive.pip.appearance,
+                source: sample.source,
+                translation: sample.translation
+            )
+            .id(sampleIndex)
         }
         .padding(16)
         .cardSurface()
     }
 
-    private var toggleBinding: Binding<Bool> {
-        Binding(
-            get: { immersive.isBusy },
-            set: { newValue in
-                if newValue != immersive.isBusy {
-                    if newValue {
-                        // 同步拉起画中画：保证 startPictureInPicture 在用户手势链里被调用。
-                        immersive.begin(sourceLanguage: sourceLanguage)
-                    } else {
-                        Task { await immersive.stop() }
+    private var carouselDots: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<Self.samples.count, id: \.self) { index in
+                Circle()
+                    .fill(index == sampleIndex ? Color.primary : Color.secondary.opacity(0.28))
+                    .frame(width: 6, height: 6)
+            }
+        }
+    }
+
+    // MARK: - 音视频翻译模块（快捷开启）
+
+    private var featureModuleCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Palette.purple.opacity(0.14))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "waveform")
+                        .font(.headline)
+                        .foregroundStyle(Palette.purple)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("音视频翻译")
+                        .font(.headline)
+                    Text("采集正在播放的音频，实时转写并翻译")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text("开启后在系统面板选「整个屏幕」，原文与译文以画中画浮窗悬浮在其他 App 之上，可拖动、双指缩放；识别复用源语言设置，全程不播报。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if immersive.isBusy {
+                runningControl
+            } else {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showGuide = true
+                    }
+                } label: {
+                    Label("快捷开启", systemImage: "pip.enter")
+                }
+                .buttonStyle(PrimaryActionButtonStyle(colors: [Palette.indigo, Palette.purple]))
+            }
+        }
+        .padding(16)
+        .cardSurface()
+    }
+
+    private var runningControl: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(Palette.teal)
+                .frame(width: 8, height: 8)
+            Text("浮窗翻译中，可切到其他 App 看视频")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            Button("停止") {
+                Task { await immersive.stop() }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 9)
+            .background(Color.red, in: Capsule())
+        }
+    }
+
+    // MARK: - 引导浮层（确认后才真正开始）
+
+    private var guideOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.55)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showGuide = false
                     }
                 }
-            }
-        )
-    }
 
-    private var statusText: String {
-        if immersive.isBusy {
-            return "浮窗翻译中，可切到其他 App 看视频"
-        }
-        if let error = immersive.errorMessage, !error.isEmpty {
-            return "启动失败：\(error)"
-        }
-        if !immersive.pip.isSupported {
-            return "当前设备不支持画中画"
-        }
-        return "开启后选音源，原文与译文悬浮显示，不播报"
-    }
-
-    // MARK: - 诊断
-
-    private var diagnosticsButton: some View {
-        Button {
-            showDiagnostics = true
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "stethoscope")
-                Text("画中画诊断")
-                Spacer()
-                if let error = immersive.pip.lastErrorMessage, !error.isEmpty {
-                    Text("异常")
-                        .font(.caption.weight(.semibold))
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(Palette.indigo.opacity(0.24))
+                        .frame(width: 64, height: 64)
+                    Image(systemName: "pip.enter")
+                        .font(.system(size: 26, weight: .semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.orange, in: Capsule())
                 }
+
+                VStack(spacing: 6) {
+                    Text("开始沉浸式翻译")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("将采集正在播放的音频，实时转写并翻译，原文与译文以浮窗悬浮显示，全程不播报。")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.72))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Button {
+                    showGuide = false
+                    immersive.begin(sourceLanguage: sourceLanguage)
+                } label: {
+                    Label("开始", systemImage: "play.fill")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            LinearGradient(
+                                colors: [Palette.indigo, Palette.purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(12)
-            .background(
-                Color.secondary.opacity(0.08),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
+            .padding(24)
+            .frame(maxWidth: .infinity)
+            .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showGuide = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(14)
+            }
+            .padding(28)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
         }
-        .buttonStyle(.plain)
     }
 
-    // MARK: - 设置卡片
+    // MARK: - 浮窗外观设置
 
-    private var settingsCard: some View {
+    private var appearanceCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            PipPreview(
-                appearance: immersive.pip.appearance,
-                source: sampleSource,
-                translation: sampleTranslation
-            )
-
-            Divider()
+            Label("浮窗外观", systemImage: "paintbrush")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.indigo)
 
             Toggle("显示原文", isOn: showSourceBinding)
                 .font(.subheadline)
@@ -209,21 +309,37 @@ struct ImmersiveView: View {
         )
     }
 
-    // MARK: - 说明
+    // MARK: - 诊断（次要入口）
 
-    private var infoCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("使用说明", systemImage: "info.circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.indigo)
-            Text("开启后在系统面板选「整个屏幕」，字幕即以画中画形式悬浮在其他 App 之上，可拖动位置、双指缩放、点关闭结束。识别复用同传的源语言设置，全程不播报。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    private var diagnosticsButton: some View {
+        Button {
+            showDiagnostics = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "stethoscope")
+                Text("画中画诊断")
+                Spacer()
+                if let error = immersive.pip.lastErrorMessage, !error.isEmpty {
+                    Text("异常")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.orange, in: Capsule())
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(12)
+            .background(
+                Color.secondary.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
         }
-        .padding(16)
-        .cardSurface()
+        .buttonStyle(.plain)
     }
+
+    // MARK: - 错误提示
 
     private func errorBanner(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
