@@ -4,7 +4,10 @@ import Combine
 import UIKit
 
 /// 沉浸式翻译浮窗：用画中画（PiP）把「原文 + 译文」悬浮在其他 App 之上。
-/// 原理：把字幕渲染成视频帧喂给 AVSampleBufferDisplayLayer，再交给系统 PiP 展示。
+/// 原理：把字幕渲染成视频帧喂给 AVSampleBufferDisplayLayer，再通过 AVPictureInPictureVideoCallViewController
+/// 呈现到系统画中画窗口。这是 iOS 15+ 视频通话画中画的标准方案（iOS 上唯一可靠的
+/// AVSampleBufferDisplayLayer 画中画方式；直接 sampleBufferDisplayLayer 构造器是 macOS 用的，
+/// 在 iOS 上会静默失败）。
 @MainActor
 final class SubtitlePipController: NSObject, ObservableObject {
     @Published private(set) var isActive = false
@@ -33,7 +36,12 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private static let showSourceKey = "pip.showSource"
     private static let fontSizeKey = "pip.fontSize"
 
-    private let displayLayer = AVSampleBufferDisplayLayer()
+    /// 画中画内容源视图：以 AVSampleBufferDisplayLayer 作为 backing layer，承载字幕帧。
+    private let sourceView = SampleBufferVideoCallView()
+    /// 画中画窗口的呈现控制器。
+    private var videoCallViewController: AVPictureInPictureVideoCallViewController?
+    /// 动画锚点 view：挂在 key window 上，供系统确定画中画动画的源 frame 与恢复目标。
+    private weak var sourceAnchorView: UIView?
     private var pipController: AVPictureInPictureController?
     private let renderer = SubtitlePipRenderer()
 
@@ -41,6 +49,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var currentTranslation = ""
     private var renderSize = CGSize(width: 480, height: 270)
     private var frameIndex: Int64 = 0
+
+    private var displayLayer: AVSampleBufferDisplayLayer {
+        sourceView.sampleBufferDisplayLayer
+    }
 
     override init() {
         self.appearance = Self.load()
@@ -63,11 +75,9 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
         lastErrorMessage = nil
 
-        // PiP 即使内容是纯视频、没有音轨，也强制要求一个「已激活的 .playback 音频会话」，
-        // 否则 startPictureInPicture() 会静默失败、isActive 永远为 false —— 表现就是开关点了没反应。
+        // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
         do {
-            // 纯字幕画中画无音轨，用默认 mode；.mixWithOthers 避免抢占其他 App（如视频）的声音。
             try session.setCategory(.playback, options: [.mixWithOthers])
             try session.setActive(true)
             log("音频会话激活成功（.playback + .mixWithOthers）")
@@ -76,9 +86,20 @@ final class SubtitlePipController: NSObject, ObservableObject {
             log("音频会话激活失败：\(error.localizedDescription)")
         }
 
+        // 画中画窗口内容：sourceView 挂到 AVPictureInPictureVideoCallViewController。
+        sourceView.frame = CGRect(origin: .zero, size: renderSize)
+        let videoCallVC = AVPictureInPictureVideoCallViewController()
+        videoCallVC.preferredContentSize = renderSize
+        videoCallVC.view.addSubview(sourceView)
+        sourceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        videoCallViewController = videoCallVC
+
+        // 动画锚点：挂到 key window，作为画中画动画的源 frame / 恢复目标。
+        attachAnchor()
+
         let contentSource = AVPictureInPictureController.ContentSource(
-            sampleBufferDisplayLayer: displayLayer,
-            playbackDelegate: self
+            activeVideoCallSourceView: sourceAnchorView ?? sourceView,
+            contentViewController: videoCallVC
         )
         let controller = AVPictureInPictureController(contentSource: contentSource)
         controller.delegate = self
@@ -100,6 +121,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         log("stop() 调用")
         pipController?.stopPictureInPicture()
         pipController = nil
+        videoCallViewController = nil
+        detachAnchor()
         isActive = false
         displayLayer.flush()
     }
@@ -126,6 +149,33 @@ final class SubtitlePipController: NSObject, ObservableObject {
         ) else { return }
         displayLayer.flush()
         displayLayer.enqueue(sampleBuffer)
+    }
+
+    /// 把动画锚点 view 挂到 key window（全屏透明 view，让画中画从全屏缩入角落）。
+    private func attachAnchor() {
+        guard let window = Self.keyWindow else {
+            log("未找到 keyWindow，动画锚点回退为 sourceView")
+            return
+        }
+        let anchor = UIView()
+        anchor.isUserInteractionEnabled = false
+        anchor.backgroundColor = .clear
+        anchor.frame = window.bounds
+        window.addSubview(anchor)
+        sourceAnchorView = anchor
+        log("动画锚点已挂到 keyWindow（frame=\(window.bounds)）")
+    }
+
+    private func detachAnchor() {
+        sourceAnchorView?.removeFromSuperview()
+        sourceAnchorView = nil
+    }
+
+    private static var keyWindow: UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
     }
 
     private func log(_ message: String) {
@@ -162,40 +212,6 @@ final class SubtitlePipController: NSObject, ObservableObject {
     }
 }
 
-// MARK: - AVPictureInPictureSampleBufferPlaybackDelegate
-
-extension SubtitlePipController: AVPictureInPictureSampleBufferPlaybackDelegate {
-    func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-        // 系统要求播放时补一帧，避免画中画窗口空白或只显示加载指示器。
-        if playing {
-            refresh()
-        }
-    }
-
-    func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        // 实时字幕流是「直播」性质：返回无限时长，避免系统判定“播放结束”而关闭浮窗，
-        // 也避免因有限时长对不上当前时点而一直转加载圈。
-        return CMTimeRange(start: .zero, duration: .positiveInfinity)
-    }
-
-    func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
-        return false
-    }
-
-    func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
-        renderSize = CGSize(width: Int(newRenderSize.width), height: Int(newRenderSize.height))
-        refresh()
-    }
-
-    func pictureInPictureController(
-        _ controller: AVPictureInPictureController,
-        skipByInterval skipInterval: CMTime,
-        completion completionHandler: @escaping () -> Void
-    ) {
-        completionHandler()
-    }
-}
-
 // MARK: - AVPictureInPictureControllerDelegate
 
 extension SubtitlePipController: AVPictureInPictureControllerDelegate {
@@ -215,6 +231,8 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         log("didStopPictureInPicture：画中画已停止")
         isActive = false
         pipController = nil
+        videoCallViewController = nil
+        detachAnchor()
         displayLayer.flush()
     }
 
@@ -227,6 +245,8 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         onError?(error.localizedDescription)
         isActive = false
         pipController = nil
+        videoCallViewController = nil
+        detachAnchor()
     }
 
     func pictureInPictureController(
@@ -235,5 +255,16 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     ) {
         // 用户点 PiP 的“返回 App”：交给系统切回主界面即可。
         completionHandler(true)
+    }
+}
+
+/// 源视图：layerClass 为 AVSampleBufferDisplayLayer，用于视频通话画中画的字幕渲染。
+final class SampleBufferVideoCallView: UIView {
+    override class var layerClass: AnyClass {
+        AVSampleBufferDisplayLayer.self
+    }
+
+    var sampleBufferDisplayLayer: AVSampleBufferDisplayLayer {
+        layer as! AVSampleBufferDisplayLayer
     }
 }
