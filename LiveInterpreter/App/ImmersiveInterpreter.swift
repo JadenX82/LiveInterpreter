@@ -2,7 +2,6 @@ import AVFoundation
 import Foundation
 import Speech
 import Translation
-import UIKit
 
 /// 沉浸式翻译浮窗：独立的「采集音源 → 转写 → 翻译 → 浮窗显示」功能。
 /// 采集视频、播客、直播等正在播放的声音（系统共享面板选来源），只采声音、不采画面；
@@ -44,12 +43,6 @@ final class ImmersiveInterpreter: ObservableObject {
     private var flushTask: Task<Void, Never>?
     /// 画中画启动超时诊断任务。
     private var pipStartTimeoutTask: Task<Void, Never>?
-    /// 用户点击画中画关闭按钮后的 5 秒提示任务。
-    private var closePromptTask: Task<Void, Never>?
-    /// 关闭画中画后是否仍在等待提示用户结束屏幕共享。
-    private var hasPendingClosePrompt = false
-    /// 用户点击关闭浮窗的时刻，用于回到 App 时判断 5 秒倒计时是否已结束。
-    private var pipClosedAt: Date?
 
     /// 最近一次译文（仅用于日志/去重）。
     private var currentTranslation = ""
@@ -78,29 +71,6 @@ final class ImmersiveInterpreter: ObservableObject {
                 await self.stop()
             }
         }
-        // 用户点击画中画左上角关闭按钮：5 秒后提示「屏幕共享已停止」。
-        pip.onUserClosed = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.handlePipClosedByUser()
-            }
-        }
-        // 后台通知里点「好」：结束屏幕共享。
-        ScreenShareAlertCenter.shared.register()
-        ScreenShareAlertCenter.shared.onStopRequested = { [weak self] in
-            Task { @MainActor [weak self] in
-                await self?.endScreenShareFromPrompt()
-            }
-        }
-        // 回到 App 后补弹只有「好」的提示（后台通知点「前往应用程序」/通知本身也走这里）。
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleAppDidBecomeActive()
-            }
-        }
     }
 
     var isBusy: Bool {
@@ -126,14 +96,12 @@ final class ImmersiveInterpreter: ObservableObject {
         currentTranslation = ""
         didLogFirstVolatile = false
         cancelProvisionalTranslation()
-        clearClosePrompt()
         pip.resetSubtitles()
 
         // 画中画启动成功后才弹共享面板，避免面板打断画中画启动。
         pip.onDidStart = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.clearClosePrompt()
                 self.pipStartTimeoutTask?.cancel()
                 self.pipStartTimeoutTask = nil
                 guard self.status == .preparing else { return }
@@ -227,8 +195,6 @@ final class ImmersiveInterpreter: ObservableObject {
                 }
             }
 
-            // 画中画关闭后的提示在后台要靠本地通知送达，先请求通知权限（仅首次会弹系统授权）。
-            await ScreenShareAlertCenter.shared.requestAuthorizationIfNeeded()
             capture.presentPicker()
         } catch {
             errorMessage = error.localizedDescription
@@ -242,70 +208,6 @@ final class ImmersiveInterpreter: ObservableObject {
         pipStartTimeoutTask = nil
         await cleanup()
         status = .idle
-    }
-
-    // MARK: - 画中画关闭提示
-
-    /// 用户点击画中画左上角关闭按钮：5 秒后提示「屏幕共享已停止」。
-    private func handlePipClosedByUser() {
-        guard isBusy else { return }
-        pip.log("用户点击画中画关闭按钮，5 秒后提示屏幕共享已停止")
-        hasPendingClosePrompt = true
-        pipClosedAt = Date()
-        closePromptTask?.cancel()
-        closePromptTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            await self?.showClosePromptAfterDelay()
-        }
-    }
-
-    private func showClosePromptAfterDelay() async {
-        closePromptTask = nil
-        guard hasPendingClosePrompt, isBusy, !pip.isActive else { return }
-        if UIApplication.shared.applicationState == .active {
-            showForegroundClosePrompt()
-            return
-        }
-        if await ScreenShareAlertCenter.shared.isNotificationAuthorized() {
-            pip.log("画中画关闭提示：App 在后台，发送本地通知（「好」/「前往应用程序」）")
-            ScreenShareAlertCenter.shared.deliverBackgroundNotification()
-        } else {
-            pip.log("画中画关闭提示：App 在后台且未授权通知，回到 App 后再弹窗")
-        }
-    }
-
-    /// App 回到前台（含从后台通知点「前往应用程序」）：5 秒已到时补弹只有「好」的提示。
-    private func handleAppDidBecomeActive() {
-        guard hasPendingClosePrompt, isBusy, !pip.isActive, let closedAt = pipClosedAt else { return }
-        guard Date().timeIntervalSince(closedAt) >= 5 else { return }
-        showForegroundClosePrompt()
-    }
-
-    private func showForegroundClosePrompt() {
-        guard hasPendingClosePrompt, isBusy, !pip.isActive else { return }
-        pip.log("画中画关闭提示：App 在前台，弹窗（仅「好」按钮）")
-        ScreenShareAlertCenter.shared.presentForegroundAlert { [weak self] in
-            Task { @MainActor [weak self] in
-                await self?.endScreenShareFromPrompt()
-            }
-        }
-    }
-
-    /// 用户点「好」：结束屏幕共享（停止采集、转写、翻译与音频会话）。
-    private func endScreenShareFromPrompt() async {
-        guard hasPendingClosePrompt else { return }
-        pip.log("用户点击「好」，结束屏幕共享")
-        clearClosePrompt()
-        await stop()
-    }
-
-    private func clearClosePrompt() {
-        closePromptTask?.cancel()
-        closePromptTask = nil
-        hasPendingClosePrompt = false
-        pipClosedAt = nil
-        ScreenShareAlertCenter.shared.cancelPrompt()
     }
 
     // MARK: - 采集回调
@@ -476,7 +378,6 @@ final class ImmersiveInterpreter: ObservableObject {
     // MARK: - 清理
 
     private func cleanup() async {
-        clearClosePrompt()
         flushPendingFinal()
         cancelProvisionalTranslation()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
