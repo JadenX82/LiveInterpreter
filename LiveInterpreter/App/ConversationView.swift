@@ -20,8 +20,7 @@ struct ConversationView: View {
         }
         .navigationTitle("对话翻译")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom) {
             controlBar
         }

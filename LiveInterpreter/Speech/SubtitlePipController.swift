@@ -12,6 +12,9 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 最近一次启动失败的提示，透出到主界面，方便定位「开关点了没反应」。
     @Published private(set) var lastErrorMessage: String?
 
+    /// 启动失败时回调，供宿主（ImmersiveInterpreter）转发到界面。
+    var onError: ((String) -> Void)?
+
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
     @Published var appearance: PipAppearance {
         didSet {
@@ -53,7 +56,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         // 同传进行中会话已由 SpeechPlayer 激活，这里重复 setActive 是幂等的，无副作用。
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+            // 纯字幕画中画无音轨，用默认 mode；.mixWithOthers 避免抢占其他 App（如视频）的声音。
+            try session.setCategory(.playback, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
             lastErrorMessage = "音频会话激活失败：\(error.localizedDescription)"
@@ -135,7 +139,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
 
 extension SubtitlePipController: AVPictureInPictureSampleBufferPlaybackDelegate {
     func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-        // 字幕流无需暂停/播放，忽略。
+        // 系统要求播放时补一帧，避免画中画窗口空白或只显示加载指示器。
+        if playing {
+            refresh()
+        }
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
@@ -182,6 +189,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         failedToStartPictureInPictureWithError error: Error
     ) {
         lastErrorMessage = error.localizedDescription
+        onError?(error.localizedDescription)
         isActive = false
         pipController = nil
     }

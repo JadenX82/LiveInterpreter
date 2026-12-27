@@ -35,6 +35,15 @@ final class ImmersiveInterpreter: ObservableObject {
     /// 最近一次译文：volatile 原文刷新时译文保持不变，直到下一句定稿翻译完成。
     private var currentTranslation = ""
 
+    init() {
+        // 画中画启动失败时转发到本对象，让界面能显示具体错误。
+        pip.onError = { [weak self] message in
+            Task { @MainActor [weak self] in
+                self?.errorMessage = "浮窗启动失败：\(message)"
+            }
+        }
+    }
+
     var isBusy: Bool {
         switch status {
         case .preparing, .listening: return true
