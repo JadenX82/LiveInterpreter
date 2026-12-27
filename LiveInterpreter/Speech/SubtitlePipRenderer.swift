@@ -37,9 +37,9 @@ enum PipFontSize: String, CaseIterable, Identifiable {
     /// 译文相对浮窗高度的比例。
     var translationScale: CGFloat {
         switch self {
-        case .small: return 0.115
-        case .medium: return 0.14
-        case .large: return 0.165
+        case .small: return 0.105
+        case .medium: return 0.13
+        case .large: return 0.155
         }
     }
 }
@@ -55,10 +55,19 @@ struct PipAppearance: Equatable {
 /// 绘制用 UIKit 的离屏渲染，线程安全，可在任意队列调用。
 final class SubtitlePipRenderer {
 
+    /// 一帧浮窗的配色方案。
+    private struct PipColors {
+        let backgroundTop: UIColor
+        let backgroundBottom: UIColor
+        let primaryText: UIColor
+        let secondaryText: UIColor
+        let accent: UIColor
+    }
+
     /// 生成一帧字幕画面。
     /// - Parameters:
-    ///   - source: 原文（如英文），`appearance.showSource` 为 false 时忽略。
-    ///   - translation: 译文（如中文），浮窗主信息。
+    ///   - source: 原文（屏幕识别出的外文），`appearance.showSource` 为 false 时忽略。
+    ///   - translation: 译文（中文），浮窗主信息。
     ///   - appearance: 主题 / 字号 / 是否显示原文。
     ///   - size: 浮窗渲染尺寸（由系统 PiP 决定，缩放时变化）。
     ///   - pts: 该帧的展示时间戳，需单调递增。
@@ -86,105 +95,214 @@ final class SubtitlePipRenderer {
     ) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        format.opaque = false
+        format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { ctx in
+            let colors = colors(for: appearance.theme)
             let rect = CGRect(origin: .zero, size: size)
+            let cg = ctx.cgContext
 
-            // 半透明圆角背景。
-            let bgColor: UIColor
-            switch appearance.theme {
-            case .dark:
-                bgColor = UIColor(white: 0.05, alpha: 0.82)
-            case .light:
-                bgColor = UIColor(white: 0.97, alpha: 0.88)
+            // 全出血渐变背景：圆角由系统画中画容器裁切，这里不再画内圆角（避免「框套框」）；
+            // 实底不透明，放在任何桌面/App 上都清晰可读。
+            let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [colors.backgroundTop.cgColor, colors.backgroundBottom.cgColor] as CFArray,
+                locations: [0, 1]
+            )
+            if let gradient {
+                cg.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0, y: 0),
+                    end: CGPoint(x: 0, y: rect.height),
+                    options: []
+                )
+            } else {
+                colors.backgroundTop.setFill()
+                cg.fill(rect)
             }
-            let cornerRadius = min(size.width, size.height) * 0.14
-            let bgPath = UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius)
-            bgColor.setFill()
-            bgPath.fill()
 
-            // 文字颜色。
-            let primaryColor: UIColor = appearance.theme == .dark ? .white : UIColor(white: 0.08, alpha: 1)
-            let secondaryColor: UIColor = appearance.theme == .dark
-                ? UIColor(white: 1, alpha: 0.62)
-                : UIColor(white: 0.25, alpha: 0.85)
+            let inset = max(10, size.height * 0.062)
+            let headerFontSize = max(9, size.height * 0.054)
+            let headerY = max(8, size.height * 0.052)
+            let dotRadius = max(2.2, size.height * 0.013)
 
-            let translationFontSize = max(14, size.height * appearance.fontSize.translationScale)
-            let sourceFontSize = max(10, translationFontSize * 0.58)
-            let inset = max(8, size.height * 0.075)
-            let textRect = rect.insetBy(dx: inset, dy: inset)
-            let spacing = max(4, size.height * 0.02)
+            // 顶部状态条：左侧圆点 +「屏幕翻译」，右侧状态文字。
+            let dotRect = CGRect(
+                x: inset,
+                y: headerY + (headerFontSize - dotRadius * 2) / 2,
+                width: dotRadius * 2,
+                height: dotRadius * 2
+            )
+            colors.accent.setFill()
+            cg.fillEllipse(in: dotRect)
 
-            // 逐行测量并自下而上布局：译文是主信息，靠近底部；原文小字叠在其上。
-            let translationAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: translationFontSize, weight: .semibold),
-                .foregroundColor: primaryColor,
-                .paragraphStyle: centeredParagraph()
+            let headerAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: headerFontSize, weight: .medium),
+                .foregroundColor: colors.secondaryText
             ]
-            let sourceAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: sourceFontSize, weight: .regular),
-                .foregroundColor: secondaryColor,
-                .paragraphStyle: centeredParagraph()
-            ]
+            ("屏幕翻译" as NSString).draw(
+                at: CGPoint(x: dotRect.maxX + 5, y: headerY),
+                withAttributes: headerAttrs
+            )
 
-            var trimmedTranslation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedTranslation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
-            // 空状态：尚无字幕时显示占位文案，避免浮窗一片空白。
-            if trimmedTranslation.isEmpty {
-                trimmedTranslation = "等待声音…"
+            let hasContent = !trimmedTranslation.isEmpty || !trimmedSource.isEmpty
+
+            let statusText = (hasContent ? "实时" : "识别中") as NSString
+            let statusSize = statusText.size(withAttributes: headerAttrs)
+            statusText.draw(
+                at: CGPoint(x: rect.maxX - inset - statusSize.width, y: headerY),
+                withAttributes: headerAttrs
+            )
+
+            // 内容区域：去掉顶部状态条与左右/底部安全边距。
+            let contentTop = headerY + headerFontSize + max(6, size.height * 0.038)
+            let contentRect = CGRect(
+                x: inset,
+                y: contentTop,
+                width: size.width - inset * 2,
+                height: size.height - contentTop - inset * 0.8
+            )
+
+            // 空态：还没识别到文字时的引导文案（屏幕翻译没有「声音」，不能用旧文案）。
+            guard hasContent else {
+                drawEmptyState(in: contentRect, colors: colors, size: size)
+                return
             }
 
-            // 先放译文，再在其上方放原文。
-            let translationHeight = Self.measure(trimmedTranslation, attributes: translationAttrs, width: textRect.width)
-            var y = textRect.maxY - translationHeight
+            let showSource = appearance.showSource && !trimmedSource.isEmpty
+            let maxTranslationLines = 3
+            let maxSourceLines = 2
 
-            // 原文（可选）。
-            var sourceHeight: CGFloat = 0
-            if appearance.showSource, !trimmedSource.isEmpty {
-                sourceHeight = Self.measure(trimmedSource, attributes: sourceAttrs, width: textRect.width)
-                y -= sourceHeight + spacing
+            var translationSize = max(14, size.height * appearance.fontSize.translationScale)
+            var sourceSize = max(10, translationSize * 0.52)
+            var spacing = max(4, sourceSize * 0.5)
+
+            var tAttrs = textAttributes(size: translationSize, weight: .semibold, color: colors.primaryText)
+            var sAttrs = textAttributes(size: sourceSize, weight: .regular, color: colors.secondaryText)
+            var tHeight = cappedHeight(trimmedTranslation, attrs: tAttrs, width: contentRect.width, maxLines: maxTranslationLines, fontSize: translationSize)
+            var sHeight = showSource
+                ? cappedHeight(trimmedSource, attrs: sAttrs, width: contentRect.width, maxLines: maxSourceLines, fontSize: sourceSize)
+                : 0
+
+            // 屏幕上的文字往往是一整页：内容放不下时逐步缩字号，尽量整段显示而不是一上来就截断。
+            var iterations = 0
+            while sHeight + (showSource ? spacing : 0) + tHeight > contentRect.height, iterations < 7 {
+                translationSize *= 0.88
+                sourceSize *= 0.88
+                spacing *= 0.88
+                tAttrs = textAttributes(size: translationSize, weight: .semibold, color: colors.primaryText)
+                sAttrs = textAttributes(size: sourceSize, weight: .regular, color: colors.secondaryText)
+                tHeight = cappedHeight(trimmedTranslation, attrs: tAttrs, width: contentRect.width, maxLines: maxTranslationLines, fontSize: translationSize)
+                sHeight = showSource
+                    ? cappedHeight(trimmedSource, attrs: sAttrs, width: contentRect.width, maxLines: maxSourceLines, fontSize: sourceSize)
+                    : 0
+                iterations += 1
             }
 
-            // 整体上移，让内容在浮窗内垂直居中。
-            let totalHeight = translationHeight + (sourceHeight > 0 ? sourceHeight + spacing : 0)
-            let offset = max(0, (textRect.height - totalHeight) / 2)
-            y += offset
+            let totalHeight = tHeight + (showSource ? sHeight + spacing : 0)
+            var y = contentRect.minY + max(0, (contentRect.height - totalHeight) / 2)
 
-            // 绘制原文。
-            if appearance.showSource, !trimmedSource.isEmpty {
-                let sourceRect = CGRect(x: textRect.minX, y: y, width: textRect.width, height: sourceHeight)
-                (trimmedSource as NSString).draw(in: sourceRect, withAttributes: sourceAttrs)
-                y += sourceHeight + spacing
+            if showSource {
+                (trimmedSource as NSString).draw(
+                    with: CGRect(x: contentRect.minX, y: y, width: contentRect.width, height: sHeight),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    attributes: sAttrs,
+                    context: nil
+                )
+                y += sHeight + spacing
             }
 
-            // 绘制译文。
-            let translationRect = CGRect(x: textRect.minX, y: y, width: textRect.width, height: translationHeight)
-            (trimmedTranslation as NSString).draw(in: translationRect, withAttributes: translationAttrs)
+            (trimmedTranslation as NSString).draw(
+                with: CGRect(x: contentRect.minX, y: y, width: contentRect.width, height: tHeight),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: tAttrs,
+                context: nil
+            )
         }
     }
 
-    private func centeredParagraph() -> NSParagraphStyle {
+    /// 空态：还没识别到屏幕文字时的占位引导。
+    private func drawEmptyState(in rect: CGRect, colors: PipColors, size: CGSize) {
+        let titleSize = max(15, size.height * 0.105)
+        let subSize = max(10, size.height * 0.056)
+        let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText)
+        let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText)
+        let title = "正在识别屏幕文字" as NSString
+        let sub = "切换到要翻译的页面即可" as NSString
+        let titleHeight = cappedHeight("正在识别屏幕文字", attrs: titleAttrs, width: rect.width, maxLines: 2, fontSize: titleSize)
+        let subHeight = cappedHeight("切换到要翻译的页面即可", attrs: subAttrs, width: rect.width, maxLines: 2, fontSize: subSize)
+        let spacing = max(6, size.height * 0.032)
+        let total = titleHeight + spacing + subHeight
+        var y = rect.minY + max(0, (rect.height - total) / 2)
+
+        title.draw(
+            with: CGRect(x: rect.minX, y: y, width: rect.width, height: titleHeight),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: titleAttrs,
+            context: nil
+        )
+        y += titleHeight + spacing
+        sub.draw(
+            with: CGRect(x: rect.minX, y: y, width: rect.width, height: subHeight),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: subAttrs,
+            context: nil
+        )
+    }
+
+    private func textAttributes(size: CGFloat, weight: UIFont.Weight, color: UIColor) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
         style.lineBreakMode = .byTruncatingTail
-        return style
+        style.lineSpacing = max(1, size * 0.12)
+        return [
+            .font: UIFont.systemFont(ofSize: size, weight: weight),
+            .foregroundColor: color,
+            .paragraphStyle: style
+        ]
     }
 
-    /// 用属性字符串测量在给定宽度下的换行后高度（上限 4 行，超出截断）。
-    private static func measure(_ text: String, attributes: [NSAttributedString.Key: Any], width: CGFloat) -> CGFloat {
+    /// 测量文本在给定宽度下的高度，并限制最多 `maxLines` 行（超出由绘制时的 truncatesLastVisibleLine 截断）。
+    private func cappedHeight(
+        _ text: String,
+        attrs: [NSAttributedString.Key: Any],
+        width: CGFloat,
+        maxLines: Int,
+        fontSize: CGFloat
+    ) -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        let constraint = CGSize(width: width, height: .greatestFiniteMagnitude)
         let bounding = (text as NSString).boundingRect(
-            with: constraint,
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: attributes,
+            attributes: attrs,
             context: nil
         )
-        // 限制最多 4 行，避免单句把浮窗撑爆。
-        let font = attributes[.font] as? UIFont ?? UIFont.systemFont(ofSize: 17)
-        let lineHeight = font.lineHeight
-        return min(ceil(bounding.height), lineHeight * 4)
+        let lineHeight = (attrs[.font] as? UIFont)?.lineHeight ?? fontSize * 1.2
+        let lineSpacing = max(1, fontSize * 0.12)
+        return min(ceil(bounding.height), (lineHeight + lineSpacing) * CGFloat(maxLines))
+    }
+
+    private func colors(for theme: PipTheme) -> PipColors {
+        switch theme {
+        case .dark:
+            return PipColors(
+                backgroundTop: UIColor(red: 0.055, green: 0.07, blue: 0.105, alpha: 1),
+                backgroundBottom: UIColor(red: 0.115, green: 0.135, blue: 0.19, alpha: 1),
+                primaryText: .white,
+                secondaryText: UIColor(white: 1, alpha: 0.58),
+                accent: UIColor(red: 0.32, green: 0.56, blue: 1.0, alpha: 1)
+            )
+        case .light:
+            return PipColors(
+                backgroundTop: UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1),
+                backgroundBottom: UIColor(red: 0.93, green: 0.945, blue: 0.975, alpha: 1),
+                primaryText: UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1),
+                secondaryText: UIColor(red: 0.36, green: 0.39, blue: 0.45, alpha: 1),
+                accent: UIColor(red: 0.31, green: 0.34, blue: 0.85, alpha: 1)
+            )
+        }
     }
 
     // MARK: - UIImage → CVPixelBuffer
