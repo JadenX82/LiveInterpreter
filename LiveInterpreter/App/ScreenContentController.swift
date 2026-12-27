@@ -189,11 +189,15 @@ final class ScreenContentController: NSObject, ObservableObject {
         guard status == .running, let translator else { return }
         do {
             let translation = try await translator.translate(text)
-            guard !translation.isEmpty, status == .running else { return }
+            guard !translation.isEmpty, status == .running, liveSource == text else { return }
             currentTranslation = translation
+            errorMessage = nil
             pip.log("翻译完成：\(Self.preview(translation))")
             pip.update(source: liveSource, translation: translation)
+        } catch is CancellationError {
+            // 屏幕内容更新时旧翻译任务会被主动取消，属于正常流程，不当作错误。
         } catch {
+            guard !Task.isCancelled else { return }
             pip.log("翻译失败：\(error.localizedDescription)")
             errorMessage = "翻译失败：\(error.localizedDescription)"
         }
@@ -272,6 +276,13 @@ final class ScreenContentController: NSObject, ObservableObject {
 final class ScreenOCRProcessor {
     /// OCR 节流间隔：屏幕帧率再高也没必要每帧识别。
     private let ocrInterval: TimeInterval = 0.8
+    /// 只识别屏幕中部内容区，避开状态栏（时间/电量/信号）、顶部导航标题和底部标签栏——
+    /// 这些 UI 文字被当成正文后，翻译出来就是满屏「16:44 / !!!! / 你润滑」这类乱码。
+    /// Vision 坐标原点在左下：y=0.10、高 0.78 → 覆盖 10%~88%，即顶部 12%、底部 10% 不识别。
+    private let contentRegion = CGRect(x: 0.02, y: 0.10, width: 0.96, height: 0.78)
+    /// 浮窗原文最多显示两行；OCR 文本按两行、约 76 字符裁剪，避免整屏文字把字号压成蚂蚁字。
+    private let maxLines = 2
+    private let maxCharacters = 76
     private let lock = NSLock()
     /// Vision 识别放独立队列执行：`.accurate` 识别一帧可能要几百毫秒到一秒，
     /// 直接跑在 SCStream 的帧回调队列上会把采集堵死。识别期间新帧直接丢弃，只取下一帧最新画面。
@@ -327,6 +338,9 @@ final class ScreenOCRProcessor {
         request.recognitionLevel = .accurate
         request.recognitionLanguages = languages
         request.usesLanguageCorrection = true
+        request.regionOfInterest = contentRegion
+        // 过滤掉过小的字（UI 图标旁的小标签等），正文/字幕远大于这个高度。
+        request.minimumTextHeight = 0.01
 
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
         do {
@@ -336,27 +350,48 @@ final class ScreenOCRProcessor {
         }
     }
 
+    private struct RecognizedLine {
+        let text: String
+        let midY: CGFloat
+        let minX: CGFloat
+    }
+
     private func handleResults(_ request: VNRequest) {
         guard let observations = request.results as? [VNRecognizedTextObservation], !observations.isEmpty else { return }
 
-        // Vision 坐标系原点在左下，按 midY 降序即“从上到下”排列屏幕文字。
-        let lines = observations
-            .compactMap { obs -> (String, CGFloat)? in
-                guard let candidate = obs.topCandidates(1).first,
-                      !candidate.string.isEmpty
-                else { return nil }
-                // 过滤纯符号行（状态栏信号格、电量图标常被识别成「!!!!」之类的噪声）。
-                let meaningful = candidate.string.unicodeScalars.contains {
-                    CharacterSet.alphanumerics.contains($0)
-                }
-                guard meaningful else { return nil }
-                return (candidate.string, obs.boundingBox.midY)
-            }
-            .sorted { $0.1 > $1.1 }
-            .map { $0.0 }
-
+        // 1) 过滤噪声行：纯时间/数字（"16:44"、"00:01"）、纯符号（"!!!! ~ 9"）、低置信度碎片。
+        let lines: [RecognizedLine] = observations.compactMap { obs in
+            guard let candidate = obs.topCandidates(1).first else { return nil }
+            guard candidate.confidence >= 0.3 else { return nil }
+            let text = Self.clean(candidate.string)
+            guard Self.isMeaningful(text) else { return nil }
+            return RecognizedLine(text: text, midY: obs.boundingBox.midY, minX: obs.boundingBox.minX)
+        }
         guard !lines.isEmpty else { return }
-        let text = lines.joined(separator: "\n")
+
+        // 2) Vision 原点在左下：midY 降序 = 屏幕上到下；同一行内从左到右。
+        let ordered = lines.sorted { lhs, rhs in
+            if abs(lhs.midY - rhs.midY) > 0.008 { return lhs.midY > rhs.midY }
+            return lhs.minX < rhs.minX
+        }
+
+        // 3) 屏内去重，只保留最靠上的两行并限制总字数，保证浮窗字号够大、内容可读。
+        var picked: [String] = []
+        var seen = Set<String>()
+        var total = 0
+        for line in ordered {
+            guard picked.count < maxLines else { break }
+            let key = line.text.lowercased()
+            guard !seen.contains(key) else { continue }
+            if !picked.isEmpty, total + line.text.count > maxCharacters { break }
+            picked.append(line.text)
+            seen.insert(key)
+            total += line.text.count
+            if total >= maxCharacters { break }
+        }
+        guard !picked.isEmpty else { return }
+
+        let text = picked.joined(separator: "\n")
 
         lock.lock()
         let duplicate = text == lastSentText
@@ -366,5 +401,32 @@ final class ScreenOCRProcessor {
         if !duplicate {
             onText?(text)
         }
+    }
+
+    /// 清理 OCR 文本：去掉控制字符 / 非法字符（例如日志里出现过的 U+FFFE 乱码占位符），折叠连续空白。
+    private static func clean(_ raw: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in raw.unicodeScalars {
+            if CharacterSet.controlCharacters.contains(scalar)
+                || CharacterSet.illegalCharacters.contains(scalar)
+                || scalar.value == 0xFFFE
+                || scalar.value == 0xFFFF {
+                continue
+            }
+            scalars.append(scalar)
+        }
+        return String(scalars)
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
+
+    /// 是否是值得翻译的正文行：至少包含 2 个字母（拉丁/中日韩都算），
+    /// 以此过滤时间、进度、电量、信号格之类纯数字/符号噪声。
+    private static func isMeaningful(_ text: String) -> Bool {
+        guard text.count >= 2 else { return false }
+        let letterCount = text.unicodeScalars.reduce(into: 0) { count, scalar in
+            if CharacterSet.letters.contains(scalar) { count += 1 }
+        }
+        return letterCount >= 2
     }
 }
