@@ -40,8 +40,6 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private let sourceView = SampleBufferVideoCallView()
     /// 画中画窗口的呈现控制器。
     private var videoCallViewController: AVPictureInPictureVideoCallViewController?
-    /// 动画锚点 view：挂在 key window 上，供系统确定画中画动画的源 frame 与恢复目标。
-    private weak var sourceAnchorView: UIView?
     private var pipController: AVPictureInPictureController?
     private let renderer = SubtitlePipRenderer()
 
@@ -86,19 +84,16 @@ final class SubtitlePipController: NSObject, ObservableObject {
             log("音频会话激活失败：\(error.localizedDescription)")
         }
 
-        // 画中画窗口内容：sourceView 挂到 AVPictureInPictureVideoCallViewController。
-        sourceView.frame = CGRect(origin: .zero, size: renderSize)
+        // 关键：sourceView 必须先「上屏可见、完成布局」——把它挂到 key window 上，
+        // 否则 startPictureInPicture() 会因「源视图不在屏幕视图层级中」而静默无响应。
+        attachSourceView()
+
         let videoCallVC = AVPictureInPictureVideoCallViewController()
         videoCallVC.preferredContentSize = renderSize
-        videoCallVC.view.addSubview(sourceView)
-        sourceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         videoCallViewController = videoCallVC
 
-        // 动画锚点：挂到 key window，作为画中画动画的源 frame / 恢复目标。
-        attachAnchor()
-
         let contentSource = AVPictureInPictureController.ContentSource(
-            activeVideoCallSourceView: sourceAnchorView ?? sourceView,
+            activeVideoCallSourceView: sourceView,
             contentViewController: videoCallVC
         )
         let controller = AVPictureInPictureController(contentSource: contentSource)
@@ -122,7 +117,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         pipController?.stopPictureInPicture()
         pipController = nil
         videoCallViewController = nil
-        detachAnchor()
+        cleanupSourceView()
         isActive = false
         displayLayer.flush()
     }
@@ -151,24 +146,42 @@ final class SubtitlePipController: NSObject, ObservableObject {
         displayLayer.enqueue(sampleBuffer)
     }
 
-    /// 把动画锚点 view 挂到 key window（全屏透明 view，让画中画从全屏缩入角落）。
-    private func attachAnchor() {
+    /// 把 sourceView 挂到 key window，让它在屏幕视图层级中「可见且完成布局」。
+    /// 用全屏 frame（系统据此做「全屏 → 缩入角落」的画中画动画），插到最底层避免遮挡 App 界面，
+    /// 同时保持 alpha=1 确保系统判定为「可见」（否则 startPictureInPicture 会静默无响应）。
+    private func attachSourceView() {
         guard let window = Self.keyWindow else {
-            log("未找到 keyWindow，动画锚点回退为 sourceView")
+            log("未找到 keyWindow，画中画可能无法启动")
             return
         }
-        let anchor = UIView()
-        anchor.isUserInteractionEnabled = false
-        anchor.backgroundColor = .clear
-        anchor.frame = window.bounds
-        window.addSubview(anchor)
-        sourceAnchorView = anchor
-        log("动画锚点已挂到 keyWindow（frame=\(window.bounds)）")
+        sourceView.frame = window.bounds
+        sourceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        sourceView.alpha = 1
+        window.insertSubview(sourceView, at: 0)
+        log("sourceView 已挂到 keyWindow（frame=\(window.bounds)）")
     }
 
-    private func detachAnchor() {
-        sourceAnchorView?.removeFromSuperview()
-        sourceAnchorView = nil
+    /// 画中画即将启动：把 sourceView 从 window 移到画中画内容控制器，交给系统呈现。
+    private func moveSourceViewIntoPip() {
+        guard let vc = videoCallViewController else {
+            log("videoCallViewController 为空，无法移入内容")
+            return
+        }
+        sourceView.removeFromSuperview()
+        sourceView.alpha = 1
+        let bounds = vc.view.bounds
+        sourceView.frame = (bounds.width < 1 || bounds.height < 1)
+            ? CGRect(origin: .zero, size: renderSize)
+            : bounds
+        sourceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        vc.view.addSubview(sourceView)
+        log("sourceView 已移入画中画内容控制器")
+    }
+
+    /// 从 window / 内容控制器中移除 sourceView，恢复初始状态。
+    private func cleanupSourceView() {
+        sourceView.removeFromSuperview()
+        sourceView.alpha = 1
     }
 
     private static var keyWindow: UIWindow? {
@@ -217,6 +230,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
 extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         log("willStartPictureInPicture：系统开始处理画中画启动")
+        // 系统即将呈现画中画窗口，把内容视图移入画中画内容控制器。
+        moveSourceViewIntoPip()
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
@@ -232,7 +247,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         isActive = false
         pipController = nil
         videoCallViewController = nil
-        detachAnchor()
+        cleanupSourceView()
         displayLayer.flush()
     }
 
@@ -246,14 +261,15 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         isActive = false
         pipController = nil
         videoCallViewController = nil
-        detachAnchor()
+        cleanupSourceView()
     }
 
     func pictureInPictureController(
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        // 用户点 PiP 的“返回 App”：交给系统切回主界面即可。
+        // 用户点 PiP 的“返回 App”：把 sourceView 重新挂回 key window，恢复 App 界面。
+        attachSourceView()
         completionHandler(true)
     }
 }
