@@ -67,6 +67,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var isPaused = false
     /// 本次启动是否已收到 willStart 回调（看门狗据此判断系统是否真的受理了启动请求）。
     private var willStartNotified = false
+    /// 启动画中画前 window 上已有的直接子视图，用于识别系统随后插入的占位层。
+    private var preStartWindowSubviews: Set<ObjectIdentifier> = []
 
     private var displayLayer: AVSampleBufferDisplayLayer {
         sourceView.sampleBufferDisplayLayer
@@ -255,6 +257,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.setNeedsLayout()
         sourceView.layoutIfNeeded()
         window.layoutIfNeeded()
+        preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
         log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，window 顶层，alpha=1，16:9 小窗）")
     }
 
@@ -295,6 +298,63 @@ final class SubtitlePipController: NSObject, ObservableObject {
             .compactMap { $0 as? UIWindowScene }
             .map { "\($0.activationState)" }
             .joined(separator: ",")
+    }
+
+    /// 画中画启动后消除系统占位文案。
+    ///
+    /// 系统会在画中画启动成功后，于源视图所在位置叠加一行「此视频正以画中画播放。」的占位提示。
+    /// 此时源视图已完成使命（系统接管了图层渲染），因此：
+    /// 1. 源视图设为近乎全透明并移出屏幕可视区域（保留原尺寸，避免改变 displayLayer.bounds 影响渲染）；
+    /// 2. 隐藏系统随后插入的占位层（启动后 window 上新增的直接子视图 / 含相关文案的视图）。
+    private func concealSourceViewAfterStart() {
+        sourceView.alpha = 0.001
+        sourceView.frame = CGRect(x: -300, y: -150, width: 132, height: 74)
+        for subview in sourceView.subviews {
+            subview.isHidden = true
+        }
+        log("已隐藏源视图并移出屏幕，去除系统画中画占位文案")
+        // 系统占位层可能稍晚才插入，补扫几次兜底。
+        for delay in [0.05, 0.3, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.pipController != nil else { return }
+                self.hideSystemPlaceholder()
+            }
+        }
+    }
+
+    /// 隐藏系统插入的「此视频正以画中画播放。」占位层。
+    private func hideSystemPlaceholder() {
+        guard let window = sourceView.superview ?? Self.keyWindow else { return }
+        var hidden = 0
+        // 启动后 window 上新出现的直接子视图（非我们的源视图）基本就是系统占位层。
+        for subview in window.subviews
+        where subview !== sourceView && !preStartWindowSubviews.contains(ObjectIdentifier(subview)) {
+            subview.isHidden = true
+            hidden += 1
+        }
+        // 文本匹配兜底：占位层若嵌在既有视图内部也能找到。
+        for view in Self.placeholderViews(in: window) where view !== sourceView {
+            view.isHidden = true
+            hidden += 1
+        }
+        if hidden > 0 {
+            log("已隐藏系统画中画占位层（\(hidden) 处）")
+        }
+    }
+
+    private static func placeholderViews(in view: UIView) -> [UIView] {
+        var found: [UIView] = []
+        if let label = view as? UILabel, let text = label.text,
+           text.contains("画中画") || text.lowercased().contains("picture in picture") {
+            found.append(label)
+        } else if let accessibility = view.accessibilityLabel,
+                  accessibility.contains("画中画") || accessibility.lowercased().contains("picture in picture") {
+            found.append(view)
+        }
+        for subview in view.subviews {
+            found.append(contentsOf: placeholderViews(in: subview))
+        }
+        return found
     }
 
     /// 从 window 中移除 sourceView。
@@ -357,6 +417,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         lastErrorMessage = nil
         isActive = true
         refresh()
+        concealSourceViewAfterStart()
         onDidStart?()
     }
 
