@@ -51,6 +51,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var renderSize = CGSize(width: 480, height: 270)
     private var frameIndex: Int64 = 0
     private var isPaused = false
+    /// 本次启动是否已收到 willStart 回调（看门狗据此判断系统是否真的受理了启动请求）。
+    private var willStartNotified = false
 
     private var displayLayer: AVSampleBufferDisplayLayer {
         sourceView.sampleBufferDisplayLayer
@@ -76,20 +78,26 @@ final class SubtitlePipController: NSObject, ObservableObject {
             return
         }
         lastErrorMessage = nil
+        willStartNotified = false
 
         // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, options: [.mixWithOthers])
+            try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try session.setActive(true)
-            log("音频会话激活成功（.playback + .mixWithOthers）")
+            log("音频会话激活成功（.playback + .moviePlayback + .mixWithOthers）")
         } catch {
             lastErrorMessage = "音频会话激活失败：\(error.localizedDescription)"
             log("音频会话激活失败：\(error.localizedDescription)")
         }
 
-        // displayLayer 上屏：挂到 key window 最底层，满足「内容源必须在屏幕上」的硬性要求。
+        // displayLayer 上屏：必须真正「可见」且不被遮挡，否则系统静默忽略启动。
         attachSourceView()
+        guard sourceView.superview != nil else {
+            lastErrorMessage = "画中画源视图未能上屏"
+            log("sourceView 未加入 window，启动中止")
+            return
+        }
 
         let contentSource = AVPictureInPictureController.ContentSource(
             sampleBufferDisplayLayer: displayLayer,
@@ -102,12 +110,26 @@ final class SubtitlePipController: NSObject, ObservableObject {
         // 先喂一帧，避免启动瞬间黑屏。
         refresh()
 
+        let ready = displayLayer.isReadyForDisplay
+        log("首帧入队：isReadyForDisplay=\(ready)，readyForMoreMediaData=\(displayLayer.isReadyForMoreMediaData)，layerStatus=\(displayLayer.status.rawValue)")
+        log("App 状态：applicationState=\(UIApplication.shared.applicationState.rawValue)，sceneActivation=\(Self.sceneActivationDescription)")
         log("isPictureInPicturePossible=\(controller.isPictureInPicturePossible)")
         if !controller.isPictureInPicturePossible {
             lastErrorMessage = "当前上下文暂不支持画中画（音频会话或后台模式未就绪）"
         }
-        controller.startPictureInPicture()
-        log("startPictureInPicture() 已调用")
+
+        // 关键：displayLayer 的首帧要等下一轮 RunLoop 才真正渲染出来。
+        // 之前同步 enqueue 后立刻 startPictureInPicture()，系统在「内容源尚未 ready」时
+        // 会直接忽略启动请求（既不回调 willStart，也不回调 failed）。
+        // 这里等 isReadyForDisplay 变 true（最多 1.2s）后再启动。
+        waitUntilDisplayLayerReady(deadline: Date().addingTimeInterval(1.2)) { [weak self] ready in
+            guard let self, let controller = self.pipController else { return }
+            self.log("等待结束：displayLayer.isReadyForDisplay=\(ready)，准备启动")
+            self.log("启动前：possible=\(controller.isPictureInPicturePossible)，app=\(UIApplication.shared.applicationState.rawValue)，sceneActivation=\(Self.sceneActivationDescription)")
+            controller.startPictureInPicture()
+            self.log("startPictureInPicture() 已调用")
+            self.startWatchdog()
+        }
     }
 
     /// 停止画中画浮窗。
@@ -144,19 +166,73 @@ final class SubtitlePipController: NSObject, ObservableObject {
         displayLayer.enqueue(sampleBuffer)
     }
 
-    /// 把 sourceView（承载 displayLayer）挂到 key window 最底层，让它在视图层级中「上屏」。
-    /// 关键：源视图必须「非全屏」——Apple 文档明确「源视图全屏 → 用户退后台时画中画自动启动」，
-    /// 若用全屏 frame，前台 startPictureInPicture() 会被系统挂起、延迟到退后台才触发（表现就是「必须退后台才弹窗」）。
-    /// 因此这里用字幕帧的渲染尺寸（16:9 小窗口）作 frame，插到最底层不遮挡 App 界面。
+    /// 把 sourceView（承载 displayLayer）挂到 key window 顶层。
+    /// 关键改点：
+    /// 1. 必须放在 window 顶层——之前用 `insertSubview(_, at: 0)` 会被 rootViewController 的
+    ///    全屏视图完全盖住，系统判定「内容源不在屏幕上」，startPictureInPicture() 静默无响应；
+    /// 2. frame 取 16:9 小窗（132×74）落在屏幕左下角，不遮主要交互，同时完整可见；
+    /// 3. alpha = 1、isHidden = false、isUserInteractionEnabled = false。
     private func attachSourceView() {
         guard let window = Self.keyWindow else {
             log("未找到 keyWindow，画中画可能无法启动")
             return
         }
-        sourceView.frame = CGRect(origin: .zero, size: renderSize)
         sourceView.alpha = 1
-        window.insertSubview(sourceView, at: 0)
-        log("displayLayer 宿主视图已挂到 keyWindow（frame=\(sourceView.frame)，非全屏）")
+        sourceView.isHidden = false
+        sourceView.isUserInteractionEnabled = false
+        let size = CGSize(width: 132, height: 74)
+        sourceView.frame = CGRect(
+            x: window.bounds.minX + 8,
+            y: window.bounds.maxY - size.height - 60,
+            width: size.width,
+            height: size.height
+        )
+        if sourceView.superview !== window {
+            window.addSubview(sourceView)
+        }
+        sourceView.setNeedsLayout()
+        sourceView.layoutIfNeeded()
+        window.layoutIfNeeded()
+        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，window 顶层，alpha=1，16:9 小窗）")
+    }
+
+    /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。
+    private func waitUntilDisplayLayerReady(deadline: Date, completion: @escaping (Bool) -> Void) {
+        if displayLayer.isReadyForDisplay || Date() >= deadline {
+            completion(displayLayer.isReadyForDisplay)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            guard let self else { completion(false); return }
+            self.waitUntilDisplayLayerReady(deadline: deadline, completion: completion)
+        }
+    }
+
+    /// 启动看门狗：若 0.8s 内系统连 willStart 都没回调，重试一次 startPictureInPicture()；
+    /// 再等 1.2s 仍无响应，就把关键状态写进日志并上报错误，避免「点了没反应」无从排查。
+    private func startWatchdog() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, let controller = self.pipController,
+                  !self.willStartNotified, !controller.isPictureInPictureActive else { return }
+            self.log("0.8s 内未收到 willStart，重试一次 startPictureInPicture()（app=\(UIApplication.shared.applicationState.rawValue)，possible=\(controller.isPictureInPicturePossible)，readyForDisplay=\(self.displayLayer.isReadyForDisplay)，layerStatus=\(self.displayLayer.status.rawValue)）")
+            controller.startPictureInPicture()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, let controller = self.pipController,
+                      !self.willStartNotified, !controller.isPictureInPictureActive else { return }
+                self.log("重试后仍无回调：app=\(UIApplication.shared.applicationState.rawValue)，possible=\(controller.isPictureInPicturePossible)，readyForDisplay=\(self.displayLayer.isReadyForDisplay)，layerStatus=\(self.displayLayer.status.rawValue)，sourceInWindow=\(self.sourceView.superview != nil)，sourceHidden=\(self.sourceView.isHidden)，sourceAlpha=\(self.sourceView.alpha)")
+                if self.lastErrorMessage == nil {
+                    self.lastErrorMessage = "画中画启动无响应（系统未回调）"
+                    self.onError?("画中画启动无响应（系统未回调）")
+                }
+            }
+        }
+    }
+
+    private static var sceneActivationDescription: String {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .map { "\($0.activationState)" }
+            .joined(separator: ",")
     }
 
     /// 从 window 中移除 sourceView。
@@ -209,7 +285,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
 
 extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        log("willStartPictureInPicture：系统开始处理画中画启动")
+        willStartNotified = true
+        log("willStartPictureInPicture：系统已受理启动")
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {

@@ -192,7 +192,9 @@ final class SubtitlePipRenderer {
     private func makePixelBuffer(from image: UIImage, size: CGSize) -> CVPixelBuffer? {
         let attrs: [String: Any] = [
             kCVPixelBufferCGImageCompatibilityKey as String: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+            // 画中画内容源要求 IOSurface 支撑的像素缓冲，否则 displayLayer 可能不渲染首帧。
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
         ]
         var pixelBufferOut: CVPixelBuffer?
         let status = CVPixelBufferCreate(
@@ -252,7 +254,14 @@ final class SubtitlePipRenderer {
             sampleTiming: &timingInfo,
             sampleBufferOut: &sampleBufferOut
         )
-        guard status == noErr else { return nil }
-        return sampleBufferOut
+        guard status == noErr, let sampleBuffer = sampleBufferOut else { return nil }
+        // 标记「立即显示」：字幕帧不等时间基推进就呈现，避免浮窗启动瞬间空白/转圈。
+        CMSetAttachment(
+            sampleBuffer,
+            key: kCMSampleAttachmentKey_DisplayImmediately as CFString,
+            value: kCFBooleanTrue,
+            attachmentMode: kCMAttachmentMode_ShouldPropagate
+        )
+        return sampleBuffer
     }
 }
