@@ -65,6 +65,9 @@ targets:
     dependencies:
       - target: LiveInterpreterWidget
         embed: true
+      # 屏幕内容翻译：广播上传扩展（ReplayKit），随包嵌入 PlugIns
+      - target: BroadcastUploadExtension
+        embed: true
       # 端侧神经网络 TTS：sherpa-onnx（含静态链接的 onnxruntime，动态框架，随包嵌入）
       - framework: Vendor/SherpaOnnxC.xcframework
         embed: true
@@ -95,6 +98,31 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.com.example.liveinterpreter
+
+  BroadcastUploadExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: BroadcastUploadExtension
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.liveinterpreter.screenocr
+        PRODUCT_NAME: BroadcastUploadExtension
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        # 广播扩展需要链接 ReplayKit / Vision，走系统框架自动链接
+    info:
+      path: BroadcastUploadExtension/Info.plist
+      properties:
+        CFBundleDisplayName: 即听同传
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+        RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
 
 schemes:
   LiveInterpreter:

@@ -1,12 +1,12 @@
 import SwiftUI
 
 /// 根视图（主屏）：无底部导航，顶部问候 + 右上角「语言 / 我的」+ 三张正方形功能卡片。
-/// 同传（Interpreter）、对话（ConversationController）、沉浸式浮窗（ImmersiveInterpreter）
+/// 同传（Interpreter）、对话（ConversationController）、沉浸式屏幕翻译（ScreenContentController）
 /// 三个实例都提升到这里，保证切页时各自状态不中断。
 struct RootView: View {
     @StateObject private var interpreter = Interpreter()
     @StateObject private var conversation = ConversationController()
-    @StateObject private var immersive = ImmersiveInterpreter()
+    @StateObject private var screenContent = ScreenContentController()
 
     @AppStorage(AppearanceKey.storageKey) private var appearanceRaw = AppTheme.light.rawValue
 
@@ -102,7 +102,7 @@ struct RootView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                } else if immersive.isBusy {
+                } else if screenContent.isBusy {
                     HStack(spacing: 5) {
                         Circle().fill(Palette.purple).frame(width: 6, height: 6)
                         Text("浮窗中")
@@ -114,7 +114,7 @@ struct RootView: View {
 
             HStack(spacing: 12) {
                 NavigationLink {
-                    InterpreterView(interpreter: interpreter, immersive: immersive)
+                    InterpreterView(interpreter: interpreter, screenContent: screenContent)
                 } label: {
                     FeatureCard(
                         title: "同传同译",
@@ -138,11 +138,11 @@ struct RootView: View {
                 .buttonStyle(.plain)
 
                 NavigationLink {
-                    ImmersiveView(immersive: immersive, sourceLanguage: interpreter.sourceLanguage)
+                    ImmersiveView(controller: screenContent, sourceLanguage: interpreter.sourceLanguage)
                 } label: {
                     FeatureCard(
                         title: "沉浸式翻译",
-                        subtitle: "悬浮双语字幕",
+                        subtitle: "屏幕文字翻译",
                         systemImage: "pip.enter",
                         colors: [Palette.indigo, Palette.purple]
                     )

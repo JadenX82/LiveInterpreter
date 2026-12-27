@@ -2,10 +2,10 @@ import SwiftUI
 import UIKit
 
 /// 「同传」页：状态、开始/暂停/结束、播报音色与实时字幕。
-/// 与沉浸式浮窗互斥（两者都占用系统音频采集）。
+/// 与沉浸式浮窗互斥（两者都占用系统音频 / 屏幕采集）。
 struct InterpreterView: View {
     @ObservedObject var interpreter: Interpreter
-    @ObservedObject var immersive: ImmersiveInterpreter
+    @ObservedObject var screenContent: ScreenContentController
     @State private var showVoicePicker = false
 
     var body: some View {
@@ -124,8 +124,8 @@ struct InterpreterView: View {
                     Label("开始同传", systemImage: "play.fill")
                 }
                 .buttonStyle(PrimaryActionButtonStyle(colors: [Palette.teal, Palette.indigo]))
-                .disabled(immersive.isBusy)
-                .opacity(immersive.isBusy ? 0.5 : 1)
+                .disabled(screenContent.isBusy)
+                .opacity(screenContent.isBusy ? 0.5 : 1)
             }
         }
         .padding(16)
