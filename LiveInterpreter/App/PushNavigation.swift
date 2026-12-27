@@ -23,7 +23,7 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
     }
 
     private static var popAnimation: Animation {
-        .timingCurve(0.32, 0.72, 0, 1, duration: 0.30)
+        .timingCurve(0.32, 0.72, 0, 1, duration: 0.50)
     }
 
     /// 左边缘手势的起始判定宽度（pt）。
