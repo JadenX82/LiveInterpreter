@@ -89,6 +89,8 @@ final class SubtitlePipRenderer {
         var startTime: CFTimeInterval = 0
         var duration: CFTimeInterval = 0
         var isAnimating = false
+        /// 上一帧内容总高度，用于检测新内容导致的增长量并平滑上滚。
+        var lastContentHeight: CGFloat = 0
     }
 
     private var sourceScroll = ScrollChannel()
@@ -311,30 +313,34 @@ final class SubtitlePipRenderer {
         let count = entries.count
         let spacing = max(2, fontSize * spacingRatio)
         let contentHeight = heights.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
-        let targetOffset = max(0, contentHeight - paneRect.height)
 
-        // 滚动动画状态机：目标滚动量变化时，从当前偏移缓动到新目标。
+        // 滚动动画状态机：
+        // offset 表示「内容比贴底状态额外上移了多少」，稳态为 0（最新一条贴底）。
+        // 内容变高时，先把整个新内容按上一帧的视觉位置显示（offset = 增长量），
+        // 再缓动回 0，视觉上就是旧句平滑上滚、新句从底部滑入。
         if !hasRendered {
-            channel.offset = targetOffset
-            channel.animationFrom = targetOffset
-            channel.animationTo = targetOffset
+            channel.offset = 0
+            channel.animationFrom = 0
+            channel.animationTo = 0
             channel.isAnimating = false
+            channel.lastContentHeight = contentHeight
         } else {
-            if abs(channel.animationTo - targetOffset) > 0.5 {
-                let from = channel.offset
-                if abs(from - targetOffset) < 0.5 {
-                    channel.offset = targetOffset
-                    channel.animationFrom = targetOffset
-                    channel.animationTo = targetOffset
-                    channel.isAnimating = false
-                } else {
-                    channel.animationFrom = from
-                    channel.animationTo = targetOffset
-                    channel.startTime = now
-                    channel.duration = 0.24
-                    channel.isAnimating = true
-                }
+            let growth = contentHeight - channel.lastContentHeight
+            if growth > 0.5 {
+                let start = min(channel.offset + growth, max(0, contentHeight - 1))
+                channel.animationFrom = start
+                channel.animationTo = 0
+                channel.startTime = now
+                channel.duration = 0.24
+                channel.isAnimating = true
+            } else if growth < -0.5 {
+                // 内容变少（清空/替换为更短文本）：直接贴底，不做反向动画。
+                channel.offset = 0
+                channel.animationFrom = 0
+                channel.animationTo = 0
+                channel.isAnimating = false
             }
+            channel.lastContentHeight = contentHeight
             if channel.isAnimating {
                 let elapsed = now - channel.startTime
                 let progress: CGFloat = channel.duration > 0
@@ -345,9 +351,11 @@ final class SubtitlePipRenderer {
                 let eased = 1 - inverse * inverse * inverse
                 channel.offset = channel.animationFrom + (channel.animationTo - channel.animationFrom) * eased
                 if progress >= 1 {
-                    channel.offset = channel.animationTo
+                    channel.offset = 0
                     channel.isAnimating = false
                 }
+            } else {
+                channel.offset = 0
             }
         }
 
