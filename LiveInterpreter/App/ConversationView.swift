@@ -18,8 +18,10 @@ struct ConversationView: View {
                 conversationList
             }
         }
-        .navigationTitle("对话")
+        .navigationTitle("对话翻译")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
         .safeAreaInset(edge: .bottom) {
             controlBar
         }

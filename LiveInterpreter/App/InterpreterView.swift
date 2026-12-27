@@ -27,8 +27,10 @@ struct InterpreterView: View {
                 .padding(.bottom, 28)
             }
         }
-        .navigationTitle("同传")
+        .navigationTitle("同传同译")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(Color(uiColor: .systemGroupedBackground), for: .navigationBar)
         .sheet(isPresented: $showVoicePicker) {
             VoicePickerView(
                 speechRate: $interpreter.speechRate,

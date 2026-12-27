@@ -25,8 +25,10 @@ struct ImmersiveView: View {
                 .padding(16)
             }
         }
-        .navigationTitle("沉浸式浮窗")
+        .navigationTitle("沉浸式翻译")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(Color(uiColor: .systemGroupedBackground), for: .navigationBar)
     }
 
     // MARK: - 背景
@@ -81,7 +83,8 @@ struct ImmersiveView: View {
             set: { newValue in
                 if newValue != immersive.isBusy {
                     if newValue {
-                        Task { await immersive.start(sourceLanguage: sourceLanguage) }
+                        // 同步拉起画中画：保证 startPictureInPicture 在用户手势链里被调用。
+                        immersive.begin(sourceLanguage: sourceLanguage)
                     } else {
                         Task { await immersive.stop() }
                     }

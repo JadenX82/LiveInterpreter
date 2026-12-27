@@ -44,20 +44,29 @@ final class ImmersiveInterpreter: ObservableObject {
 
     // MARK: - 生命周期
 
-    /// 开启沉浸式浮窗：拉起画中画 → 授权 → 建引擎 → 弹共享面板选音源。
-    func start(sourceLanguage: SourceLanguage) async {
+    /// 开启沉浸式浮窗（同步入口，必须在用户手势链里调用）。
+    /// 画中画启动对用户手势上下文极其敏感：一旦经过 Task / await 延迟，系统会拒绝弹窗，
+    /// 表现就是“开关开了但浮窗不出现”。因此这里同步拉起画中画，授权、建引擎、弹共享面板等
+    /// 耗时步骤放到后台任务，避免语音模型首次下载等长耗时让启动脱离交互上下文。
+    func begin(sourceLanguage: SourceLanguage) {
         guard !isBusy else { return }
         status = .preparing
         errorMessage = nil
         liveSource = ""
         currentTranslation = ""
 
-        // 先拉起画中画浮窗（此时显示“等待声音…”）。画中画启动必须在用户手势链路里，
-        // 放在同步前缀（任何 await 之前），避免语音模型首次下载等长耗时让启动脱离交互上下文而被系统拒绝。
+        // 同步拉起画中画浮窗（此时显示“等待声音…”）。
         if !pip.isActive {
             pip.start()
         }
 
+        Task { [weak self] in
+            await self?.prepareAndPresent(sourceLanguage: sourceLanguage)
+        }
+    }
+
+    /// 异步完成剩余初始化：授权 → 建引擎 → 弹共享面板选音源。
+    private func prepareAndPresent(sourceLanguage: SourceLanguage) async {
         do {
             try await ensureSpeechAuthorization()
             try await ensureTranslationAvailable(for: sourceLanguage)

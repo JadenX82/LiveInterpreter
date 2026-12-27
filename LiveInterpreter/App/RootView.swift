@@ -164,6 +164,7 @@ struct RootView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .cardSurface()
     }
