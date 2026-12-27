@@ -40,7 +40,8 @@ final class ImmersiveInterpreter: ObservableObject {
     /// 最近一次译文（仅用于日志/去重）。
     private var currentTranslation = ""
 
-    init() {        // 画中画启动失败时转发到本对象，让界面能显示具体错误。
+    init() {
+        // 画中画启动失败时转发到本对象，让界面能显示具体错误。
         pip.onError = { [weak self] message in
             Task { @MainActor [weak self] in
                 self?.errorMessage = "浮窗启动失败：\(message)"
