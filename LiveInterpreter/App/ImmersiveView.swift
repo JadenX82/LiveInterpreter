@@ -69,14 +69,16 @@ struct ImmersiveView: View {
             Text("实时翻译播客、生肉视频、直播内容")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Palette.purple.opacity(0.10),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            Palette.purple.opacity(0.06),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
     }
 
