@@ -85,9 +85,8 @@ final class ScreenVideoCapture: NSObject {
         let generation = startGeneration
 
         let configuration = SCStreamConfiguration()
-        // 只要视频帧（屏幕画面），不要音频；OCR 每秒几次即可，限制帧率省电省 CPU。
+        // 只要视频帧（屏幕画面），不要音频；帧率由系统控制，OCR 侧已做 0.8s 节流。
         configuration.capturesAudio = false
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 5)
 
         let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
         do {
