@@ -15,9 +15,16 @@ final class AudioKeepAlive {
     private var player: AVAudioPlayer?
     /// 会话选项：同传默认 duckOthers（播报时压低原声）；屏幕翻译只混音、不压低其他 App 的声音。
     private let categoryOptions: AVAudioSession.CategoryOptions
+    /// 会话模式：同传使用 spokenAudio；屏幕翻译与画中画保持一致（moviePlayback），
+    /// 避免切成 spokenAudio 时让其他正在播放语音的 App 误判而暂停。
+    private let sessionMode: AVAudioSession.Mode
 
-    init(categoryOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .duckOthers]) {
+    init(
+        categoryOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .duckOthers],
+        sessionMode: AVAudioSession.Mode = .spokenAudio
+    ) {
         self.categoryOptions = categoryOptions
+        self.sessionMode = sessionMode
     }
 
     var isRunning: Bool { player != nil }
@@ -26,9 +33,14 @@ final class AudioKeepAlive {
     func start() {
         guard player == nil else { return }
 
-        // 与播报共用同一套会话配置，避免 category 来回切换导致路由抖动。
+        // 与播报共用同一套会话配置，避免 category 来回切换导致路由抖动；
+        // 若当前会话配置已经一致则跳过 setCategory，减少对正在播放的其他音频的打扰。
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: categoryOptions)
+        if session.category != .playback
+            || session.mode != sessionMode
+            || session.categoryOptions != categoryOptions {
+            try? session.setCategory(.playback, mode: sessionMode, options: categoryOptions)
+        }
         try? session.setActive(true)
 
         guard let p = try? AVAudioPlayer(

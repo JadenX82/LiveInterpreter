@@ -74,10 +74,12 @@ final class SubtitlePipRenderer {
         let accent: UIColor
     }
 
-    /// 窗格里的一条文本。
+    /// 窗格里的一条文本（一句字幕）。
     private struct PaneEntry {
         let text: String
         let isLive: Bool
+        /// 是否为一段的起始句：绘制时在它前面多留一点空隙，形成分段效果。
+        let startsParagraph: Bool
     }
 
     /// 单个滚动窗格的动画状态。
@@ -368,7 +370,13 @@ final class SubtitlePipRenderer {
             return measureHeight(entry.text, fontSize: size, weight: weight, width: paneRect.width)
         }
         let spacing = max(2, newestFontSize * spacingRatio)
-        let contentHeight = heights.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
+        // 段落间距：不同段落（定稿段 / 实时段）之间多留一点空隙，段落内的句子保持紧凑。
+        let paragraphExtra = max(4, newestFontSize * 0.34)
+        let gaps: [CGFloat] = (0..<count).map { index in
+            guard index > 0 else { return 0 }
+            return spacing + (entries[index].startsParagraph ? paragraphExtra : 0)
+        }
+        let contentHeight = heights.reduce(0, +) + gaps.reduce(0, +)
 
         // 滚动动画：
         // - 只在「新句开始」时播一次滑入（末尾从定稿切换为新的实时行，或直接上来新定稿句）；
@@ -383,12 +391,21 @@ final class SubtitlePipRenderer {
         } else {
             let newLineStarted: Bool
             if newestIsLive {
-                newLineStarted = !channel.lastNewestWasLive
+                if !channel.lastNewestWasLive {
+                    newLineStarted = true
+                } else {
+                    // 实时文本内开始新的一句：上一条实时句已经以句末标点收尾，且最新句已变化。
+                    // 同一句逐字增长、实时译文反复改写时都不触发，避免画面跳动。
+                    let previousEnded = channel.lastNewestText.last.map { lastCharacter in
+                        Self.sentenceFinals.contains(lastCharacter) || lastCharacter == "."
+                    } ?? false
+                    newLineStarted = previousEnded && newestText != channel.lastNewestText
+                }
             } else {
                 newLineStarted = newestText != channel.lastNewestText
             }
             if newLineStarted, !channel.isAnimating, count > 1 {
-                let slide = min((heights.last ?? 0) + spacing, max(0, contentHeight - 1))
+                let slide = min((heights.last ?? 0) + (gaps.last ?? spacing), max(0, contentHeight - 1))
                 channel.animationFrom = slide
                 channel.animationTo = 0
                 channel.startTime = now
@@ -426,6 +443,7 @@ final class SubtitlePipRenderer {
         for index in 0..<count {
             let entry = entries[index]
             let height = heights[index]
+            y += gaps[index]
             let distance = count - 1 - index
             let alpha: CGFloat
             if distance == 0 {
@@ -450,7 +468,7 @@ final class SubtitlePipRenderer {
                     context: nil
                 )
             }
-            y += height + spacing
+            y += height
         }
 
         context.restoreGState()
@@ -463,26 +481,229 @@ final class SubtitlePipRenderer {
         return newestFontSize * scale
     }
 
-    /// 组装一个窗格的条目：历史文本 + 实时文本（若与最后一条相同则不重复）。
+    /// 组装一个窗格的条目：历史文本 + 实时文本，各自按「段落 → 句子」拆成独立条目。
+    /// 每条是一句（过长时分句），段落首句带 `startsParagraph` 标记用于留出分段空隙。
     private func makeEntries(history: [String], live: String) -> [PaneEntry] {
         var entries: [PaneEntry] = []
         for text in history {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            entries.append(PaneEntry(text: trimmed, isLive: false))
-        }
-        let liveTrimmed = live.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !liveTrimmed.isEmpty {
-            if entries.last?.text != liveTrimmed {
-                entries.append(PaneEntry(text: liveTrimmed, isLive: true))
+            let sentences = splitSentences(text)
+            for (index, sentence) in sentences.enumerated() {
+                entries.append(PaneEntry(text: sentence, isLive: false, startsParagraph: index == 0))
             }
         }
-        // 上下两个窗格各只显示最近 4 条字幕：更早的条目直接退出渲染，
-        // 新句从底部进入、旧句向上移出，保证每窗稳定约 4 行。
+        let liveSentences = splitSentences(live)
+        for (index, sentence) in liveSentences.enumerated() {
+            // 实时文本的首句若与最后一条历史重复（定稿与实时交接的瞬间），跳过避免重复显示。
+            if index == 0, entries.last?.text == sentence { continue }
+            entries.append(PaneEntry(text: sentence, isLive: true, startsParagraph: index == 0))
+        }
+        // 上下两个窗格各只显示最近 4 条（句）：更早的条目直接退出渲染，
+        // 新句从底部进入、旧句向上移出，保证每窗稳定约 4 条。
         if entries.count > 4 {
             entries = Array(entries.suffix(4))
         }
         return entries
+    }
+
+    // MARK: - 断句 / 分段
+
+    /// 句末标点：中文句号 / 叹号 / 问号、英文叹号 / 问号、省略号（英文句点单独判断）。
+    private static let sentenceFinals: Set<Character> = ["。", "！", "？", "!", "?", "…"]
+    /// 紧跟在句末标点后的收尾符号（引号、括号等），归入当前句。
+    private static let closingCharacters: Set<Character> = ["”", "’", "」", "』", "）", ")", "】", "]", "》", "〉", "\"", "'"]
+    /// 次级断句符：单句过长时在这些标点处拆成较短的分句。
+    private static let clauseSeparators: Set<Character> = ["，", "、", ",", "；", ";", "：", ":"]
+    /// 常见英文缩写：其后的句点不算句末。
+    private static let abbreviations: Set<String> = [
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "inc", "ltd", "no", "fig"
+    ]
+
+    /// 把一段文本按「段落 → 句子」拆分并返回每一句。
+    ///
+    /// - 换行符视为段落边界；
+    /// - 「。！？!?…」以及英文句点（排除小数点、常见缩写、连续点号）视为句末；
+    /// - 单句仍然过长时按逗号 / 顿号 / 分号等次级标点拆成较短分句，避免一行塞进太多字；
+    /// - 没有任何标点的超长 ASR 文本按字数（中文）或词边界（拉丁文字）兜底切分。
+    private func splitSentences(_ raw: String) -> [String] {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var result: [String] = []
+        for paragraphPart in normalized.split(separator: "\n", omittingEmptySubsequences: false) {
+            let paragraph = String(paragraphPart).trimmingCharacters(in: .whitespaces)
+            guard !paragraph.isEmpty else { continue }
+            for sentence in splitParagraphIntoSentences(paragraph) {
+                result.append(contentsOf: splitLongSentence(sentence))
+            }
+        }
+        return result
+    }
+
+    /// 段落内按句末标点拆句。
+    private func splitParagraphIntoSentences(_ text: String) -> [String] {
+        var sentences: [String] = []
+        var current = ""
+        let chars = Array(text)
+        var index = 0
+        while index < chars.count {
+            let ch = chars[index]
+            current.append(ch)
+            if isSentenceBoundary(chars, at: index) {
+                var next = index + 1
+                while next < chars.count {
+                    let candidate = chars[next]
+                    if Self.sentenceFinals.contains(candidate)
+                        || candidate == "."
+                        || Self.closingCharacters.contains(candidate) {
+                        current.append(candidate)
+                        next += 1
+                    } else {
+                        break
+                    }
+                }
+                appendMeaningful(current, to: &sentences)
+                current = ""
+                index = next
+            } else {
+                index += 1
+            }
+        }
+        appendMeaningful(current, to: &sentences)
+        return sentences
+    }
+
+    /// 判断 `chars[index]` 是否为一句话的结束位置。
+    private func isSentenceBoundary(_ chars: [Character], at index: Int) -> Bool {
+        let ch = chars[index]
+        if Self.sentenceFinals.contains(ch) { return true }
+        guard ch == "." else { return false }
+        // 连续点号（省略号）：只在最后一个点判定，避免 "..." 被拆成三句。
+        if index + 1 < chars.count, chars[index + 1] == "." { return false }
+        // 小数点 / 版本号：前后都是数字时不断句。
+        if index > 0, chars[index - 1].isNumber,
+           index + 1 < chars.count, chars[index + 1].isNumber {
+            return false
+        }
+        // 后一个字符是字母（域名、e.g. 等）不断句。
+        if index + 1 < chars.count, chars[index + 1].isLetter { return false }
+        // 常见缩写与单个大写字母缩写（J. K.）后的句点不断句。
+        var word = ""
+        var cursor = index - 1
+        while cursor >= 0, chars[cursor].isLetter {
+            word = String(chars[cursor]) + word
+            cursor -= 1
+        }
+        if !word.isEmpty {
+            if Self.abbreviations.contains(word.lowercased()) { return false }
+            if word.count == 1, let only = word.first, only.isUppercase { return false }
+            // e.g. / i.e. 这类带点缩写中间的句点不断句。
+            if word.count == 1, cursor >= 0, chars[cursor] == "." { return false }
+        }
+        return true
+    }
+
+    private func appendMeaningful(_ text: String, to array: inout [String]) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 只有标点（如单独残留的 "."）不单独成条。
+        guard trimmed.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        array.append(trimmed)
+    }
+
+    /// 单句过长时再拆分：优先按逗号 / 顿号 / 分号等标点切成短分句并就近合并；
+    /// 仍超长则按字数（中文）或词边界（拉丁文字）兜底切分，避免一行显示过多文字。
+    private func splitLongSentence(_ sentence: String) -> [String] {
+        let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let limit = entryLengthLimit(for: trimmed)
+        if measuredLength(trimmed) <= limit { return [trimmed] }
+
+        let clauses = splitByClauseSeparators(trimmed)
+        guard clauses.count > 1 else { return hardWrap(trimmed, limit: limit) }
+
+        var merged: [String] = []
+        var buffer = ""
+        for clause in clauses {
+            let candidate = buffer + clause
+            if buffer.isEmpty || measuredLength(candidate) <= limit {
+                buffer = candidate
+            } else {
+                merged.append(buffer)
+                buffer = clause
+            }
+        }
+        if !buffer.isEmpty { merged.append(buffer) }
+        return merged.flatMap { hardWrap($0, limit: entryLengthLimit(for: $0)) }
+    }
+
+    /// 按次级标点（逗号、顿号、分号、冒号）拆分，标点保留在前一个分句末尾。
+    private func splitByClauseSeparators(_ text: String) -> [String] {
+        var clauses: [String] = []
+        var current = ""
+        for ch in text {
+            current.append(ch)
+            if Self.clauseSeparators.contains(ch) {
+                let trimmed = current.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty { clauses.append(trimmed) }
+                current = ""
+            }
+        }
+        let tail = current.trimmingCharacters(in: .whitespaces)
+        if !tail.isEmpty { clauses.append(tail) }
+        return clauses
+    }
+
+    /// 单条（句 / 分句）的长度上限：中文按字数（约一行），拉丁文字按字符数（约两行），
+    /// 超过就按逗号等次级标点或词边界继续拆分，避免一行显示过多文字。
+    private func entryLengthLimit(for text: String) -> Int {
+        containsCJK(text) ? 24 : 64
+    }
+
+    /// 用于比较的长度：忽略空白字符。
+    private func measuredLength(_ text: String) -> Int {
+        text.reduce(0) { $0 + ($1.isWhitespace ? 0 : 1) }
+    }
+
+    /// 无标点的超长句兜底切分：中文按字数切，拉丁文字尽量在空白处断行。
+    private func hardWrap(_ text: String, limit: Int) -> [String] {
+        guard measuredLength(text) > limit else { return [text] }
+        let cjk = containsCJK(text)
+        var chunks: [String] = []
+        var current = ""
+        for ch in text {
+            if !ch.isWhitespace, measuredLength(current) >= limit {
+                if cjk {
+                    chunks.append(current)
+                    current = String(ch)
+                } else if let spaceIndex = current.lastIndex(of: " ") {
+                    let head = String(current[..<spaceIndex]).trimmingCharacters(in: .whitespaces)
+                    let tail = String(current[current.index(after: spaceIndex)...])
+                    if head.isEmpty {
+                        chunks.append(current)
+                        current = String(ch)
+                    } else {
+                        chunks.append(head)
+                        current = tail + String(ch)
+                    }
+                } else {
+                    chunks.append(current)
+                    current = String(ch)
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        let tail = current.trimmingCharacters(in: .whitespaces)
+        if !tail.isEmpty { chunks.append(tail) }
+        return chunks.filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+    }
+
+    private func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let value = scalar.value
+            return (0x4E00...0x9FFF).contains(value)      // 汉字
+                || (0x3040...0x30FF).contains(value)      // 平假名 / 片假名
+                || (0xAC00...0xD7AF).contains(value)      // 谚文
+        }
     }
 
     /// 测量文本在给定宽度下的完整高度（不截断行数，长句自动换行后由窗格滚动容纳）。

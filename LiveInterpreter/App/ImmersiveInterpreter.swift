@@ -27,7 +27,8 @@ final class ImmersiveInterpreter: ObservableObject {
 
     private let capture = SystemAudioCapture()
     /// 后台静音保活：只混音、不压低正在播放的原声；避免切到其他 App 后本 App 被挂起导致转写中断。
-    private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers])
+    /// 会话模式与画中画保持一致（moviePlayback），不切换 spokenAudio，避免让其他播放中的音频被暂停。
+    private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers], sessionMode: .moviePlayback)
     private var engine: TranscriptionEngine?
     private var translator: TranslationEngine?
     /// 实时原文预览翻译专用引擎：与定稿翻译分开，避免临时请求堵塞定稿队列、也避免同一会话并发调用。
@@ -164,6 +165,12 @@ final class ImmersiveInterpreter: ObservableObject {
             capture.onBuffer = { buffer in
                 transcription.append(buffer)
             }
+            capture.onCaptureStarting = { [weak self] in
+                let other = AVAudioSession.sharedInstance().isOtherAudioPlaying
+                Task { @MainActor [weak self] in
+                    self?.pip.log("共享已确认，开始采集（otherAudio=\(other)）")
+                }
+            }
             capture.onStarted = { [weak self] in
                 Task { @MainActor [weak self] in
                     await self?.captureDidStart()
@@ -196,8 +203,11 @@ final class ImmersiveInterpreter: ObservableObject {
         guard status == .preparing else { return }
         status = .listening
         // 采集真正开始后再启动后台保活，保证切到视频/播客 App 后转写与翻译不被系统中断。
+        let session = AVAudioSession.sharedInstance()
+        let otherBefore = session.isOtherAudioPlaying
         keepAlive.start()
-        pip.log("音源采集已开始（后台保活已启动）")
+        let otherAfter = session.isOtherAudioPlaying
+        pip.log("音源采集已开始（后台保活已启动，otherAudio=\(otherBefore)→\(otherAfter)）")
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -358,6 +368,7 @@ final class ImmersiveInterpreter: ObservableObject {
         cancelProvisionalTranslation()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
+        capture.onCaptureStarting = nil
         capture.onStarted = nil
         capture.onStopped = nil
         await capture.stop()
@@ -377,6 +388,8 @@ final class ImmersiveInterpreter: ObservableObject {
         liveSource = ""
         currentTranslation = ""
         pip.stop()
+        // 停用本 App 的音频会话并通知其他 App：若此前因会话激活被打断，可尽快恢复播放。
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     // MARK: - 前置检查（与同传一致）

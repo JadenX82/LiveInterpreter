@@ -8,6 +8,8 @@ import ScreenCaptureKit
 final class SystemAudioCapture: NSObject {
     /// 每个音频块回调一次，回调发生在内部串行队列上。
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+    /// 即将调用 startCapture（用户已在系统面板确认选择）；用于记录此刻其他音频状态。
+    var onCaptureStarting: (() -> Void)?
     /// 系统性采集真正开始（用户已在系统面板确认）。
     var onStarted: (() -> Void)?
     /// 采集停止或失败；用户取消面板时为 nil。
@@ -100,6 +102,7 @@ final class SystemAudioCapture: NSObject {
         let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
         do {
             try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
+            onCaptureStarting?()
             try await startCapture(newStream)
 
             // 启动过程中用户已经点了结束 / 重新选择：这条流已经过期，立刻收掉，避免“幽灵采集”。

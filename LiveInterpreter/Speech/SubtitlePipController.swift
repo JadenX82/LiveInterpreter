@@ -111,9 +111,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
         // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
         do {
+            log("启动画中画前 otherAudio=\(session.isOtherAudioPlaying)")
             try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try session.setActive(true)
-            log("音频会话激活成功（.playback + .moviePlayback + .mixWithOthers）")
+            log("音频会话激活成功（.playback + .moviePlayback + .mixWithOthers，otherAudio=\(session.isOtherAudioPlaying)）")
         } catch {
             lastErrorMessage = "音频会话激活失败：\(error.localizedDescription)"
             log("音频会话激活失败：\(error.localizedDescription)")
