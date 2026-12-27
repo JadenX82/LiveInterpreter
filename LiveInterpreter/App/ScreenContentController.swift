@@ -73,6 +73,7 @@ final class ScreenContentController: NSObject, ObservableObject {
     func begin(sourceLanguage: SourceLanguage) {
         guard !isBusy else { return }
         self.sourceLanguage = sourceLanguage
+        ocrProcessor.setSourceLanguage(sourceLanguage)
         ocrProcessor.setLanguages(Self.visionLanguages(for: sourceLanguage))
         ocrProcessor.reset()
         status = .preparing
@@ -175,8 +176,9 @@ final class ScreenContentController: NSObject, ObservableObject {
 
         pip.log("OCR 识别到屏幕文字：\(Self.preview(trimmed))")
         liveSource = trimmed
-        // 原文立即进浮窗，译文保持上一句，体现“跟手”。
-        pip.update(source: trimmed, translation: currentTranslation)
+        // 原文先上屏；上一屏的译文不要继续挂在新原文下面，避免「新原文 + 旧译文」错位看起来像乱码。
+        currentTranslation = ""
+        pip.update(source: trimmed, translation: "")
 
         // 屏幕没变化时 OCR 处理器已去重；这里再取消旧的翻译任务，只保留最新一屏。
         translationTask?.cancel()
@@ -263,10 +265,12 @@ final class ScreenContentController: NSObject, ObservableObject {
     }
 
     private static func visionLanguages(for language: SourceLanguage) -> [String] {
+        // 同时带上简体中文：屏幕上很常见中文 UI/内容，只用外语模型识别会把中文
+        // 误认成 `‡Е‡Л`、`†∞їД` 这类伪字符再送去翻译。中文行随后会按「已是目标语言」跳过。
         switch language {
-        case .japanese: return ["ja-JP"]
-        case .korean: return ["ko-KR"]
-        case .english: return ["en-US"]
+        case .japanese: return ["ja-JP", "zh-Hans"]
+        case .korean: return ["ko-KR", "zh-Hans"]
+        case .english: return ["en-US", "zh-Hans"]
         }
     }
 }
@@ -289,7 +293,8 @@ final class ScreenOCRProcessor {
     private let ocrQueue = DispatchQueue(label: "com.example.liveinterpreter.screenocr", qos: .userInitiated)
 
     private var lastOCRAt = Date.distantPast
-    private var recognitionLanguages: [String] = ["en-US"]
+    private var recognitionLanguages: [String] = ["en-US", "zh-Hans"]
+    private var sourceLanguage: SourceLanguage = .english
     private var lastSentText = ""
     /// 当前是否有一轮识别在跑（同一时刻只跑一轮，避免识别任务堆积）。
     private var isRecognizing = false
@@ -299,6 +304,12 @@ final class ScreenOCRProcessor {
     func setLanguages(_ languages: [String]) {
         lock.lock()
         recognitionLanguages = languages
+        lock.unlock()
+    }
+
+    func setSourceLanguage(_ language: SourceLanguage) {
+        lock.lock()
+        sourceLanguage = language
         lock.unlock()
     }
 
@@ -319,25 +330,28 @@ final class ScreenOCRProcessor {
         lastOCRAt = now
         isRecognizing = true
         let languages = recognitionLanguages
+        let source = sourceLanguage
         lock.unlock()
 
         ocrQueue.async { [weak self] in
             guard let self else { return }
-            self.recognize(pixelBuffer, languages: languages)
+            self.recognize(pixelBuffer, languages: languages, source: source)
             self.lock.lock()
             self.isRecognizing = false
             self.lock.unlock()
         }
     }
 
-    private func recognize(_ pixelBuffer: CVPixelBuffer, languages: [String]) {
+    private func recognize(_ pixelBuffer: CVPixelBuffer, languages: [String], source: SourceLanguage) {
         let request: VNRecognizeTextRequest = VNRecognizeTextRequest { [weak self] request, error in
             guard error == nil, let self else { return }
-            self.handleResults(request)
+            self.handleResults(request, source: source)
         }
         request.recognitionLevel = .accurate
         request.recognitionLanguages = languages
         request.usesLanguageCorrection = true
+        // 自动判断每行文字的语言：中文行按中文识别（不误读成伪字符），外文行才进入翻译。
+        request.automaticallyDetectsLanguage = true
         request.regionOfInterest = contentRegion
         // 过滤掉过小的字（UI 图标旁的小标签等），正文/字幕远大于这个高度。
         request.minimumTextHeight = 0.01
@@ -356,15 +370,16 @@ final class ScreenOCRProcessor {
         let minX: CGFloat
     }
 
-    private func handleResults(_ request: VNRequest) {
+    private func handleResults(_ request: VNRequest, source: SourceLanguage) {
         guard let observations = request.results as? [VNRecognizedTextObservation], !observations.isEmpty else { return }
 
-        // 1) 过滤噪声行：纯时间/数字（"16:44"、"00:01"）、纯符号（"!!!! ~ 9"）、低置信度碎片。
+        // 1) 过滤噪声行：图标/艺术字/中文 UI（已是目标语言）等，只留下可读的源语言正文。
         let lines: [RecognizedLine] = observations.compactMap { obs in
             guard let candidate = obs.topCandidates(1).first else { return nil }
-            guard candidate.confidence >= 0.3 else { return nil }
+            // 置信度过低的多半是图案/艺术字，不是可读正文
+            guard candidate.confidence >= 0.45 else { return nil }
             let text = Self.clean(candidate.string)
-            guard Self.isMeaningful(text) else { return nil }
+            guard Self.isMeaningful(text, source: source) else { return nil }
             return RecognizedLine(text: text, midY: obs.boundingBox.midY, minX: obs.boundingBox.minX)
         }
         guard !lines.isEmpty else { return }
@@ -420,13 +435,82 @@ final class ScreenOCRProcessor {
             .joined(separator: " ")
     }
 
-    /// 是否是值得翻译的正文行：至少包含 2 个字母（拉丁/中日韩都算），
-    /// 以此过滤时间、进度、电量、信号格之类纯数字/符号噪声。
-    private static func isMeaningful(_ text: String) -> Bool {
-        guard text.count >= 2 else { return false }
-        let letterCount = text.unicodeScalars.reduce(into: 0) { count, scalar in
-            if CharacterSet.letters.contains(scalar) { count += 1 }
+    /// 是否是值得翻译的正文行：
+    /// 1. 字母占比、置信度够高，过滤时间/数字/符号噪声；
+    /// 2. 书写系统与所选源语言一致，过滤西里尔/希腊等误读字符；
+    /// 3. 已经包含大量中文的行直接跳过（目标语言，无需翻译）；
+    /// 4. 对英文再做「像正常单词」的校验，过滤 `NLXF`、`iTia` 这类图标/艺术字碎片。
+    private static func isMeaningful(_ text: String, source: SourceLanguage) -> Bool {
+        guard text.count >= 3 else { return false }
+
+        var totalLetters = 0
+        var latin = 0
+        var han = 0
+        var kana = 0
+        var hangul = 0
+        var visible = 0
+        for scalar in text.unicodeScalars where !scalar.properties.isWhitespace {
+            visible += 1
+            guard CharacterSet.letters.contains(scalar) else { continue }
+            totalLetters += 1
+            switch scalar.value {
+            case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x024F:
+                latin += 1
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF:
+                han += 1
+            case 0x3040...0x30FF:
+                kana += 1
+            case 0xAC00...0xD7AF, 0x1100...0x11FF, 0x3130...0x318F:
+                hangul += 1
+            default:
+                break
+            }
         }
-        return letterCount >= 2
+        guard totalLetters >= 3 else { return false }
+        // 字母占可见字符比例过低 → 图标、进度条、符号噪声
+        guard Double(totalLetters) / Double(max(visible, 1)) >= 0.55 else { return false }
+
+        switch source {
+        case .english:
+            // 英文正文应几乎全是拉丁字母：西里尔/希腊/数学符号等误读直接丢掉
+            guard Double(latin) / Double(totalLetters) >= 0.8 else { return false }
+            // 中文（目标语言）无需翻译
+            if han >= 2, Double(han) / Double(totalLetters) >= 0.4 { return false }
+            guard looksLikeEnglishWords(text) else { return false }
+        case .japanese:
+            // 日文应有假名；纯汉字行视为中文跳过
+            guard Double(kana + han) / Double(totalLetters) >= 0.5 else { return false }
+            if kana == 0, Double(han) / Double(totalLetters) >= 0.6 { return false }
+        case .korean:
+            guard Double(hangul) / Double(totalLetters) >= 0.4 else { return false }
+            if han > hangul { return false }
+        }
+        return true
+    }
+
+    /// 英文行「像正常单词」的校验：
+    /// - 至少有一个 ≥5 字母且含元音的单词，或至少两个 ≥3 字母且含元音的单词
+    ///   （过滤 `SE+`、`App E`、`iTia` 这类碎片，同时保留 `Look at this` 这种短字幕）；
+    /// - 不允许出现 ≥4 字母却完全不含元音的假词（如 `NLXF`、`RU572PK`）。
+    private static func looksLikeEnglishWords(_ text: String) -> Bool {
+        let tokens = text.split { !$0.isLetter && $0 != "'" && $0 != "-" }
+        guard !tokens.isEmpty else { return false }
+        let vowels = CharacterSet(charactersIn: "aeiouyAEIOUY")
+
+        var hasLongWord = false
+        var shortWordCount = 0
+        for token in tokens {
+            let s = String(token)
+            let hasVowel = s.unicodeScalars.contains { vowels.contains($0) }
+            if s.count >= 4, !hasVowel {
+                return false
+            }
+            if hasVowel, s.count >= 5 {
+                hasLongWord = true
+            } else if hasVowel, s.count >= 3 {
+                shortWordCount += 1
+            }
+        }
+        return hasLongWord || shortWordCount >= 2
     }
 }
