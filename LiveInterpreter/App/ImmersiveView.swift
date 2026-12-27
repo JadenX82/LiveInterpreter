@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 import Combine
 
-/// 「沉浸式翻译」页（音视频翻译，讯飞交互模式）：
-/// 示例图轮播 → 「音视频翻译」功能模块（快捷开启）→ 引导浮层确认 → 外观设置 → 诊断。
+/// 「沉浸式翻译」页（音视频翻译）：功能介绍 → 「音视频翻译」模块（快捷开启）→ 引导浮层确认 → 外观设置 → 诊断。
 /// 点「快捷开启」先弹引导浮层，用户点「开始」后才拉起画中画并弹系统共享面板选音源。
 /// 只采集视频 / 播客 / 直播等正在播放的声音（不采集屏幕画面），转写 → 翻译 → 浮窗显示，
 /// 链路复用 ImmersiveInterpreter，本页只负责交互编排。
@@ -13,23 +12,13 @@ struct ImmersiveView: View {
 
     @State private var showGuide = false
     @State private var showDiagnostics = false
-    @State private var sampleIndex = 0
-
-    private let carouselTimer = Timer.publish(every: 3.2, on: .main, in: .common).autoconnect()
-
-    /// 示例图轮播素材：视频 / 播客 / 直播里的原声 + 中文译文，展示浮窗的实际效果。
-    private static let samples: [(source: String, translation: String)] = [
-        ("Today we're talking about how AI changes the way we learn.", "今天我们聊聊 AI 如何改变我们的学习方式。"),
-        ("この曲は去年の夏にリリースされました。", "这首歌是去年夏天发行的。"),
-        ("오늘 라이브 방송에 와 주셔서 감사합니다.", "感谢大家来到今天的直播。"),
-    ]
 
     var body: some View {
         ZStack {
             background
             ScrollView {
                 VStack(spacing: 16) {
-                    heroPreview
+                    introCard
                     if let error = immersive.errorMessage, !error.isEmpty {
                         errorBanner(error)
                     }
@@ -46,11 +35,6 @@ struct ImmersiveView: View {
         .navigationTitle("沉浸式翻译")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .onReceive(carouselTimer) { _ in
-            withAnimation(.easeInOut(duration: 0.35)) {
-                sampleIndex = (sampleIndex + 1) % Self.samples.count
-            }
-        }
         .sheet(isPresented: $showDiagnostics) {
             PipDiagnosticsSheet(
                 log: immersive.pip.diagnosticLog,
@@ -75,37 +59,25 @@ struct ImmersiveView: View {
         }
     }
 
-    // MARK: - 示例图轮播（浮窗效果预览）
+    // MARK: - 功能介绍
 
-    private var heroPreview: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("悬浮双语字幕", systemImage: "pip.enter")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Palette.purple)
-                Spacer()
-                carouselDots
-            }
-            let sample = Self.samples[sampleIndex]
-            PipPreview(
-                appearance: immersive.pip.appearance,
-                source: sample.source,
-                translation: sample.translation
-            )
-            .id(sampleIndex)
+    private var introCard: some View {
+        HStack(spacing: 8) {
+            Text("功能介绍")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.purple)
+            Text("实时翻译播客、生肉视频、直播内容")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
-        .padding(16)
-        .cardSurface()
-    }
-
-    private var carouselDots: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<Self.samples.count, id: \.self) { index in
-                Circle()
-                    .fill(index == sampleIndex ? Color.primary : Color.secondary.opacity(0.28))
-                    .frame(width: 6, height: 6)
-            }
-        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Palette.purple.opacity(0.10),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
     }
 
     // MARK: - 音视频翻译模块（快捷开启）
@@ -124,16 +96,11 @@ struct ImmersiveView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("音视频翻译")
                         .font(.headline)
-                    Text("采集视频、播客、直播的声音并实时翻译")
+                    Text("只采集声音，不采集画面")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-
-            Text("开启后在系统共享面板选择内容来源，App 只采集声音、不采集画面。正在播放的外语会实时转写并翻译成中文，以浮窗悬浮显示，可拖动、双指缩放；不播报、不打断原声。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             if immersive.isBusy {
                 runningControl
@@ -200,7 +167,7 @@ struct ImmersiveView: View {
                     Text("开始音视频翻译")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.white)
-                    Text("将在系统面板选择要翻译的内容来源。App 只采集声音、不采集画面，正在播放的外语会实时转写并翻译成中文，以浮窗悬浮显示。开始后切到视频、播客或直播即可。")
+                    Text("将在系统面板选择内容来源，只采集声音、不采集画面，实时翻译成中文并悬浮显示。")
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.72))
                         .multilineTextAlignment(.center)
@@ -403,57 +370,5 @@ struct PipDiagnosticsSheet: View {
                 }
             }
         }
-    }
-}
-
-/// 浮窗效果预览（与画中画实际渲染一致的配色与层级）。
-struct PipPreview: View {
-    let appearance: PipAppearance
-    let source: String
-    let translation: String
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if appearance.showSource {
-                Text(source)
-                    .font(.system(size: sourceSize))
-                    .foregroundStyle(secondaryColor)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-            }
-            Text(translation)
-                .font(.system(size: translationSize, weight: .semibold))
-                .foregroundStyle(primaryColor)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 18)
-        .frame(maxWidth: .infinity)
-        .background(backgroundColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private var backgroundColor: Color {
-        appearance.theme == .dark ? Color.black.opacity(0.85) : Color.white.opacity(0.95)
-    }
-
-    private var primaryColor: Color {
-        appearance.theme == .dark ? .white : Color(white: 0.08)
-    }
-
-    private var secondaryColor: Color {
-        appearance.theme == .dark ? Color.white.opacity(0.62) : Color(white: 0.25).opacity(0.85)
-    }
-
-    private var translationSize: CGFloat {
-        switch appearance.fontSize {
-        case .small: return 17
-        case .medium: return 20
-        case .large: return 23
-        }
-    }
-
-    private var sourceSize: CGFloat {
-        translationSize * 0.58
     }
 }

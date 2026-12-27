@@ -236,10 +236,13 @@ final class SubtitlePipRenderer {
     ) -> [Block] {
         guard !items.isEmpty else { return [] }
         let newestIndex = items.count - 1
+        /// 浮窗同屏最多显示 5 句（最新 1 句 + 历史最多 4 句），避免历史句太多显得拥挤。
+        let maxTotalLines = 5
         var blocksNewestFirst: [Block] = []
         var usedHeight: CGFloat = 0
 
         for index in stride(from: newestIndex, through: 0, by: -1) {
+            guard blocksNewestFirst.count < maxTotalLines else { break }
             let item = items[index]
             let isNewest = index == newestIndex
             let distance = newestIndex - index

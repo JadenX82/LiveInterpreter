@@ -152,21 +152,25 @@ struct RootView: View {
         }
     }
 
-    // MARK: - 使用提示
+    // MARK: - 功能介绍
 
     private var tipCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("如何开始", systemImage: "lightbulb.fill")
+        HStack(spacing: 8) {
+            Text("功能介绍")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.teal)
-            Text("戴耳机点「同传」，在系统面板选「整个屏幕」，切到想听的 App，译文会念进耳朵并压低原声；「沉浸式翻译」则只采集视频、播客、直播的声音，把双语字幕悬浮到其他 App 之上，不播报。")
+                .foregroundStyle(Palette.blue)
+            Text("实时翻译播客、生肉视频、直播内容")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .cardSurface()
+        .background(
+            Palette.blue.opacity(0.10),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
     }
 }
 
