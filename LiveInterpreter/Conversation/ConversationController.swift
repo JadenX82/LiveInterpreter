@@ -274,8 +274,9 @@ final class ConversationController: ObservableObject {
     /// 从下拉菜单选择「我的语言」：选中文即正向（外语 → 中文）；选外语即反向（中文 → 该外语，对方说中文）。
     func selectMyLanguage(_ choice: LanguageChoice) {
         guard !isBusy else { return }
-        if let foreign = choice.sourceLanguage {
-            foreignLanguage = foreign
+        if let foreign = choice.sourceLanguage,
+           let conversationForeign = ConversationLanguage(rawValue: foreign.rawValue) {
+            foreignLanguage = conversationForeign
             direction = .chineseToForeign
         } else {
             direction = .foreignToChinese
@@ -285,8 +286,9 @@ final class ConversationController: ObservableObject {
     /// 从下拉菜单选择「对方语言」：选外语即正向；选中文即反向。
     func selectOtherLanguage(_ choice: LanguageChoice) {
         guard !isBusy else { return }
-        if let foreign = choice.sourceLanguage {
-            foreignLanguage = foreign
+        if let foreign = choice.sourceLanguage,
+           let conversationForeign = ConversationLanguage(rawValue: foreign.rawValue) {
+            foreignLanguage = conversationForeign
             direction = .foreignToChinese
         } else {
             direction = .chineseToForeign
