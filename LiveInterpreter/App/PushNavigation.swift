@@ -19,11 +19,11 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
     @State private var isDraggingBack = false
 
     private static var pushAnimation: Animation {
-        .timingCurve(0.25, 0.46, 0.45, 0.98, duration: 0.35)
+        .timingCurve(0.25, 0.46, 0.45, 1, duration: 0.35)
     }
 
     private static var popAnimation: Animation {
-        .timingCurve(0.25, 0.46, 0.45, 0.98, duration: 0.40)
+        .timingCurve(0.25, 0.46, 0.45, 1, duration: 0.35)
     }
 
     /// 左边缘手势的起始判定宽度（pt）。
