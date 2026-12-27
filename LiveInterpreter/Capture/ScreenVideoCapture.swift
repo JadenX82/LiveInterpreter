@@ -9,6 +9,8 @@ import ScreenCaptureKit
 final class ScreenVideoCapture: NSObject {
     /// 每收到一帧屏幕画面回调一次（CVPixelBuffer），回调发生在内部串行队列上。
     var onFrame: ((CVPixelBuffer) -> Void)?
+    /// 开始采集后收到第一帧画面时回调一次（用于诊断「采集开始了但没出帧」）。
+    var onFirstFrame: (() -> Void)?
     /// 系统性采集真正开始（用户已在系统面板确认）。
     var onStarted: (() -> Void)?
     /// 采集停止或失败；用户取消面板时为 nil。
@@ -173,6 +175,7 @@ extension ScreenVideoCapture: SCStreamOutput {
         if !didReceiveFrame {
             didReceiveFrame = true
             recoveryAttempts = 0
+            onFirstFrame?()
         }
         onFrame?(pixelBuffer)
     }

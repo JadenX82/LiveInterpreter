@@ -31,6 +31,9 @@ final class ScreenContentController: NSObject, ObservableObject {
 
     private let capture = ScreenVideoCapture()
     private let ocrProcessor = ScreenOCRProcessor()
+    /// 后台静音保活：切到其他 App 后让进程不被系统挂起，
+    /// 否则 ScreenCaptureKit 停帧、OCR/翻译停止，浮窗会一直停在最后一帧。
+    private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers])
     private var translator: TranslationEngine?
     private var currentTranslation = ""
     private var translationTask: Task<Void, Never>?
@@ -71,10 +74,16 @@ final class ScreenContentController: NSObject, ObservableObject {
         guard !isBusy else { return }
         self.sourceLanguage = sourceLanguage
         ocrProcessor.setLanguages(Self.visionLanguages(for: sourceLanguage))
+        ocrProcessor.reset()
         status = .preparing
         errorMessage = nil
         liveSource = ""
         currentTranslation = ""
+
+        // cleanup() 会摘掉 onFrame，每次开启都要重新挂上（否则第二次开启不再触发 OCR）。
+        capture.onFrame = { [weak self] pixelBuffer in
+            self?.ocrProcessor.process(pixelBuffer)
+        }
 
         pip.onDidStart = { [weak self] in
             Task { @MainActor [weak self] in
@@ -117,10 +126,13 @@ final class ScreenContentController: NSObject, ObservableObject {
 
     /// 画中画启动成功后：校验翻译语言包 → 建翻译引擎 → 弹系统共享面板选屏幕。
     private func prepareAndPresent() async {
+        pip.log("准备屏幕内容翻译：\(sourceLanguage.pairTitle)")
         do {
             try await ensureTranslationAvailable(for: sourceLanguage)
             translator = TranslationEngine(source: sourceLanguage)
+            pip.log("翻译引擎就绪")
         } catch {
+            pip.log("翻译语言包检查失败：\(error.localizedDescription)")
             errorMessage = error.localizedDescription
             status = .failed(error.localizedDescription)
             await cleanup()
@@ -132,6 +144,12 @@ final class ScreenContentController: NSObject, ObservableObject {
                 guard let self else { return }
                 guard self.status == .preparing else { return }
                 self.status = .running
+                self.pip.log("屏幕采集已开始（拉起系统共享）")
+            }
+        }
+        capture.onFirstFrame = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.pip.log("收到屏幕首帧画面")
             }
         }
         capture.onStopped = { [weak self] error in
@@ -140,6 +158,10 @@ final class ScreenContentController: NSObject, ObservableObject {
             }
         }
 
+        // 关键：开启静音保活循环播放。用户选了屏幕共享后会切到其他 App 看内容，
+        // App 进后台若无音频在播就会被系统挂起 → 停帧、OCR/翻译停止、浮窗定格。
+        keepAlive.start()
+        pip.log("静音保活已启动（后台保持采集与翻译运行）")
         capture.presentPicker()
     }
 
@@ -151,6 +173,7 @@ final class ScreenContentController: NSObject, ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != liveSource else { return }
 
+        pip.log("OCR 识别到屏幕文字：\(Self.preview(trimmed))")
         liveSource = trimmed
         // 原文立即进浮窗，译文保持上一句，体现“跟手”。
         pip.update(source: trimmed, translation: currentTranslation)
@@ -168,10 +191,18 @@ final class ScreenContentController: NSObject, ObservableObject {
             let translation = try await translator.translate(text)
             guard !translation.isEmpty, status == .running else { return }
             currentTranslation = translation
+            pip.log("翻译完成：\(Self.preview(translation))")
             pip.update(source: liveSource, translation: translation)
         } catch {
+            pip.log("翻译失败：\(error.localizedDescription)")
             errorMessage = "翻译失败：\(error.localizedDescription)"
         }
+    }
+
+    /// 诊断日志里预览长文本：换行压成「 / 」，截断到 40 字，避免日志面板刷屏。
+    private static func preview(_ text: String, limit: Int = 40) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " / ")
+        return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -199,8 +230,10 @@ final class ScreenContentController: NSObject, ObservableObject {
         translationTask = nil
         capture.onFrame = nil
         capture.onStarted = nil
+        capture.onFirstFrame = nil
         capture.onStopped = nil
         await capture.stop()
+        keepAlive.stop()
         translator = nil
         liveSource = ""
         currentTranslation = ""
@@ -240,10 +273,15 @@ final class ScreenOCRProcessor {
     /// OCR 节流间隔：屏幕帧率再高也没必要每帧识别。
     private let ocrInterval: TimeInterval = 0.8
     private let lock = NSLock()
+    /// Vision 识别放独立队列执行：`.accurate` 识别一帧可能要几百毫秒到一秒，
+    /// 直接跑在 SCStream 的帧回调队列上会把采集堵死。识别期间新帧直接丢弃，只取下一帧最新画面。
+    private let ocrQueue = DispatchQueue(label: "com.example.liveinterpreter.screenocr", qos: .userInitiated)
 
     private var lastOCRAt = Date.distantPast
     private var recognitionLanguages: [String] = ["en-US"]
     private var lastSentText = ""
+    /// 当前是否有一轮识别在跑（同一时刻只跑一轮，避免识别任务堆积）。
+    private var isRecognizing = false
 
     var onText: ((String) -> Void)?
 
@@ -259,19 +297,26 @@ final class ScreenOCRProcessor {
         lock.unlock()
     }
 
-    /// 处理一帧屏幕画面：节流后交给 Vision OCR（同步执行）。
+    /// 处理一帧屏幕画面：节流后交给 Vision OCR。
     func process(_ pixelBuffer: CVPixelBuffer) {
         let now = Date()
         lock.lock()
-        guard now.timeIntervalSince(lastOCRAt) >= ocrInterval else {
+        guard !isRecognizing, now.timeIntervalSince(lastOCRAt) >= ocrInterval else {
             lock.unlock()
             return
         }
         lastOCRAt = now
+        isRecognizing = true
         let languages = recognitionLanguages
         lock.unlock()
 
-        recognize(pixelBuffer, languages: languages)
+        ocrQueue.async { [weak self] in
+            guard let self else { return }
+            self.recognize(pixelBuffer, languages: languages)
+            self.lock.lock()
+            self.isRecognizing = false
+            self.lock.unlock()
+        }
     }
 
     private func recognize(_ pixelBuffer: CVPixelBuffer, languages: [String]) {
@@ -300,6 +345,11 @@ final class ScreenOCRProcessor {
                 guard let candidate = obs.topCandidates(1).first,
                       !candidate.string.isEmpty
                 else { return nil }
+                // 过滤纯符号行（状态栏信号格、电量图标常被识别成「!!!!」之类的噪声）。
+                let meaningful = candidate.string.unicodeScalars.contains {
+                    CharacterSet.alphanumerics.contains($0)
+                }
+                guard meaningful else { return nil }
                 return (candidate.string, obs.boundingBox.midY)
             }
             .sorted { $0.1 > $1.1 }

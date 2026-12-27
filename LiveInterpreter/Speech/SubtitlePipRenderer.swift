@@ -340,9 +340,9 @@ final class SubtitlePipRenderer {
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
 
-        // CGContext 原点在左下，UIKit 图片原点在左上，做一次翻转。
-        context.translateBy(x: 0, y: size.height)
-        context.scaleBy(x: 1, y: -1)
+        // CGBitmapContext（y 向上）直接画 CGImage 即为正立：图像顶部落在内存高行，
+        // 而 CVPixelBuffer 第 0 行就是顶部行，显示出来方向正确。
+        // 之前额外做了 translate + scale(1, -1) 翻转，导致浮窗里文字整体上下颠倒。
         context.draw(cgImage, in: CGRect(origin: .zero, size: size))
         return pixelBuffer
     }

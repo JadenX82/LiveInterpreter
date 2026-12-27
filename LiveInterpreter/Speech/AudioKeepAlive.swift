@@ -13,6 +13,12 @@ import Foundation
 /// 静音数据音量为零、且会话使用 `.mixWithOthers`，不会盖过正在播放的原声。
 final class AudioKeepAlive {
     private var player: AVAudioPlayer?
+    /// 会话选项：同传默认 duckOthers（播报时压低原声）；屏幕翻译只混音、不压低其他 App 的声音。
+    private let categoryOptions: AVAudioSession.CategoryOptions
+
+    init(categoryOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .duckOthers]) {
+        self.categoryOptions = categoryOptions
+    }
 
     var isRunning: Bool { player != nil }
 
@@ -22,7 +28,7 @@ final class AudioKeepAlive {
 
         // 与播报共用同一套会话配置，避免 category 来回切换导致路由抖动。
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+        try? session.setCategory(.playback, mode: .spokenAudio, options: categoryOptions)
         try? session.setActive(true)
 
         guard let p = try? AVAudioPlayer(
