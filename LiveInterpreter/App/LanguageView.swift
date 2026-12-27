@@ -69,7 +69,7 @@ struct LanguageView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: { language in
-                Text("将删除「\(language.pairTitle(direction: interpreter.direction))」语言包，删除后需要重新下载才能离线翻译。")
+                Text("将删除「\(language.pairTitle(direction: interpreter.direction))」语言包；删除后在本页显示为未下载，需要时可重新下载。")
             }
             .task {
                 await refreshPackStates()
@@ -184,7 +184,7 @@ struct LanguageView: View {
         } footer: {
             Text(interpreter.isBusy
                  ? "同传进行中，暂停或结束后才能准备或删除语言包。"
-                 : "翻译全部在本机完成；语言包只需下载一次，之后离线可用。已下载的语言包可随时删除，删除后需要重新下载。首次识别某语言时，系统还会自动下载对应的语音模型。")
+                 : "翻译全部在本机完成；语言包是系统本机翻译模型，下载后可离线使用。已下载的语言包可随时删除，删除后需要时可重新下载。首次识别某语言时，系统还会自动下载对应的语音模型。")
         }
     }
 
@@ -197,7 +197,7 @@ struct LanguageView: View {
         case .available:
             return "尚未下载"
         case .removed:
-            return "已删除，重新下载后可离线翻译"
+            return "已删除，可重新下载"
         case .unsupported:
             return "当前系统不支持"
         }
