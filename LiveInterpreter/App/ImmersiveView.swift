@@ -23,6 +23,7 @@ struct ImmersiveView: View {
                         errorBanner(error)
                     }
                     featureModuleCard
+                    screenModuleCard
                     appearanceCard
                     diagnosticsButton
                 }
@@ -116,6 +117,44 @@ struct ImmersiveView: View {
                 }
                 .buttonStyle(PrimaryActionButtonStyle(colors: [Palette.indigo, Palette.purple]))
             }
+        }
+        .padding(16)
+        .cardSurface()
+    }
+
+    // MARK: - 屏幕内容翻译模块（占位：样式与音视频翻译一致，暂不提供交互）
+
+    private var screenModuleCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Palette.purple.opacity(0.14))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "text.viewfinder")
+                        .font(.headline)
+                        .foregroundStyle(Palette.purple)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("屏幕内容翻译")
+                        .font(.headline)
+                    Text("识别屏幕文字，翻译后悬浮显示")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "hourglass")
+                Text("即将上线")
+            }
+            .font(.headline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 15)
+            .background(Color.secondary.opacity(0.10), in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("屏幕内容翻译，即将上线")
         }
         .padding(16)
         .cardSurface()
