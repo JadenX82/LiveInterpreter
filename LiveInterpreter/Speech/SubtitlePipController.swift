@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Combine
+import ObjectiveC
 import UIKit
 
 /// 沉浸式翻译浮窗：用画中画（PiP）把「原文 + 译文」悬浮在其他 App 之上。
@@ -73,8 +74,6 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var willStartNotified = false
     /// 启动画中画前 window 上已有的直接子视图，用于识别系统随后插入的占位层。
     private var preStartWindowSubviews: Set<ObjectIdentifier> = []
-    /// 启动画中画前 App 已有窗口集合，用于识别系统新建的画中画窗口。
-    private var preStartWindowIDs: Set<ObjectIdentifier> = []
 
     private var displayLayer: AVSampleBufferDisplayLayer {
         sourceView.sampleBufferDisplayLayer
@@ -101,12 +100,6 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
         lastErrorMessage = nil
         willStartNotified = false
-        preStartWindowIDs = Set(
-            UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap { $0.windows }
-                .map(ObjectIdentifier.init)
-        )
 
         // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
@@ -134,8 +127,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
         )
         let controller = AVPictureInPictureController(contentSource: contentSource)
         controller.delegate = self
-        applyMinimalControls(to: controller)
-        log("已启用 requiresLinearPlayback=true（本次不隐藏系统控件，避免点击浮窗误退出；控件结构诊断中）")
+        // 只在控制器创建时配置一次：与 Agora 商用 SDK 的 AgoraPIPController 做法一致。
+        // 不要再在 willStart / didStart 里重复设置——系统已建好浮窗 UI 后再改 controlsStyle，
+        // 会把关闭按钮一起隐藏，点击浮窗被系统当成「返回 App」而直接退出画中画。
+        configureControlsOnce(for: controller)
         pipController = controller
 
         // 先喂一帧，避免启动瞬间黑屏。
@@ -431,65 +426,42 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.removeFromSuperview()
     }
 
-    /// 限制浮窗播放行为。
-    /// 注意：不要再用私有 KVC `controlsStyle` 去隐藏系统控件——在 iOS 26 上设为 1 或 2 都会
-    /// 连「关闭」按钮一起隐藏，点击浮窗任意位置被系统当成「返回 App」，画中画立刻停止。
-    /// 这里只保留公开 API `requiresLinearPlayback = true`（禁止跳转/拖动进度），
-    /// 系统控件隐藏改由后续基于 PiP 窗口视图层级的定向处理完成。
-    private func applyMinimalControls(to controller: AVPictureInPictureController) {
+    /// 隐藏浮窗上无用的系统播放控件（快进/快退 10 秒、播放/暂停、直播角标、进度条），保留关闭/恢复按钮。
+    /// - `requiresLinearPlayback = true`：公开 API，禁止跳转/拖动进度；
+    /// - `controlsStyle = 1`：私有 KVC，隐藏播放控制与进度条（0=全部显示，1=隐藏播放控件，2=全部隐藏）。
+    ///   关键：只在控制器创建时设置一次（与 Agora `AgoraPIPController setup:` 完全一致）。
+    ///   iOS 26 上若在 willStart/didStart 之后再设置一次，会把关闭按钮一并隐藏，点击浮窗即触发
+    ///   restoreUserInterfaceForPictureInPictureStop 并停止画中画——这就是之前「点一下浮窗就退出」的原因。
+    ///   运行时先确认实例存在 `_controlsStyle` 变量再写，未来系统移除该属性时安全跳过。
+    private func configureControlsOnce(for controller: AVPictureInPictureController) {
         controller.requiresLinearPlayback = true
+        guard Self.supportsControlsStyle(on: controller) else {
+            log("控件样式：系统未提供 controlsStyle，仅启用 requiresLinearPlayback=true")
+            return
+        }
+        controller.setValue(NSNumber(value: 1), forKey: "controlsStyle")
+        if let applied = controller.value(forKey: "controlsStyle") as? NSNumber {
+            log("控件样式：已一次性设置 controlsStyle=1（回读=\(applied.intValue)）+ requiresLinearPlayback=true")
+        } else {
+            log("控件样式：已一次性设置 controlsStyle=1 + requiresLinearPlayback=true")
+        }
     }
 
-    /// 诊断：记录启动前后窗口列表与画中画窗口内的控件视图层级，用于精准定位需要隐藏的控件。
-    private func dumpWindowHierarchy(reason: String) {
+    private static func supportsControlsStyle(on controller: AVPictureInPictureController) -> Bool {
+        var current: AnyClass? = type(of: controller)
+        while let cls = current {
+            if class_getInstanceVariable(cls, "_controlsStyle") != nil { return true }
+            current = class_getSuperclass(cls)
+        }
+        return false
+    }
+
+    /// 诊断：记录启动后的 App 窗口数量（PiP 浮窗属于系统进程，不在 App 窗口树内，仅作日志留痕）。
+    private func logWindowSummary(reason: String) {
         let all = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
-        log("窗口诊断[\(reason)] 窗口总数=\(all.count)")
-        for window in all {
-            let isNew = !preStartWindowIDs.contains(ObjectIdentifier(window))
-            let tag = isNew ? "新窗口" : "既有窗口"
-            log("  [\(tag)] \(type(of: window)) level=\(window.windowLevel.rawValue) hidden=\(window.isHidden) alpha=\(String(format: "%.2f", window.alpha)) frame=\(Self.format(window.frame))")
-        }
-        var lines: [String] = []
-        for window in all where !preStartWindowIDs.contains(ObjectIdentifier(window)) {
-            collectNodes(in: window, depth: 0, lines: &lines)
-        }
-        if lines.isEmpty {
-            if let key = Self.keyWindow { collectNodes(in: key, depth: 0, lines: &lines) }
-        }
-        for line in lines.prefix(70) { log("    \(line)") }
-    }
-
-    private func collectNodes(in view: UIView, depth: Int, lines: inout [String]) {
-        guard depth <= 7, lines.count < 70 else { return }
-        let cls = String(describing: type(of: view))
-        let label = view.accessibilityLabel ?? ""
-        let important = depth <= 2
-            || view is UIControl
-            || view is UILabel
-            || view is UIImageView
-            || !label.isEmpty
-            || cls.contains("Button")
-            || cls.contains("Control")
-            || cls.contains("Playback")
-            || cls.contains("Progress")
-            || cls.contains("Slider")
-            || cls.contains("Live")
-        if important {
-            let indent = String(repeating: "  ", count: depth)
-            let hidden = view.isHidden ? " hidden" : ""
-            lines.append("\(indent)[d\(depth)] \(cls) frame=\(Self.format(view.frame))\(hidden) a=\(String(format: "%.2f", view.alpha)) label=\(label)")
-        }
-        if depth < 7, !(view is UIControl) {
-            for sub in view.subviews {
-                collectNodes(in: sub, depth: depth + 1, lines: &lines)
-            }
-        }
-    }
-
-    private static func format(_ rect: CGRect) -> String {
-        "(\(Int(rect.origin.x)),\(Int(rect.origin.y)),\(Int(rect.width)),\(Int(rect.height)))"
+        log("窗口摘要[\(reason)] App 窗口总数=\(all.count)")
     }
 
     private static var keyWindow: UIWindow? {
@@ -540,8 +512,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         willStartNotified = true
         log("willStartPictureInPicture：系统已受理启动")
-        // 系统创建浮窗 UI 时可能重置控件样式，这里再应用一次，确保不出现快进/快退、播放/暂停、直播角标和进度条。
-        applyMinimalControls(to: controller)
+        // 注意：这里不要再设置 controlsStyle（只在创建控制器时设置一次），否则 iOS 26 会把关闭按钮一起隐藏。
         // 占位文案在 willStart 阶段就会叠加在源视图上：立即清理并短轮询，
         // 避免底部 16:9 起飞区域先闪出「此视频正以画中画播放」。
         schedulePlaceholderCleanup(delays: [0, 0.08, 0.2, 0.4])
@@ -549,17 +520,14 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         log("didStartPictureInPicture：画中画已启动")
-        applyMinimalControls(to: controller)
         lastErrorMessage = nil
         isActive = true
         refresh()
         concealSourceViewAfterStart()
-        // 诊断：启动后窗口列表与画中画窗口内的控件层级（供定位需要隐藏的播放控件）。
-        for delay in [0.6, 1.6] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.pipController != nil else { return }
-                self.dumpWindowHierarchy(reason: "didStart+\(delay)s")
-            }
+        // 诊断：启动后确认 App 侧窗口数量（PiP 浮窗由系统进程承载，不在 App 窗口树内）。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.pipController != nil else { return }
+            self.logWindowSummary(reason: "didStart+0.8s")
         }
         onDidStart?()
     }
@@ -593,7 +561,16 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        log("restoreUserInterfaceForPictureInPictureStop：用户点浮窗的「返回 App」")
+        log("restoreUserInterfaceForPictureInPictureStop：收到返回 App 请求（applicationState=\(UIApplication.shared.applicationState.rawValue)）")
+        // 兜底：画中画浮窗悬浮在本 App 页面上方时 App 仍在前台（PiP 是系统浮层，不会切走 App）。
+        // 若系统在控件被精简后把「点一下浮窗」误判成返回 App，这里拒绝还原，保持浮窗不退出；
+        // 用户可用页内「停止」按钮停止，或把浮窗拖到屏幕底部关闭。
+        // 只有 App 确实在后台（用户正在其他 App 里，主动点浮窗的「返回 App」）才允许还原。
+        if UIApplication.shared.applicationState != .background {
+            log("restore 请求：App 不在后台，拒绝还原并保持浮窗（避免点击浮窗误退出）")
+            completionHandler(false)
+            return
+        }
         // 用户点 PiP 的「返回 App」：把 displayLayer 重新挂回 key window（此时恢复可见，便于缩回动画）。
         attachSourceView(preStartAlpha: 1)
         completionHandler(true)
