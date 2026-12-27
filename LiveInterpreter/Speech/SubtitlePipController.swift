@@ -46,9 +46,23 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var pipController: AVPictureInPictureController?
     private let renderer = SubtitlePipRenderer()
 
-    private var currentSource = ""
-    private var currentTranslation = ""
-    private var renderSize = CGSize(width: 480, height: 270)
+    /// 已翻译完成的句子（旧 → 新），浮窗逐句向上滚动显示。
+    private var history: [PipSubtitleLine] = []
+    /// 正在识别（未定稿）的原文，显示在字幕列表最底部。
+    private var liveSource = ""
+    /// 系统给出的浮窗显示尺寸（didTransitionToRenderSize）。实际渲染按 renderScale 超采样，
+    /// 否则 380×211 之类的低分辨率帧被放大显示，文字会明显发虚。
+    private var displaySize = CGSize(width: 320, height: 180)
+    private let renderScale: CGFloat = 3
+    private static let maxHistoryLines = 6
+    /// didTransitionToRenderSize 连续回调时合并成一次重绘。
+    private var pendingSizeRefresh: DispatchWorkItem?
+    /// 实时原文更新很快（转写会不断吐出片段），合并节流避免频繁渲染高分辨率整帧。
+    private var lastLiveRenderAt = Date.distantPast
+    private var pendingLiveRefresh: DispatchWorkItem?
+    private var renderSize: CGSize {
+        CGSize(width: displaySize.width * renderScale, height: displaySize.height * renderScale)
+    }
     private var frameIndex: Int64 = 0
     private var isPaused = false
     /// 本次启动是否已收到 willStart 回调（看门狗据此判断系统是否真的受理了启动请求）。
@@ -135,18 +149,66 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 停止画中画浮窗。
     func stop() {
         log("stop() 调用")
+        pendingSizeRefresh?.cancel()
+        pendingSizeRefresh = nil
+        pendingLiveRefresh?.cancel()
+        pendingLiveRefresh = nil
         pipController?.stopPictureInPicture()
         pipController = nil
         cleanupSourceView()
         isActive = false
         displayLayer.flush()
+        resetSubtitles()
     }
 
-    /// 更新当前字幕；浮窗已开启时立即重绘。
-    func update(source: String, translation: String) {
-        currentSource = source
-        currentTranslation = translation
+    /// 更新正在识别的实时原文（未定稿），显示在字幕列表最底部；不写入历史。
+    func updateLiveSource(_ text: String) {
+        liveSource = text
+        guard isActive else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastLiveRenderAt) >= 0.12 {
+            lastLiveRenderAt = now
+            refresh()
+            return
+        }
+        guard pendingLiveRefresh == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingLiveRefresh = nil
+            self.lastLiveRenderAt = Date()
+            self.refresh()
+        }
+        pendingLiveRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    /// 追加一句已翻译完成的字幕：旧句自动向上滚动，最新一句在底部、字号最大。
+    func appendSentence(source: String, translation: String) {
+        let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let translation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty || !translation.isEmpty else { return }
+
+        if let last = history.last, last.source == source {
+            history[history.count - 1] = PipSubtitleLine(source: source, translation: translation)
+        } else {
+            history.append(PipSubtitleLine(source: source, translation: translation))
+        }
+        if history.count > Self.maxHistoryLines {
+            history.removeFirst(history.count - Self.maxHistoryLines)
+        }
+        // 新一句已完成，清掉进行中的原文行，避免与刚追加的句子重复。
+        liveSource = ""
+        pendingLiveRefresh?.cancel()
+        pendingLiveRefresh = nil
         if isActive { refresh() }
+    }
+
+    /// 清空字幕历史（重新开启 / 停止时调用）。
+    func resetSubtitles() {
+        history.removeAll()
+        liveSource = ""
+        pendingLiveRefresh?.cancel()
+        pendingLiveRefresh = nil
     }
 
     // MARK: - 私有
@@ -156,8 +218,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         frameIndex += 1
         let pts = CMTime(value: frameIndex, timescale: 30)
         guard let sampleBuffer = renderer.makeFrame(
-            source: currentSource,
-            translation: currentTranslation,
+            lines: history,
+            liveSource: liveSource,
             appearance: appearance,
             size: renderSize,
             pts: pts
@@ -356,8 +418,15 @@ extension SubtitlePipController: AVPictureInPictureSampleBufferPlaybackDelegate 
         let size = CGSize(width: Int(newRenderSize.width), height: Int(newRenderSize.height))
         log("didTransitionToRenderSize：\(size)")
         guard size.width > 0, size.height > 0 else { return }
-        self.renderSize = size
-        refresh()
+        displaySize = size
+        // 系统会连续回调多次尺寸变化，合并成一次高分辨率重绘，避免每帧都渲染 3 倍图。
+        pendingSizeRefresh?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.pendingSizeRefresh = nil
+            self?.refresh()
+        }
+        pendingSizeRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
     /// 用户点快进 / 快退：字幕流不支持跳转，直接完成。

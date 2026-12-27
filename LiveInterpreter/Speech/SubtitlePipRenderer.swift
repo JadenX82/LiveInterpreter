@@ -34,12 +34,13 @@ enum PipFontSize: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 译文相对浮窗高度的比例。
+    /// 最新一句译文相对浮窗高度的比例（历史句按 0.78 倍缩小，逐句向上滚动）。
+    /// 相比之前调小，保证浮窗里能同时容纳多句、而不是一句就占满。
     var translationScale: CGFloat {
         switch self {
-        case .small: return 0.105
-        case .medium: return 0.13
-        case .large: return 0.155
+        case .small: return 0.074
+        case .medium: return 0.090
+        case .large: return 0.110
         }
     }
 }
@@ -51,7 +52,13 @@ struct PipAppearance: Equatable {
     var fontSize: PipFontSize = .medium
 }
 
-/// 把「原文 + 译文」渲染成画中画视频帧（CMSampleBuffer）。
+/// 浮窗里的一句字幕（原文 + 译文）。
+struct PipSubtitleLine: Equatable {
+    var source: String
+    var translation: String
+}
+
+/// 把字幕行列表渲染成画中画视频帧（CMSampleBuffer）。
 /// 绘制用 UIKit 的离屏渲染，线程安全，可在任意队列调用。
 final class SubtitlePipRenderer {
 
@@ -64,22 +71,37 @@ final class SubtitlePipRenderer {
         let accent: UIColor
     }
 
+    /// 排版后的一个字幕块（原文在上、译文在下）。
+    private struct Block {
+        var source: String
+        var translation: String
+        var sourceAttrs: [NSAttributedString.Key: Any]
+        var translationAttrs: [NSAttributedString.Key: Any]
+        var sourceHeight: CGFloat
+        var translationHeight: CGFloat
+        var gap: CGFloat
+        var spacing: CGFloat
+        var height: CGFloat
+        var showSource: Bool
+        var showTranslation: Bool
+    }
+
     /// 生成一帧字幕画面。
     /// - Parameters:
-    ///   - source: 原文（音源转写出的外文），`appearance.showSource` 为 false 时忽略。
-    ///   - translation: 译文（中文），浮窗主信息。
+    ///   - lines: 已翻译完成的句子，按「旧 → 新」排列；最底部最新一句字号最大，旧句依次缩小、变淡、向上滚动。
+    ///   - liveSource: 正在识别（未定稿）的原文，显示在列表最底部。
     ///   - appearance: 主题 / 字号 / 是否显示原文。
-    ///   - size: 浮窗渲染尺寸（由系统 PiP 决定，缩放时变化）。
+    ///   - size: 渲染像素尺寸（已是显示尺寸的若干倍，缩小显示后依然清晰）。
     ///   - pts: 该帧的展示时间戳，需单调递增。
     func makeFrame(
-        source: String,
-        translation: String,
+        lines: [PipSubtitleLine],
+        liveSource: String,
         appearance: PipAppearance,
         size: CGSize,
         pts: CMTime
     ) -> CMSampleBuffer? {
         guard size.width > 0, size.height > 0 else { return nil }
-        guard let image = renderImage(source: source, translation: translation, appearance: appearance, size: size),
+        guard let image = renderImage(lines: lines, liveSource: liveSource, appearance: appearance, size: size),
               let pixelBuffer = makePixelBuffer(from: image, size: size)
         else { return nil }
         return makeSampleBuffer(from: pixelBuffer, pts: pts)
@@ -88,8 +110,8 @@ final class SubtitlePipRenderer {
     // MARK: - 绘制
 
     private func renderImage(
-        source: String,
-        translation: String,
+        lines: [PipSubtitleLine],
+        liveSource: String,
         appearance: PipAppearance,
         size: CGSize
     ) -> UIImage? {
@@ -126,7 +148,7 @@ final class SubtitlePipRenderer {
             let headerY = max(8, size.height * 0.052)
             let dotRadius = max(2.2, size.height * 0.013)
 
-            // 顶部状态条：左侧圆点 +「实时翻译」，右侧状态文字。
+            // 顶部状态条：只保留左侧圆点 +「实时翻译」，右上角不再显示状态文字。
             let dotRect = CGRect(
                 x: inset,
                 y: headerY + (headerFontSize - dotRadius * 2) / 2,
@@ -145,17 +167,6 @@ final class SubtitlePipRenderer {
                 withAttributes: headerAttrs
             )
 
-            let trimmedTranslation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
-            let hasContent = !trimmedTranslation.isEmpty || !trimmedSource.isEmpty
-
-            let statusText = (hasContent ? "实时" : "聆听中") as NSString
-            let statusSize = statusText.size(withAttributes: headerAttrs)
-            statusText.draw(
-                at: CGPoint(x: rect.maxX - inset - statusSize.width, y: headerY),
-                withAttributes: headerAttrs
-            )
-
             // 内容区域：去掉顶部状态条与左右/底部安全边距。
             let contentTop = headerY + headerFontSize + max(6, size.height * 0.038)
             let contentRect = CGRect(
@@ -165,62 +176,160 @@ final class SubtitlePipRenderer {
                 height: size.height - contentTop - inset * 0.8
             )
 
+            // 组装要显示的条目：已完成句子（旧 → 新）+ 正在识别的原文。
+            var items = lines
+            let live = liveSource.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !live.isEmpty {
+                if items.last?.source == live {
+                    // 正在识别的原文与最后一句相同，不重复显示。
+                } else {
+                    items.append(PipSubtitleLine(source: live, translation: ""))
+                }
+            }
+            items = items.filter {
+                !$0.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !$0.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+
             // 空态：还没听到音频内容时的引导文案。
-            guard hasContent else {
+            guard !items.isEmpty else {
                 drawEmptyState(in: contentRect, colors: colors, size: size)
                 return
             }
 
-            let showSource = appearance.showSource && !trimmedSource.isEmpty
-            let maxTranslationLines = 3
-            let maxSourceLines = 2
-
-            var translationSize = max(14, size.height * appearance.fontSize.translationScale)
-            var sourceSize = max(10, translationSize * 0.52)
-            var spacing = max(4, sourceSize * 0.5)
-
-            var tAttrs = textAttributes(size: translationSize, weight: .semibold, color: colors.primaryText)
-            var sAttrs = textAttributes(size: sourceSize, weight: .regular, color: colors.secondaryText)
-            var tHeight = cappedHeight(trimmedTranslation, attrs: tAttrs, width: contentRect.width, maxLines: maxTranslationLines, fontSize: translationSize)
-            var sHeight = showSource
-                ? cappedHeight(trimmedSource, attrs: sAttrs, width: contentRect.width, maxLines: maxSourceLines, fontSize: sourceSize)
-                : 0
-
-            // 屏幕上的文字往往是一整页：内容放不下时逐步缩字号，尽量整段显示而不是一上来就截断。
-            var iterations = 0
-            while sHeight + (showSource ? spacing : 0) + tHeight > contentRect.height, iterations < 7 {
-                translationSize *= 0.88
-                sourceSize *= 0.88
-                spacing *= 0.88
-                tAttrs = textAttributes(size: translationSize, weight: .semibold, color: colors.primaryText)
-                sAttrs = textAttributes(size: sourceSize, weight: .regular, color: colors.secondaryText)
-                tHeight = cappedHeight(trimmedTranslation, attrs: tAttrs, width: contentRect.width, maxLines: maxTranslationLines, fontSize: translationSize)
-                sHeight = showSource
-                    ? cappedHeight(trimmedSource, attrs: sAttrs, width: contentRect.width, maxLines: maxSourceLines, fontSize: sourceSize)
-                    : 0
-                iterations += 1
+            // 基准字号：正常情况下取外观设置；若最新一句单独就放不下，逐步缩小直到放下。
+            var base = max(10, size.height * appearance.fontSize.translationScale)
+            var blocks: [Block] = []
+            for _ in 0..<5 {
+                blocks = layoutBlocks(
+                    items: items,
+                    base: base,
+                    appearance: appearance,
+                    colors: colors,
+                    width: contentRect.width,
+                    maxHeight: contentRect.height
+                )
+                if !blocks.isEmpty { break }
+                base *= 0.88
             }
+            guard !blocks.isEmpty else { return }
 
-            let totalHeight = tHeight + (showSource ? sHeight + spacing : 0)
+            let totalHeight = blocks.reduce(0) { $0 + $1.height }
+                + blocks.dropLast().reduce(0) { $0 + $1.spacing }
             var y = contentRect.minY + max(0, (contentRect.height - totalHeight) / 2)
 
-            if showSource {
-                (trimmedSource as NSString).draw(
-                    with: CGRect(x: contentRect.minX, y: y, width: contentRect.width, height: sHeight),
-                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                    attributes: sAttrs,
-                    context: nil
-                )
-                y += sHeight + spacing
+            for (index, block) in blocks.enumerated() {
+                if block.showSource {
+                    (block.source as NSString).draw(
+                        with: CGRect(x: contentRect.minX, y: y, width: contentRect.width, height: block.sourceHeight),
+                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                        attributes: block.sourceAttrs,
+                        context: nil
+                    )
+                    y += block.sourceHeight + block.gap
+                }
+                if block.showTranslation {
+                    (block.translation as NSString).draw(
+                        with: CGRect(x: contentRect.minX, y: y, width: contentRect.width, height: block.translationHeight),
+                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                        attributes: block.translationAttrs,
+                        context: nil
+                    )
+                    y += block.translationHeight
+                }
+                if index < blocks.count - 1 {
+                    y += block.spacing
+                }
+            }
+        }
+    }
+
+    // MARK: - 多句排版（逐句向上滚动）
+
+    /// 从最新一句往回排版：最新句用基准字号，旧句缩小并变淡；放不下更旧的句子就停止。
+    /// 返回「旧 → 新」（从上到下）的块列表。
+    private func layoutBlocks(
+        items: [PipSubtitleLine],
+        base: CGFloat,
+        appearance: PipAppearance,
+        colors: PipColors,
+        width: CGFloat,
+        maxHeight: CGFloat
+    ) -> [Block] {
+        guard !items.isEmpty else { return [] }
+        let newestIndex = items.count - 1
+        var blocksNewestFirst: [Block] = []
+        var usedHeight: CGFloat = 0
+
+        for index in stride(from: newestIndex, through: 0, by: -1) {
+            let item = items[index]
+            let isNewest = index == newestIndex
+            let distance = newestIndex - index
+
+            // 历史句依次缩小、变淡；最新句保持完整亮度。
+            let scale: CGFloat = isNewest ? 1.0 : 0.78
+            let alpha: CGFloat = isNewest ? 1.0 : max(0.40, 0.74 - 0.10 * CGFloat(max(0, distance - 1)))
+
+            let translationSize = base * scale
+            let sourceSize = translationSize * 0.56
+            let source = item.source.trimmingCharacters(in: .whitespacesAndNewlines)
+            let translation = item.translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            let showSource = appearance.showSource && !source.isEmpty
+            let showTranslation = !translation.isEmpty
+            guard showSource || showTranslation else { continue }
+
+            let translationAttrs = textAttributes(
+                size: translationSize,
+                weight: .semibold,
+                color: colors.primaryText.withAlphaComponent(alpha)
+            )
+            let sourceAttrs = textAttributes(
+                size: sourceSize,
+                weight: .regular,
+                color: colors.secondaryText.withAlphaComponent(alpha)
+            )
+
+            // 最新句可换两行，历史句压成一行，像字幕列表一样逐句堆叠。
+            let translationLines = isNewest ? 2 : 1
+            let sourceLines = 1
+            let translationHeight = showTranslation
+                ? cappedHeight(translation, attrs: translationAttrs, width: width, maxLines: translationLines, fontSize: translationSize)
+                : 0
+            let sourceHeight = showSource
+                ? cappedHeight(source, attrs: sourceAttrs, width: width, maxLines: sourceLines, fontSize: sourceSize)
+                : 0
+            let gap = (showSource && showTranslation) ? max(2, sourceSize * 0.36) : 0
+            let blockHeight = sourceHeight + translationHeight + gap
+            let spacing = isNewest ? max(6, base * 0.42) : max(4, base * 0.26)
+
+            // 最底部的最新一句必须能放下；更旧的句子放不下就丢弃。
+            let needed = blocksNewestFirst.isEmpty ? blockHeight : blockHeight + spacing
+            if usedHeight + needed > maxHeight {
+                if blocksNewestFirst.isEmpty {
+                    return []
+                }
+                break
             }
 
-            (trimmedTranslation as NSString).draw(
-                with: CGRect(x: contentRect.minX, y: y, width: contentRect.width, height: tHeight),
-                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                attributes: tAttrs,
-                context: nil
+            blocksNewestFirst.append(
+                Block(
+                    source: source,
+                    translation: translation,
+                    sourceAttrs: sourceAttrs,
+                    translationAttrs: translationAttrs,
+                    sourceHeight: sourceHeight,
+                    translationHeight: translationHeight,
+                    gap: gap,
+                    spacing: spacing,
+                    height: blockHeight,
+                    showSource: showSource,
+                    showTranslation: showTranslation
+                )
             )
+            usedHeight += needed
         }
+
+        return blocksNewestFirst.reversed()
     }
 
     /// 空态：还没听到音频内容时的占位引导。

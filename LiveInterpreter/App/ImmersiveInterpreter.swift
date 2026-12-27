@@ -37,11 +37,10 @@ final class ImmersiveInterpreter: ObservableObject {
     /// 画中画启动超时诊断任务。
     private var pipStartTimeoutTask: Task<Void, Never>?
 
-    /// 最近一次译文：volatile 原文刷新时译文保持不变，直到下一句定稿翻译完成。
+    /// 最近一次译文（仅用于日志/去重）。
     private var currentTranslation = ""
 
-    init() {
-        // 画中画启动失败时转发到本对象，让界面能显示具体错误。
+    init() {        // 画中画启动失败时转发到本对象，让界面能显示具体错误。
         pip.onError = { [weak self] message in
             Task { @MainActor [weak self] in
                 self?.errorMessage = "浮窗启动失败：\(message)"
@@ -69,6 +68,7 @@ final class ImmersiveInterpreter: ObservableObject {
         errorMessage = nil
         liveSource = ""
         currentTranslation = ""
+        pip.resetSubtitles()
 
         // 画中画启动成功后才弹共享面板，避免面板打断画中画启动。
         pip.onDidStart = { [weak self] in
@@ -203,9 +203,9 @@ final class ImmersiveInterpreter: ObservableObject {
         guard !text.isEmpty else { return }
 
         liveSource = text
-        // 原文实时进浮窗、译文保持上一句：体现“读速快、跟手”，译文等定稿句翻译完成后再更新。
+        // 原文实时进浮窗底部（正在识别行）；译文等定稿句翻译完成后再逐句追加到字幕列表。
         if pip.isActive {
-            pip.update(source: text, translation: currentTranslation)
+            pip.updateLiveSource(text)
         }
         if isFinal {
             enqueueFinal(text)
@@ -256,8 +256,8 @@ final class ImmersiveInterpreter: ObservableObject {
             let translation = try await translator.translate(sentence)
             guard !translation.isEmpty, status == .listening else { return }
             currentTranslation = translation
-            // 原文用当前最新的 volatile，译文用新翻译结果，各自独立更新。
-            pip.update(source: liveSource, translation: translation)
+            // 逐句追加：旧句自动向上滚动，最新一句在底部。
+            pip.appendSentence(source: sentence, translation: translation)
             pip.log("翻译完成：\(Self.preview(translation))")
         } catch {
             pip.log("翻译失败：\(error.localizedDescription)")
