@@ -60,14 +60,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // MARK: - OCR
 
     private func recognizeText(in pixelBuffer: CVPixelBuffer) {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = recognitionLanguages
-        request.usesLanguageCorrection = true
-        request.completionHandler = { [weak self] request, error in
+        let request: VNRecognizeTextRequest = VNRecognizeTextRequest { [weak self] request, error in
             guard error == nil, let self else { return }
             self.handleResults(request)
         }
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = recognitionLanguages
+        request.usesLanguageCorrection = true
 
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
         do {
