@@ -24,7 +24,7 @@
 
 - **系统音频采集**：iOS 27 的 `SCContentSharingPicker` + `SCStream`，直接采集其他 App 正在播放的声音，不录麦克风、不用 Broadcast 扩展。
 - **端侧转写与翻译**：`SpeechAnalyzer` 流式转写 + Apple Translation 本地翻译，音频与文字不离开设备，无账号、无 API 费用。
-- **多源语言**：英语 / 日语 / 韩语 → 简体中文；语言包在「语言」页按需下载，可提前准备。
+- **多源语言**：英语 / 日语 / 韩语 → 简体中文；语言包在「语言」页按需下载、随时删除，可提前准备。
 - **对话模式**：底部导航新增「对话」，两位使用者各戴一只 AirPods，面对面双向同传——你戴右耳只听到中文译文、对方戴左耳只听到外语译文；自动检测中 / 英 / 日 / 韩，物理分左右声道（数据层写入单声道，任何耳机路由都可靠）。
 - **音色与语速设置**：女声一档、播报语速 X0.8 / X1.0 / X1.25 / X1.5、英文播报口音 美式 / 英式，支持试听。中文译文改为**端侧离线神经网络音色**（sherpa-onnx VITS）：女声「小雅」（22.05 kHz，自然年轻的女声），不再依赖系统普通话语音或女声降调；模型随包内置、压缩后约 21 MB，全程不联网。英文内容仍用系统英文语音按口音播报。播报时压低原声（`.duckOthers`），播完自动恢复。
 - **灵动岛与锁屏实时活动**：同传同译、对话翻译、沉浸式翻译进行时，灵动岛（紧凑 / 展开 / 最小）与锁屏同步显示「功能 + 状态 + 语言方向 + 计时」；同传支持暂停 / 继续，三个功能均可直接结束。只显示状态，不显示字幕。
@@ -110,7 +110,7 @@ LiveInterpreter/
 | 实时活动 | `LiveInterpreter/LiveActivity/LiveActivityController.swift`、`Shared/TranslationActivityAttributes.swift`、`Shared/LiveActivityControl.swift`、`Shared/LiveActivityIntents.swift` | 开始 / 暂停 / 结束实时活动；状态含功能类型、是否暂停、语言方向、开始时间；灵动岛与锁屏按钮通过 `LiveActivityIntent` 发送暂停 / 继续 / 结束指令 |
 | 实时活动界面 | `LiveInterpreterLiveActivity/TranslationLiveActivity.swift` | `ActivityConfiguration`：灵动岛展开 / 紧凑 / 最小 + 锁屏卡片；只显示状态与计时，不显示字幕；同传带暂停 / 继续，全部功能带结束 |
 | 导航 | `App/RootView.swift` | 系统默认 Liquid Glass `TabView`：首页 / 对话 / 语言 / 我的；`Interpreter` 放在根视图，切 Tab 不中断同传；四页统一小标题导航栏样式 |
-| 页面 | `App/HomeView.swift`、`App/ConversationView.swift`、`App/LanguageView.swift`、`App/ProfileView.swift`、`App/AboutView.swift` | 首页（状态、控制、音色、字幕）；对话（双向同传，顶部语言标签、左右气泡、中央麦克风按钮）；语言页（源语言 + 语言包状态与下载）；我的（设备与版本、检测更新、关于、诊断）；关于 |
+| 页面 | `App/HomeView.swift`、`App/ConversationView.swift`、`App/LanguageView.swift`、`App/ProfileView.swift`、`App/AboutView.swift` | 首页（状态、控制、音色、字幕）；对话（双向同传，顶部语言标签、左右气泡、中央麦克风按钮）；语言页（源语言 + 语言包状态、下载与删除）；我的（设备与版本、检测更新、关于、诊断）；关于 |
 | 更新检测 | `App/UpdateChecker.swift`、`App/AppInfo.swift` | 读取 `releases/latest`，语义比较版本；展示用 `AppReleaseVersion`（当前 `0.3.0`） |
 | 诊断 | `Diagnostics/DiagnosticsStore.swift`、`DiagnosticsView.swift` | 最近 20 句的四段时间戳、丢句计数、CSV 导出 |
 

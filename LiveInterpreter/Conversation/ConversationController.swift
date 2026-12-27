@@ -259,6 +259,10 @@ final class ConversationController: ObservableObject {
     }
 
     private func ensureTranslationAvailable(foreign: ConversationLanguage) async throws {
+        // 用户已在「语言」页删除的语言包，按未安装处理，引导重新下载。
+        if LanguagePackStore.isRemoved(conversation: foreign) {
+            throw ConversationError.translationNotInstalled("中文 ↔ \(foreign.displayName)")
+        }
         let availability = LanguageAvailability()
         let toChinese = await availability.status(
             from: foreign.translationLanguage,

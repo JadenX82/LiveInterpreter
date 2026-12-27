@@ -497,6 +497,10 @@ final class Interpreter: ObservableObject {
         )
         switch status {
         case .installed:
+            // 用户已在「语言」页删除的语言包，按未安装处理，引导重新下载。
+            if LanguagePackStore.isRemoved(language) {
+                throw InterpreterError.translationNotInstalled(pair)
+            }
             return
         case .supported:
             throw InterpreterError.translationNotInstalled(pair)

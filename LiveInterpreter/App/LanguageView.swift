@@ -1,7 +1,7 @@
 import SwiftUI
 import Translation
 
-/// 「语言」Tab：源语言选择 + 各语言包状态与下载。
+/// 「语言」Tab：源语言选择 + 各语言包状态、下载与删除。
 /// 列表由 `SourceLanguage.allCases` 驱动，后续新增语言只需在枚举里加 case。
 struct LanguageView: View {
     @ObservedObject var interpreter: Interpreter
@@ -11,11 +11,15 @@ struct LanguageView: View {
     @State private var preparingLanguage: SourceLanguage?
     @State private var prepareConfiguration: TranslationSession.Configuration?
     @State private var message: String?
+    @State private var pendingDeletion: SourceLanguage?
+    @State private var showDeleteDialog = false
 
     private enum PackState: Equatable {
         case checking
         case installed
         case available
+        /// 用户已在 App 内删除（系统语言包由 iOS 统一管理，App 内按未下载处理）。
+        case removed
         case unsupported
     }
 
@@ -44,6 +48,8 @@ struct LanguageView: View {
                 do {
                     // 首次会弹出系统下载授权；已安装时立即返回。
                     try await session.prepareTranslation()
+                    // 下载成功：清除「已删除」标记，恢复为已安装。
+                    LanguagePackStore.markInstalled(language)
                     message = "\(pair) 语言包已就绪，可以开始同传。"
                 } catch {
                     message = "\(pair) 语言包准备失败：\(error.localizedDescription)"
@@ -51,6 +57,19 @@ struct LanguageView: View {
                 preparingLanguage = nil
                 prepareConfiguration = nil
                 await refreshPackStates()
+            }
+            .confirmationDialog(
+                "删除语言包",
+                isPresented: $showDeleteDialog,
+                titleVisibility: .visible,
+                presenting: pendingDeletion
+            ) { language in
+                Button("删除", role: .destructive) {
+                    delete(language)
+                }
+                Button("取消", role: .cancel) {}
+            } message: { language in
+                Text("将删除「\(language.pairTitle(direction: interpreter.direction))」语言包，删除后需要重新下载才能离线翻译。")
             }
             .task {
                 await refreshPackStates()
@@ -164,8 +183,8 @@ struct LanguageView: View {
             Text("语言包")
         } footer: {
             Text(interpreter.isBusy
-                 ? "同传进行中，暂停或结束后才能准备语言包。"
-                 : "翻译全部在本机完成；语言包只需下载一次，之后离线可用。首次识别某语言时，系统还会自动下载对应的语音模型。")
+                 ? "同传进行中，暂停或结束后才能准备或删除语言包。"
+                 : "翻译全部在本机完成；语言包只需下载一次，之后离线可用。已下载的语言包可随时删除，删除后需要重新下载。首次识别某语言时，系统还会自动下载对应的语音模型。")
         }
     }
 
@@ -177,6 +196,8 @@ struct LanguageView: View {
             return "已安装，可离线翻译"
         case .available:
             return "尚未下载"
+        case .removed:
+            return "已删除，重新下载后可离线翻译"
         case .unsupported:
             return "当前系统不支持"
         }
@@ -196,11 +217,15 @@ struct LanguageView: View {
             case .checking:
                 ProgressView()
             case .installed:
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.green)
-                    .accessibilityLabel("已安装")
-            case .available:
+                Button("删除", role: .destructive) {
+                    pendingDeletion = language
+                    showDeleteDialog = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(.red)
+                .disabled(interpreter.isBusy || preparingLanguage != nil)
+            case .available, .removed:
                 Button("下载") {
                     prepare(language)
                 }
@@ -256,6 +281,15 @@ struct LanguageView: View {
         )
     }
 
+    private func delete(_ language: SourceLanguage) {
+        guard !interpreter.isBusy, preparingLanguage == nil else { return }
+        message = nil
+        LanguagePackStore.markRemoved(language)
+        packStates[language] = .removed
+        message = "已删除「\(language.pairTitle(direction: interpreter.direction))」语言包，需要时可重新下载。"
+        Task { await refreshPackStates() }
+    }
+
     @MainActor
     private func refreshPackStates() async {
         let availability = LanguageAvailability()
@@ -266,6 +300,11 @@ struct LanguageView: View {
                 from: language.translationSourceLanguage(direction: direction),
                 to: language.translationTargetLanguage(direction: direction)
             )
+            // 已删除的语言包在 App 内始终按「已删除」展示（系统不支持的情况除外）。
+            if LanguagePackStore.isRemoved(language), status != .unsupported {
+                result[language] = .removed
+                continue
+            }
             switch status {
             case .installed:
                 result[language] = .installed
