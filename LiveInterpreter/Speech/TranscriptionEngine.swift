@@ -28,15 +28,27 @@ final class TranscriptionEngine {
     private var resultsTask: Task<Void, Never>?
     private var isPrepared = false
 
-    init(locale: Locale) {
-        let transcriber = SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: [],
-            reportingOptions: [.volatileResults],
-            attributeOptions: [.transcriptionConfidence]
-        )
-        self.transcriber = transcriber
-        self.analyzer = SpeechAnalyzer(modules: [transcriber], options: nil)
+    init(locale: Locale, fastResults: Bool = false) {
+        let created: SpeechTranscriber
+        if fastResults {
+            // .fastResults：缩小上下文窗口换取更低的结果延迟（准确率略降，实时字幕场景更看重跟手）；
+            // .volatileResults：持续吐出临时结果，供上层实时翻译，不必等整段定稿。
+            created = SpeechTranscriber(
+                locale: locale,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults, .fastResults],
+                attributeOptions: [.transcriptionConfidence]
+            )
+        } else {
+            created = SpeechTranscriber(
+                locale: locale,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
+                attributeOptions: [.transcriptionConfidence]
+            )
+        }
+        self.transcriber = created
+        self.analyzer = SpeechAnalyzer(modules: [created], options: nil)
 
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.inputStream = stream
@@ -47,12 +59,17 @@ final class TranscriptionEngine {
     /// - Parameters:
     ///   - speechLocaleIdentifier: 例如 "en-US" / "ja-JP" / "ko-KR" / "zh-CN"。
     ///   - displayName: 报错时展示的语言名，例如「中文」「英语」。
-    static func make(speechLocaleIdentifier: String, displayName: String) async throws -> TranscriptionEngine {
+    ///   - fastResults: 是否启用低延迟模式（实时字幕推荐开启）。
+    static func make(
+        speechLocaleIdentifier: String,
+        displayName: String,
+        fastResults: Bool = false
+    ) async throws -> TranscriptionEngine {
         let requested = Locale(identifier: speechLocaleIdentifier)
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
             throw TranscriptionError.unsupportedLocale(displayName)
         }
-        return TranscriptionEngine(locale: locale)
+        return TranscriptionEngine(locale: locale, fastResults: fastResults)
     }
 
     /// 下载系统语音模型、建立输入格式、启动分析会话。

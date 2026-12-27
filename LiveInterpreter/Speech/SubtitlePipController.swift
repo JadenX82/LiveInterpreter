@@ -46,10 +46,14 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var pipController: AVPictureInPictureController?
     private let renderer = SubtitlePipRenderer()
 
-    /// 已翻译完成的句子（旧 → 新），浮窗逐句向上滚动显示。
+    /// 已翻译完成的句子（旧 → 新），上下两个窗格各自向上滚动显示。
     private var history: [PipSubtitleLine] = []
-    /// 正在识别（未定稿）的原文，显示在字幕列表最底部。
+    /// 正在识别（未定稿）的原文，显示在原文区最底部。
     private var liveSource = ""
+    /// 实时原文对应的临时译文（未定稿），显示在译文区最底部，先出译文降低体感延迟。
+    private var liveTranslation = ""
+    /// 滚动动画是否已排下一帧，避免重复调度。
+    private var animationFrameScheduled = false
     /// 系统给出的浮窗显示尺寸（didTransitionToRenderSize）。实际渲染按 renderScale 超采样，
     /// 否则 380×211 之类的低分辨率帧被放大显示，文字会明显发虚。
     private var displaySize = CGSize(width: 320, height: 180)
@@ -163,7 +167,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         resetSubtitles()
     }
 
-    /// 更新正在识别的实时原文（未定稿），显示在字幕列表最底部；不写入历史。
+    /// 更新正在识别的实时原文（未定稿），显示在原文区最底部；不写入历史。
+    /// 保留当前临时译文，等对应的新译文到达后再替换，避免译文区闪烁。
     func updateLiveSource(_ text: String) {
         liveSource = text
         guard isActive else { return }
@@ -184,7 +189,17 @@ final class SubtitlePipController: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 
-    /// 追加一句已翻译完成的字幕：旧句自动向上滚动，最新一句在底部、字号最大。
+    /// 更新实时原文的临时译文（未定稿），显示在译文区最底部；定稿后由 appendSentence 落定。
+    func updateLiveTranslation(_ translation: String) {
+        liveTranslation = translation
+        guard isActive else { return }
+        pendingLiveRefresh?.cancel()
+        pendingLiveRefresh = nil
+        lastLiveRenderAt = Date()
+        refresh()
+    }
+
+    /// 追加一句已翻译完成的字幕：旧句自动向上滚动，最新一句贴底显示。
     func appendSentence(source: String, translation: String) {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let translation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -198,8 +213,15 @@ final class SubtitlePipController: NSObject, ObservableObject {
         if history.count > Self.maxHistoryLines {
             history.removeFirst(history.count - Self.maxHistoryLines)
         }
-        // 新一句已完成，清掉进行中的原文行，避免与刚追加的句子重复。
-        liveSource = ""
+        // 新一句已定稿：只有临时行仍属于这句话时才清掉；若下句的实时原文已经到达则保留。
+        if liveSource.isEmpty
+            || source.contains(liveSource)
+            || liveSource.contains(source)
+            || source.hasPrefix(liveSource)
+            || liveSource.hasPrefix(source) {
+            liveSource = ""
+            liveTranslation = ""
+        }
         pendingLiveRefresh?.cancel()
         pendingLiveRefresh = nil
         if isActive { refresh() }
@@ -209,8 +231,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
     func resetSubtitles() {
         history.removeAll()
         liveSource = ""
+        liveTranslation = ""
         pendingLiveRefresh?.cancel()
         pendingLiveRefresh = nil
+        renderer.resetScroll()
     }
 
     // MARK: - 私有
@@ -222,12 +246,28 @@ final class SubtitlePipController: NSObject, ObservableObject {
         guard let sampleBuffer = renderer.makeFrame(
             lines: history,
             liveSource: liveSource,
+            liveTranslation: liveTranslation,
             appearance: appearance,
             size: renderSize,
             pts: pts
         ) else { return }
         displayLayer.flush()
         displayLayer.enqueue(sampleBuffer)
+        // 有滚动动画时约 60fps 继续刷新，让新句平滑上滚而不是硬跳。
+        if renderer.isAnimating {
+            scheduleAnimationFrame()
+        }
+    }
+
+    private func scheduleAnimationFrame() {
+        guard !animationFrameScheduled else { return }
+        animationFrameScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
+            guard let self else { return }
+            self.animationFrameScheduled = false
+            guard self.pipController != nil, self.renderer.isAnimating else { return }
+            self.refresh()
+        }
     }
 
     /// 把 sourceView（承载 displayLayer）挂到 key window 顶层。

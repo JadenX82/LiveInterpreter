@@ -30,6 +30,8 @@ final class ImmersiveInterpreter: ObservableObject {
     private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers])
     private var engine: TranscriptionEngine?
     private var translator: TranslationEngine?
+    /// 实时原文预览翻译专用引擎：与定稿翻译分开，避免临时请求堵塞定稿队列、也避免同一会话并发调用。
+    private var previewTranslator: TranslationEngine?
     private var pipelineTask: Task<Void, Never>?
     private var sentenceContinuation: AsyncStream<String>.Continuation?
     private var pendingFinalText = ""
@@ -39,6 +41,15 @@ final class ImmersiveInterpreter: ObservableObject {
 
     /// 最近一次译文（仅用于日志/去重）。
     private var currentTranslation = ""
+
+    /// 实时原文的临时翻译状态：volatile 原文变化后节流翻译，先给浮窗译文让用户即时看到效果。
+    private var provisionalTask: Task<Void, Never>?
+    private var provisionalDirty = false
+    /// 每次定稿 / 重置时自增，正在进行的临时翻译返回后据此丢弃过期结果。
+    private var provisionalGeneration = 0
+    private var lastProvisionalSource = ""
+    private var didLogFirstVolatile = false
+    private static let provisionalDebounceMilliseconds: UInt64 = 220
 
     init() {
         // 画中画启动失败时转发到本对象，让界面能显示具体错误。
@@ -69,6 +80,8 @@ final class ImmersiveInterpreter: ObservableObject {
         errorMessage = nil
         liveSource = ""
         currentTranslation = ""
+        didLogFirstVolatile = false
+        cancelProvisionalTranslation()
         pip.resetSubtitles()
 
         // 画中画启动成功后才弹共享面板，避免面板打断画中画启动。
@@ -125,7 +138,8 @@ final class ImmersiveInterpreter: ObservableObject {
 
             let transcription = try await TranscriptionEngine.make(
                 speechLocaleIdentifier: sourceLanguage.sourceSpeechLocaleIdentifier(direction: direction),
-                displayName: sourceLanguage.sourceDisplayName(direction: direction)
+                displayName: sourceLanguage.sourceDisplayName(direction: direction),
+                fastResults: true
             )
             transcription.onResult = { [weak self] text, isFinal in
                 Task { @MainActor [weak self] in
@@ -135,6 +149,7 @@ final class ImmersiveInterpreter: ObservableObject {
             try await transcription.prepare()
             engine = transcription
             translator = TranslationEngine(source: sourceLanguage, direction: direction)
+            previewTranslator = TranslationEngine(source: sourceLanguage, direction: direction)
             pip.log("语音识别与翻译引擎就绪")
 
             // 定稿句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
@@ -207,12 +222,26 @@ final class ImmersiveInterpreter: ObservableObject {
         guard !text.isEmpty else { return }
 
         liveSource = text
-        // 原文实时进浮窗底部（正在识别行）；译文等定稿句翻译完成后再逐句追加到字幕列表。
-        if pip.isActive {
-            pip.updateLiveSource(text)
-        }
         if isFinal {
+            // 定稿：临时译文作废（世代自增丢弃在途结果），由定稿翻译队列负责最终译文。
+            provisionalGeneration += 1
+            provisionalDirty = false
+            lastProvisionalSource = ""
+            pip.log("转写定稿（\(text.count)字）：\(Self.preview(text))")
+            if pip.isActive {
+                pip.updateLiveSource(text)
+            }
             enqueueFinal(text)
+        } else {
+            if !didLogFirstVolatile {
+                didLogFirstVolatile = true
+                pip.log("收到实时原文：\(Self.preview(text))")
+            }
+            // 未定稿：原文立即进原文区，并异步翻译出临时译文进译文区，不等整句定稿。
+            if pip.isActive {
+                pip.updateLiveSource(text)
+                scheduleProvisionalTranslation()
+            }
         }
     }
 
@@ -254,6 +283,54 @@ final class ImmersiveInterpreter: ObservableObject {
         pendingFinalText = ""
     }
 
+    // MARK: - 实时预览翻译（volatile → 临时译文）
+
+    /// 收到新的实时原文后触发预览翻译：220ms 防抖合并高频 volatile 更新；
+    /// 同一时间只保留一个翻译循环，循环在翻译期间若又来了新原文，翻译完会立刻追上最新文本。
+    private func scheduleProvisionalTranslation() {
+        provisionalDirty = true
+        guard provisionalTask == nil else { return }
+        let generation = provisionalGeneration
+        provisionalTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(Self.provisionalDebounceMilliseconds))
+                guard let self, !Task.isCancelled else { return }
+                guard self.provisionalGeneration == generation, self.provisionalDirty else { break }
+                self.provisionalDirty = false
+                let source = self.liveSource
+                guard self.status == .listening,
+                      !source.isEmpty,
+                      source != self.lastProvisionalSource,
+                      let previewTranslator = self.previewTranslator
+                else { continue }
+                self.lastProvisionalSource = source
+                do {
+                    let translation = try await previewTranslator.translate(source)
+                    guard !translation.isEmpty,
+                          !Task.isCancelled,
+                          self.provisionalGeneration == generation,
+                          self.status == .listening
+                    else { continue }
+                    // 仅当实时原文仍是这段文本时才更新，避免过期的临时译文盖住新句子。
+                    if self.liveSource == source {
+                        self.pip.updateLiveTranslation(translation)
+                    }
+                } catch {
+                    // 临时翻译失败不提示用户，等定稿翻译兜底。
+                }
+            }
+            self?.provisionalTask = nil
+        }
+    }
+
+    private func cancelProvisionalTranslation() {
+        provisionalGeneration += 1
+        provisionalDirty = false
+        lastProvisionalSource = ""
+        provisionalTask?.cancel()
+        provisionalTask = nil
+    }
+
     private func translateAndShow(_ sentence: String) async {
         guard status == .listening, let translator else { return }
         do {
@@ -278,6 +355,7 @@ final class ImmersiveInterpreter: ObservableObject {
 
     private func cleanup() async {
         flushPendingFinal()
+        cancelProvisionalTranslation()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
         capture.onStarted = nil
@@ -293,6 +371,7 @@ final class ImmersiveInterpreter: ObservableObject {
         await engine?.finish()
         engine = nil
         translator = nil
+        previewTranslator = nil
         keepAlive.stop()
 
         liveSource = ""
@@ -335,7 +414,8 @@ final class ImmersiveInterpreter: ObservableObject {
 
     // MARK: - 碎句合并（与同传同策略）
 
-    private static let mergeWindowMilliseconds: UInt64 = 500
+    /// 定稿碎句合并窗口（毫秒）。浮窗有实时预览译文兜底，这里比同传更短，尽快落定。
+    private static let mergeWindowMilliseconds: UInt64 = 320
     private static let flushLengthThreshold = 20
 
     private static func hasSentenceEnding(_ text: String) -> Bool {
