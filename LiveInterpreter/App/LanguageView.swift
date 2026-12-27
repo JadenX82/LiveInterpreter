@@ -5,6 +5,7 @@ import Translation
 /// 列表由 `SourceLanguage.allCases` 驱动，后续新增语言只需在枚举里加 case。
 struct LanguageView: View {
     @ObservedObject var interpreter: Interpreter
+    @Environment(\.dismiss) private var dismiss
 
     @State private var packStates: [SourceLanguage: PackState] = [:]
     @State private var preparingLanguage: SourceLanguage?
@@ -31,6 +32,11 @@ struct LanguageView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("语言")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
             .translationTask(prepareConfiguration) { session in
                 guard let language = preparingLanguage else { return }
                 do {

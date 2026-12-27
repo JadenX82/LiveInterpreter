@@ -1,55 +1,40 @@
 import SwiftUI
 import UIKit
 
-struct HomeView: View {
+/// 「同传」页：状态、开始/暂停/结束、播报音色与实时字幕。
+/// 与沉浸式浮窗互斥（两者都占用系统音频采集）。
+struct InterpreterView: View {
     @ObservedObject var interpreter: Interpreter
     @ObservedObject var immersive: ImmersiveInterpreter
     @State private var showVoicePicker = false
-    @State private var showPipSettings = false
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                background
-                ScrollView {
-                    VStack(spacing: 16) {
-                        statusCard
-                        if let message = interpreter.errorMessage {
-                            errorBanner(message)
-                        }
-                        voiceCard
-                        pipCard
-                        controlCard
-                        subtitleCard
-                        hintFooter
+        ZStack {
+            background
+            ScrollView {
+                VStack(spacing: 16) {
+                    statusCard
+                    if let message = interpreter.errorMessage {
+                        errorBanner(message)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
+                    controlCard
+                    voiceCard
+                    subtitleCard
+                    hintFooter
                 }
-            }
-            .navigationTitle("耳译AI")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        DiagnosticsView(diagnostics: interpreter.diagnostics)
-                    } label: {
-                        Image(systemName: "waveform.path.ecg")
-                    }
-                    .accessibilityLabel("延迟诊断")
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
             }
         }
+        .navigationTitle("同传")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showVoicePicker) {
             VoicePickerView(
                 speechRate: $interpreter.speechRate,
                 englishAccent: $interpreter.englishAccent,
                 previewEnabled: !interpreter.isBusy
             )
-        }
-        .sheet(isPresented: $showPipSettings) {
-            PipSettingsView(pip: immersive.pip)
         }
     }
 
@@ -186,95 +171,6 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - 沉浸式浮窗卡片
-
-    private var pipCard: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(Palette.indigo.opacity(0.14))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "pip.enter")
-                        .font(.headline)
-                        .foregroundStyle(Palette.indigo)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("沉浸式浮窗")
-                        .font(.headline)
-                    Text(pipStatusText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Toggle("", isOn: pipToggleBinding)
-                    .labelsHidden()
-                    .disabled(!immersive.pip.isSupported || interpreter.isBusy)
-            }
-
-            Button {
-                showPipSettings = true
-            } label: {
-                HStack(spacing: 6) {
-                    Text("设置")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text(pipSettingsSummary)
-                        .font(.footnote)
-                        .foregroundStyle(Palette.teal)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 2)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(16)
-        .cardSurface()
-    }
-
-    private var pipToggleBinding: Binding<Bool> {
-        Binding(
-            get: { immersive.isBusy },
-            set: { newValue in
-                if newValue != immersive.isBusy {
-                    if newValue {
-                        Task { await immersive.start(sourceLanguage: interpreter.sourceLanguage) }
-                    } else {
-                        Task { await immersive.stop() }
-                    }
-                }
-            }
-        )
-    }
-
-    private var pipStatusText: String {
-        if immersive.isBusy {
-            return "浮窗翻译中，可切到其他 App 看视频"
-        }
-        if let error = immersive.errorMessage, !error.isEmpty {
-            return "启动失败：\(error)"
-        }
-        if !immersive.pip.isSupported {
-            return "当前设备不支持画中画"
-        }
-        return "开启后选音源，原文与译文悬浮显示"
-    }
-
-    private var pipSettingsSummary: String {
-        let appearance = immersive.pip.appearance
-        var parts: [String] = [appearance.theme.title, appearance.fontSize.title + "号"]
-        if appearance.showSource {
-            parts.append("显示原文")
-        }
-        return parts.joined(separator: " · ")
-    }
-
     // MARK: - 字幕卡片
 
     private var subtitleCard: some View {
@@ -363,7 +259,7 @@ struct HomeView: View {
     private var hintFooter: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "info.circle")
-            Text("在系统共享面板里选择“整个屏幕”，才能采集其他 App 的音频；受 DRM 保护的内容可能没有声音。看视频时切到画中画也会继续同传；长按桌面可添加「耳译AI」小组件，实时查看最新译文。")
+            Text("在系统共享面板里选择「整个屏幕」，才能采集其他 App 的音频；受 DRM 保护的内容可能没有声音。看视频时切到画中画也会继续同传；长按桌面可添加「耳译AI」小组件，实时查看最新译文。")
         }
         .font(.caption2)
         .foregroundStyle(.secondary)
@@ -398,7 +294,7 @@ struct HomeView: View {
         case .idle:
             return "\(sourceDescription) · 耳机里听原声，译文按句插入并压低原声"
         case .preparing:
-            return "在系统面板里选“整个屏幕”，才会带上其他 App 的音频"
+            return "在系统面板里选「整个屏幕」，才会带上其他 App 的音频"
         case .listening:
             return "\(sourceDescription) · 可切到其他 App 或画中画看视频，灵动岛与桌面小组件会同步进度"
         case .paused:
@@ -432,62 +328,5 @@ struct HomeView: View {
         case .failed:
             return [.red, .orange]
         }
-    }
-}
-
-// MARK: - 卡片与按钮样式
-
-private extension View {
-    func cardSurface(cornerRadius: CGFloat = 24) -> some View {
-        self
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.06), radius: 14, x: 0, y: 8)
-    }
-}
-
-private struct PrimaryActionButtonStyle: ButtonStyle {
-    let colors: [Color]
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(
-                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: Capsule()
-            )
-            .shadow(color: colors.first?.opacity(0.30) ?? .clear, radius: 12, x: 0, y: 6)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-    }
-}
-
-private struct SecondaryActionButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Palette.teal)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
-            .background(Palette.teal.opacity(0.14), in: Capsule())
-            .opacity(configuration.isPressed ? 0.8 : 1)
-    }
-}
-
-private struct DangerActionButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.red)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
-            .background(Color.red.opacity(0.12), in: Capsule())
-            .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }

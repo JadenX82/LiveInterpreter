@@ -6,26 +6,22 @@ import SwiftUI
 struct ConversationView: View {
     @ObservedObject var conversation: ConversationController
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        NavigationStack {
-            ZStack {
-                background
+        ZStack {
+            background
 
-                VStack(spacing: 0) {
-                    languageBar
-                    Divider()
-                        .opacity(0.3)
+            VStack(spacing: 0) {
+                languageBar
+                Divider()
+                    .opacity(0.3)
 
-                    conversationList
-                }
+                conversationList
             }
-            .navigationTitle("对话")
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                controlBar
-            }
+        }
+        .navigationTitle("对话")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            controlBar
         }
     }
 

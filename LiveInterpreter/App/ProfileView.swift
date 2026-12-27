@@ -3,6 +3,8 @@ import SwiftUI
 /// 「我的」Tab：设备与版本信息、检测更新、关于与诊断入口。
 struct ProfileView: View {
     @ObservedObject var interpreter: Interpreter
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppearanceKey.storageKey) private var appearanceRaw = AppTheme.light.rawValue
 
     @State private var isChecking = false
     @State private var availableUpdate: ReleaseInfo?
@@ -14,6 +16,7 @@ struct ProfileView: View {
         NavigationStack {
             List {
                 brandSection
+                appearanceSection
                 deviceSection
                 updateSection
                 aboutSection
@@ -21,6 +24,11 @@ struct ProfileView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
             .sheet(item: $availableUpdate) { release in
                 UpdateSheet(release: release)
             }
@@ -56,6 +64,21 @@ struct ProfileView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .listRowBackground(Color.clear)
+        }
+    }
+
+    // MARK: - 外观
+
+    private var appearanceSection: some View {
+        Section("外观") {
+            Picker("外观模式", selection: $appearanceRaw) {
+                ForEach(AppTheme.allCases) { theme in
+                    Text(theme.title).tag(theme.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+        } footer: {
+            Text("浅色 / 深色可随时切换，跟随系统则与系统外观保持一致。")
         }
     }
 
@@ -145,12 +168,6 @@ struct ProfileView: View {
                 AboutView()
             } label: {
                 Label("关于耳译AI", systemImage: "info.circle")
-            }
-
-            NavigationLink {
-                DiagnosticsView(diagnostics: interpreter.diagnostics)
-            } label: {
-                Label("延迟诊断", systemImage: "waveform.path.ecg")
             }
         }
     }
