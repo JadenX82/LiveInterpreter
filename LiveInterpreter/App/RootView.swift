@@ -1,12 +1,12 @@
 import SwiftUI
 
 /// 根视图（主屏）：无底部导航，顶部问候 + 右上角「语言 / 我的」+ 三张正方形功能卡片。
-/// 同传（Interpreter）、对话（ConversationController）、沉浸式屏幕翻译（ScreenContentController）
+/// 同传（Interpreter）、对话（ConversationController）、沉浸式音视频翻译（ImmersiveInterpreter）
 /// 三个实例都提升到这里，保证切页时各自状态不中断。
 struct RootView: View {
     @StateObject private var interpreter = Interpreter()
     @StateObject private var conversation = ConversationController()
-    @StateObject private var screenContent = ScreenContentController()
+    @StateObject private var immersive = ImmersiveInterpreter()
 
     @AppStorage(AppearanceKey.storageKey) private var appearanceRaw = AppTheme.light.rawValue
 
@@ -102,7 +102,7 @@ struct RootView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                } else if screenContent.isBusy {
+                } else if immersive.isBusy {
                     HStack(spacing: 5) {
                         Circle().fill(Palette.purple).frame(width: 6, height: 6)
                         Text("浮窗中")
@@ -114,7 +114,7 @@ struct RootView: View {
 
             HStack(spacing: 12) {
                 NavigationLink {
-                    InterpreterView(interpreter: interpreter, screenContent: screenContent)
+                    InterpreterView(interpreter: interpreter, immersive: immersive)
                 } label: {
                     FeatureCard(
                         title: "同传同译",
@@ -138,11 +138,11 @@ struct RootView: View {
                 .buttonStyle(.plain)
 
                 NavigationLink {
-                    ImmersiveView(controller: screenContent, sourceLanguage: interpreter.sourceLanguage)
+                    ImmersiveView(immersive: immersive, sourceLanguage: interpreter.sourceLanguage)
                 } label: {
                     FeatureCard(
                         title: "沉浸式翻译",
-                        subtitle: "屏幕文字翻译",
+                        subtitle: "音视频实时字幕",
                         systemImage: "pip.enter",
                         colors: [Palette.indigo, Palette.purple]
                     )
@@ -159,7 +159,7 @@ struct RootView: View {
             Label("如何开始", systemImage: "lightbulb.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Palette.teal)
-            Text("戴耳机点「同传」，在系统面板选「整个屏幕」，切到想听的 App，译文会念进耳朵并压低原声；「浮窗」则只把双语字幕悬浮到其他 App 之上，不播报。")
+            Text("戴耳机点「同传」，在系统面板选「整个屏幕」，切到想听的 App，译文会念进耳朵并压低原声；「沉浸式翻译」则只采集视频、播客、直播的声音，把双语字幕悬浮到其他 App 之上，不播报。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

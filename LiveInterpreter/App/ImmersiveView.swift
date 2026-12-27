@@ -2,12 +2,13 @@ import SwiftUI
 import UIKit
 import Combine
 
-/// 「沉浸式翻译」页（屏幕内容翻译，讯飞交互模式）：
-/// 示例图轮播 → 「屏幕内容翻译」功能模块（快捷开启）→ 引导浮层确认 → 外观设置 → 诊断。
-/// 点「快捷开启」先弹引导浮层，用户点「开始」后才拉起画中画并弹系统广播选择器选「即听同传」扩展。
-/// 屏幕采集 → OCR → 翻译 → 浮窗显示 的链路复用 ScreenContentController，本页只负责交互编排。
+/// 「沉浸式翻译」页（音视频翻译，讯飞交互模式）：
+/// 示例图轮播 → 「音视频翻译」功能模块（快捷开启）→ 引导浮层确认 → 外观设置 → 诊断。
+/// 点「快捷开启」先弹引导浮层，用户点「开始」后才拉起画中画并弹系统共享面板选音源。
+/// 只采集视频 / 播客 / 直播等正在播放的声音（不采集屏幕画面），转写 → 翻译 → 浮窗显示，
+/// 链路复用 ImmersiveInterpreter，本页只负责交互编排。
 struct ImmersiveView: View {
-    @ObservedObject var controller: ScreenContentController
+    @ObservedObject var immersive: ImmersiveInterpreter
     let sourceLanguage: SourceLanguage
 
     @State private var showGuide = false
@@ -16,11 +17,11 @@ struct ImmersiveView: View {
 
     private let carouselTimer = Timer.publish(every: 3.2, on: .main, in: .common).autoconnect()
 
-    /// 示例图轮播素材：屏幕上的外文 + 中文译文，展示浮窗的实际效果。
+    /// 示例图轮播素材：视频 / 播客 / 直播里的原声 + 中文译文，展示浮窗的实际效果。
     private static let samples: [(source: String, translation: String)] = [
-        ("Breaking News: Markets rally on new policy", "突发新闻：市场因新政策反弹"),
-        ("本日のニュース：市場は新政に反応", "今日新闻：市场对新政策做出反应"),
-        ("오늘의 뉴스: 시장이 새 정책에 반응", "今日新闻：市场对新政策做出反应"),
+        ("Today we're talking about how AI changes the way we learn.", "今天我们聊聊 AI 如何改变我们的学习方式。"),
+        ("この曲は去年の夏にリリースされました。", "这首歌是去年夏天发行的。"),
+        ("오늘 라이브 방송에 와 주셔서 감사합니다.", "感谢大家来到今天的直播。"),
     ]
 
     var body: some View {
@@ -29,7 +30,7 @@ struct ImmersiveView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     heroPreview
-                    if let error = controller.errorMessage, !error.isEmpty {
+                    if let error = immersive.errorMessage, !error.isEmpty {
                         errorBanner(error)
                     }
                     featureModuleCard
@@ -52,9 +53,9 @@ struct ImmersiveView: View {
         }
         .sheet(isPresented: $showDiagnostics) {
             PipDiagnosticsSheet(
-                log: controller.pip.diagnosticLog,
-                isSupported: controller.pip.isSupported,
-                isActive: controller.pip.isActive
+                log: immersive.pip.diagnosticLog,
+                isSupported: immersive.pip.isSupported,
+                isActive: immersive.pip.isActive
             )
         }
     }
@@ -87,7 +88,7 @@ struct ImmersiveView: View {
             }
             let sample = Self.samples[sampleIndex]
             PipPreview(
-                appearance: controller.pip.appearance,
+                appearance: immersive.pip.appearance,
                 source: sample.source,
                 translation: sample.translation
             )
@@ -107,7 +108,7 @@ struct ImmersiveView: View {
         }
     }
 
-    // MARK: - 屏幕内容翻译模块（快捷开启）
+    // MARK: - 音视频翻译模块（快捷开启）
 
     private var featureModuleCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -116,25 +117,25 @@ struct ImmersiveView: View {
                     Circle()
                         .fill(Palette.purple.opacity(0.14))
                         .frame(width: 44, height: 44)
-                    Image(systemName: "text.viewfinder")
+                    Image(systemName: "waveform")
                         .font(.headline)
                         .foregroundStyle(Palette.purple)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("屏幕内容翻译")
+                    Text("音视频翻译")
                         .font(.headline)
-                    Text("采集屏幕上的文字，OCR 识别并翻译")
+                    Text("采集视频、播客、直播的声音并实时翻译")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Text("开启后选择「即听同传」开始屏幕共享，屏幕上的外文会实时识别并翻译成中文，以浮窗悬浮显示，可拖动、双指缩放；识别复用源语言设置，全程不播报。")
+            Text("开启后在系统共享面板选择内容来源，App 只采集声音、不采集画面。正在播放的外语会实时转写并翻译成中文，以浮窗悬浮显示，可拖动、双指缩放；不播报、不打断原声。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if controller.isBusy {
+            if immersive.isBusy {
                 runningControl
             } else {
                 Button {
@@ -156,13 +157,13 @@ struct ImmersiveView: View {
             Circle()
                 .fill(Palette.teal)
                 .frame(width: 8, height: 8)
-            Text("屏幕翻译中，可切到其他 App 看内容")
+            Text("翻译中，可切到其他 App 看内容")
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 8)
             Button("停止") {
-                Task { await controller.stop() }
+                Task { await immersive.stop() }
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
@@ -196,10 +197,10 @@ struct ImmersiveView: View {
                 }
 
                 VStack(spacing: 6) {
-                    Text("开始屏幕内容翻译")
+                    Text("开始音视频翻译")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.white)
-                    Text("将采集屏幕画面，实时识别屏幕上的外文并翻译成中文，以浮窗悬浮显示。开始屏幕共享后，切到想看的 App 即可。")
+                    Text("将在系统面板选择要翻译的内容来源。App 只采集声音、不采集画面，正在播放的外语会实时转写并翻译成中文，以浮窗悬浮显示。开始后切到视频、播客或直播即可。")
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.72))
                         .multilineTextAlignment(.center)
@@ -208,7 +209,7 @@ struct ImmersiveView: View {
 
                 Button {
                     showGuide = false
-                    controller.begin(sourceLanguage: sourceLanguage)
+                    immersive.begin(sourceLanguage: sourceLanguage)
                 } label: {
                     Label("开始", systemImage: "play.fill")
                         .font(.headline)
@@ -290,22 +291,22 @@ struct ImmersiveView: View {
 
     private var showSourceBinding: Binding<Bool> {
         Binding(
-            get: { controller.pip.appearance.showSource },
-            set: { controller.pip.appearance.showSource = $0 }
+            get: { immersive.pip.appearance.showSource },
+            set: { immersive.pip.appearance.showSource = $0 }
         )
     }
 
     private var themeBinding: Binding<PipTheme> {
         Binding(
-            get: { controller.pip.appearance.theme },
-            set: { controller.pip.appearance.theme = $0 }
+            get: { immersive.pip.appearance.theme },
+            set: { immersive.pip.appearance.theme = $0 }
         )
     }
 
     private var fontSizeBinding: Binding<PipFontSize> {
         Binding(
-            get: { controller.pip.appearance.fontSize },
-            set: { controller.pip.appearance.fontSize = $0 }
+            get: { immersive.pip.appearance.fontSize },
+            set: { immersive.pip.appearance.fontSize = $0 }
         )
     }
 
@@ -319,7 +320,7 @@ struct ImmersiveView: View {
                 Image(systemName: "stethoscope")
                 Text("画中画诊断")
                 Spacer()
-                if let error = controller.pip.lastErrorMessage, !error.isEmpty {
+                if let error = immersive.pip.lastErrorMessage, !error.isEmpty {
                     Text("异常")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)

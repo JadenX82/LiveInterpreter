@@ -66,7 +66,7 @@ final class SubtitlePipRenderer {
 
     /// 生成一帧字幕画面。
     /// - Parameters:
-    ///   - source: 原文（屏幕识别出的外文），`appearance.showSource` 为 false 时忽略。
+    ///   - source: 原文（音源转写出的外文），`appearance.showSource` 为 false 时忽略。
     ///   - translation: 译文（中文），浮窗主信息。
     ///   - appearance: 主题 / 字号 / 是否显示原文。
     ///   - size: 浮窗渲染尺寸（由系统 PiP 决定，缩放时变化）。
@@ -126,7 +126,7 @@ final class SubtitlePipRenderer {
             let headerY = max(8, size.height * 0.052)
             let dotRadius = max(2.2, size.height * 0.013)
 
-            // 顶部状态条：左侧圆点 +「屏幕翻译」，右侧状态文字。
+            // 顶部状态条：左侧圆点 +「实时翻译」，右侧状态文字。
             let dotRect = CGRect(
                 x: inset,
                 y: headerY + (headerFontSize - dotRadius * 2) / 2,
@@ -140,7 +140,7 @@ final class SubtitlePipRenderer {
                 .font: UIFont.systemFont(ofSize: headerFontSize, weight: .medium),
                 .foregroundColor: colors.secondaryText
             ]
-            ("屏幕翻译" as NSString).draw(
+            ("实时翻译" as NSString).draw(
                 at: CGPoint(x: dotRect.maxX + 5, y: headerY),
                 withAttributes: headerAttrs
             )
@@ -149,7 +149,7 @@ final class SubtitlePipRenderer {
             let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
             let hasContent = !trimmedTranslation.isEmpty || !trimmedSource.isEmpty
 
-            let statusText = (hasContent ? "实时" : "识别中") as NSString
+            let statusText = (hasContent ? "实时" : "聆听中") as NSString
             let statusSize = statusText.size(withAttributes: headerAttrs)
             statusText.draw(
                 at: CGPoint(x: rect.maxX - inset - statusSize.width, y: headerY),
@@ -165,7 +165,7 @@ final class SubtitlePipRenderer {
                 height: size.height - contentTop - inset * 0.8
             )
 
-            // 空态：还没识别到文字时的引导文案（屏幕翻译没有「声音」，不能用旧文案）。
+            // 空态：还没听到音频内容时的引导文案。
             guard hasContent else {
                 drawEmptyState(in: contentRect, colors: colors, size: size)
                 return
@@ -223,16 +223,16 @@ final class SubtitlePipRenderer {
         }
     }
 
-    /// 空态：还没识别到屏幕文字时的占位引导。
+    /// 空态：还没听到音频内容时的占位引导。
     private func drawEmptyState(in rect: CGRect, colors: PipColors, size: CGSize) {
         let titleSize = max(15, size.height * 0.105)
         let subSize = max(10, size.height * 0.056)
         let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText)
         let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText)
-        let title = "正在识别屏幕文字" as NSString
-        let sub = "切换到要翻译的页面即可" as NSString
-        let titleHeight = cappedHeight("正在识别屏幕文字", attrs: titleAttrs, width: rect.width, maxLines: 2, fontSize: titleSize)
-        let subHeight = cappedHeight("切换到要翻译的页面即可", attrs: subAttrs, width: rect.width, maxLines: 2, fontSize: subSize)
+        let title = "正在聆听音频" as NSString
+        let sub = "播放视频 / 播客 / 直播即可" as NSString
+        let titleHeight = cappedHeight("正在聆听音频", attrs: titleAttrs, width: rect.width, maxLines: 2, fontSize: titleSize)
+        let subHeight = cappedHeight("播放视频 / 播客 / 直播即可", attrs: subAttrs, width: rect.width, maxLines: 2, fontSize: subSize)
         let spacing = max(6, size.height * 0.032)
         let total = titleHeight + spacing + subHeight
         var y = rect.minY + max(0, (rect.height - total) / 2)

@@ -5,7 +5,7 @@ import UIKit
 /// 与沉浸式浮窗互斥（两者都占用系统音频 / 屏幕采集）。
 struct InterpreterView: View {
     @ObservedObject var interpreter: Interpreter
-    @ObservedObject var screenContent: ScreenContentController
+    @ObservedObject var immersive: ImmersiveInterpreter
     @State private var showVoicePicker = false
 
     var body: some View {
@@ -124,8 +124,8 @@ struct InterpreterView: View {
                     Label("开始同传", systemImage: "play.fill")
                 }
                 .buttonStyle(PrimaryActionButtonStyle(colors: [Palette.teal, Palette.indigo]))
-                .disabled(screenContent.isBusy)
-                .opacity(screenContent.isBusy ? 0.5 : 1)
+                .disabled(immersive.isBusy)
+                .opacity(immersive.isBusy ? 0.5 : 1)
             }
         }
         .padding(16)

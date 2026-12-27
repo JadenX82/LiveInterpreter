@@ -3,8 +3,9 @@ import Foundation
 import Speech
 import Translation
 
-/// 沉浸式翻译浮窗：独立的「采集 → 转写 → 翻译 → 浮窗显示」功能。
-/// 与同声同传互斥（两者都占用系统音频采集），但不播报、不写小组件、不做静音保活，
+/// 沉浸式翻译浮窗：独立的「采集音源 → 转写 → 翻译 → 浮窗显示」功能。
+/// 采集视频、播客、直播等正在播放的声音（系统共享面板选来源），只采声音、不采画面；
+/// 与同声同传互斥（两者都占用系统音频采集），但不播报、不写小组件，
 /// 只把「原文 + 译文」悬浮到画中画。识别与翻译复用同一套系统 Speech + Translation 引擎，
 /// 译文固定为简体中文。
 @MainActor
@@ -25,6 +26,8 @@ final class ImmersiveInterpreter: ObservableObject {
     let pip = SubtitlePipController()
 
     private let capture = SystemAudioCapture()
+    /// 后台静音保活：只混音、不压低正在播放的原声；避免切到其他 App 后本 App 被挂起导致转写中断。
+    private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers])
     private var engine: TranscriptionEngine?
     private var translator: TranslationEngine?
     private var pipelineTask: Task<Void, Never>?
@@ -114,6 +117,7 @@ final class ImmersiveInterpreter: ObservableObject {
 
     /// 异步完成剩余初始化：授权 → 建引擎 → 弹共享面板选音源。
     private func prepareAndPresent(sourceLanguage: SourceLanguage) async {
+        pip.log("准备音视频翻译：\(sourceLanguage.pairTitle)")
         do {
             try await ensureSpeechAuthorization()
             try await ensureTranslationAvailable(for: sourceLanguage)
@@ -127,6 +131,7 @@ final class ImmersiveInterpreter: ObservableObject {
             try await transcription.prepare()
             engine = transcription
             translator = TranslationEngine(source: sourceLanguage)
+            pip.log("语音识别与翻译引擎就绪")
 
             // 定稿句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
             let (stream, continuation) = AsyncStream.makeStream(of: String.self)
@@ -171,6 +176,9 @@ final class ImmersiveInterpreter: ObservableObject {
     private func captureDidStart() async {
         guard status == .preparing else { return }
         status = .listening
+        // 采集真正开始后再启动后台保活，保证切到视频/播客 App 后转写与翻译不被系统中断。
+        keepAlive.start()
+        pip.log("音源采集已开始（后台保活已启动）")
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -250,9 +258,16 @@ final class ImmersiveInterpreter: ObservableObject {
             currentTranslation = translation
             // 原文用当前最新的 volatile，译文用新翻译结果，各自独立更新。
             pip.update(source: liveSource, translation: translation)
+            pip.log("翻译完成：\(Self.preview(translation))")
         } catch {
+            pip.log("翻译失败：\(error.localizedDescription)")
             errorMessage = "翻译失败：\(error.localizedDescription)"
         }
+    }
+
+    private static func preview(_ text: String) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " / ")
+        return flat.count > 40 ? String(flat.prefix(40)) + "…" : flat
     }
 
     // MARK: - 清理
@@ -274,6 +289,7 @@ final class ImmersiveInterpreter: ObservableObject {
         await engine?.finish()
         engine = nil
         translator = nil
+        keepAlive.stop()
 
         liveSource = ""
         currentTranslation = ""

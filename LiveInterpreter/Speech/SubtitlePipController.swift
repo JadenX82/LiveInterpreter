@@ -247,7 +247,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
             .first { $0.isKeyWindow }
     }
 
-    /// 记录一条诊断日志（也供 ScreenContentController 写入采集/OCR/翻译环节的事件）。
+    /// 记录一条诊断日志（也供 ImmersiveInterpreter 写入采集/转写/翻译环节的事件）。
     func log(_ message: String) {
         let stamp = Self.timeFormatter.string(from: Date())
         diagnosticLog.append("[\(stamp)] \(message)")
