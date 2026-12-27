@@ -11,9 +11,14 @@ final class SubtitlePipController: NSObject, ObservableObject {
     @Published private(set) var isSupported = false
     /// 最近一次启动失败的提示，透出到主界面，方便定位「开关点了没反应」。
     @Published private(set) var lastErrorMessage: String?
+    /// 画中画启动诊断日志：记录每一步，供真机排查「浮窗不弹」。
+    @Published private(set) var diagnosticLog: [String] = []
 
     /// 启动失败时回调，供宿主（ImmersiveInterpreter）转发到界面。
     var onError: ((String) -> Void)?
+    /// 画中画成功启动后的回调：宿主（ImmersiveInterpreter）据此再弹共享面板，
+    /// 避免共享面板/授权弹窗在画中画启动途中弹出、把 App 切到 inactive 而打断启动。
+    var onDidStart: (() -> Void)?
 
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
     @Published var appearance: PipAppearance {
@@ -42,25 +47,33 @@ final class SubtitlePipController: NSObject, ObservableObject {
         super.init()
         isSupported = AVPictureInPictureController.isPictureInPictureSupported()
         displayLayer.videoGravity = .resizeAspect
+        log("初始化完成，isPictureInPictureSupported=\(isSupported)")
     }
 
     // MARK: - 控制
 
     /// 启动画中画浮窗。需在用户交互（按钮点击）中调用，否则系统可能拒绝启动。
     func start() {
-        guard isSupported, pipController == nil else { return }
+        diagnosticLog.removeAll()
+        log("start() 调用，isSupported=\(isSupported)")
+        guard isSupported, pipController == nil else {
+            if !isSupported { log("isSupported=false，启动被拦截（开关应已禁用）") }
+            if pipController != nil { log("pipController 已存在，重复启动被忽略") }
+            return
+        }
         lastErrorMessage = nil
 
         // PiP 即使内容是纯视频、没有音轨，也强制要求一个「已激活的 .playback 音频会话」，
         // 否则 startPictureInPicture() 会静默失败、isActive 永远为 false —— 表现就是开关点了没反应。
-        // 同传进行中会话已由 SpeechPlayer 激活，这里重复 setActive 是幂等的，无副作用。
         let session = AVAudioSession.sharedInstance()
         do {
             // 纯字幕画中画无音轨，用默认 mode；.mixWithOthers 避免抢占其他 App（如视频）的声音。
             try session.setCategory(.playback, options: [.mixWithOthers])
             try session.setActive(true)
+            log("音频会话激活成功（.playback + .mixWithOthers）")
         } catch {
             lastErrorMessage = "音频会话激活失败：\(error.localizedDescription)"
+            log("音频会话激活失败：\(error.localizedDescription)")
         }
 
         let contentSource = AVPictureInPictureController.ContentSource(
@@ -74,14 +87,17 @@ final class SubtitlePipController: NSObject, ObservableObject {
         // 先喂一帧，避免启动瞬间黑屏。
         refresh()
 
+        log("isPictureInPicturePossible=\(controller.isPictureInPicturePossible)")
         if !controller.isPictureInPicturePossible {
             lastErrorMessage = "当前上下文暂不支持画中画（音频会话或后台模式未就绪）"
         }
         controller.startPictureInPicture()
+        log("startPictureInPicture() 已调用")
     }
 
     /// 停止画中画浮窗。
     func stop() {
+        log("stop() 调用")
         pipController?.stopPictureInPicture()
         pipController = nil
         isActive = false
@@ -111,6 +127,17 @@ final class SubtitlePipController: NSObject, ObservableObject {
         displayLayer.flush()
         displayLayer.enqueue(sampleBuffer)
     }
+
+    private func log(_ message: String) {
+        let stamp = Self.timeFormatter.string(from: Date())
+        diagnosticLog.append("[\(stamp)] \(message)")
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        return formatter
+    }()
 
     // MARK: - 持久化
 
@@ -172,13 +199,20 @@ extension SubtitlePipController: AVPictureInPictureSampleBufferPlaybackDelegate 
 // MARK: - AVPictureInPictureControllerDelegate
 
 extension SubtitlePipController: AVPictureInPictureControllerDelegate {
+    func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        log("willStartPictureInPicture：系统开始处理画中画启动")
+    }
+
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        log("didStartPictureInPicture：画中画已启动")
         lastErrorMessage = nil
         isActive = true
         refresh()
+        onDidStart?()
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        log("didStopPictureInPicture：画中画已停止")
         isActive = false
         pipController = nil
         displayLayer.flush()
@@ -188,6 +222,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController,
         failedToStartPictureInPictureWithError error: Error
     ) {
+        log("failedToStartPictureInPicture：\(error.localizedDescription)")
         lastErrorMessage = error.localizedDescription
         onError?(error.localizedDescription)
         isActive = false

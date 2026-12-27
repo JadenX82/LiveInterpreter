@@ -31,6 +31,8 @@ final class ImmersiveInterpreter: ObservableObject {
     private var sentenceContinuation: AsyncStream<String>.Continuation?
     private var pendingFinalText = ""
     private var flushTask: Task<Void, Never>?
+    /// 画中画启动超时诊断任务。
+    private var pipStartTimeoutTask: Task<Void, Never>?
 
     /// 最近一次译文：volatile 原文刷新时译文保持不变，直到下一句定稿翻译完成。
     private var currentTranslation = ""
@@ -54,9 +56,10 @@ final class ImmersiveInterpreter: ObservableObject {
     // MARK: - 生命周期
 
     /// 开启沉浸式浮窗（同步入口，必须在用户手势链里调用）。
-    /// 画中画启动对用户手势上下文极其敏感：一旦经过 Task / await 延迟，系统会拒绝弹窗，
-    /// 表现就是“开关开了但浮窗不出现”。因此这里同步拉起画中画，授权、建引擎、弹共享面板等
-    /// 耗时步骤放到后台任务，避免语音模型首次下载等长耗时让启动脱离交互上下文。
+    /// 关键时序：startPictureInPicture 要求 App 的 UIScene 处于 foregroundActive。
+    /// 若在画中画启动途中弹出共享面板 / 授权弹窗，App 会切到 inactive，导致画中画启动被系统
+    /// 拒绝（表现就是“开关开了但浮窗不出现”）。因此这里先同步拉起画中画，等它真正启动成功
+    /// （didStart 回调）后再弹共享面板；启动失败则不弹面板、直接透出错误。
     func begin(sourceLanguage: SourceLanguage) {
         guard !isBusy else { return }
         status = .preparing
@@ -64,13 +67,48 @@ final class ImmersiveInterpreter: ObservableObject {
         liveSource = ""
         currentTranslation = ""
 
-        // 同步拉起画中画浮窗（此时显示“等待声音…”）。
-        if !pip.isActive {
-            pip.start()
+        // 画中画启动成功后才弹共享面板，避免面板打断画中画启动。
+        pip.onDidStart = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.pipStartTimeoutTask?.cancel()
+                self.pipStartTimeoutTask = nil
+                guard self.status == .preparing else { return }
+                await self.prepareAndPresent(sourceLanguage: sourceLanguage)
+            }
         }
 
-        Task { [weak self] in
-            await self?.prepareAndPresent(sourceLanguage: sourceLanguage)
+        // 画中画启动失败：透出错误，不弹共享面板。
+        pip.onError = { [weak self] message in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.pipStartTimeoutTask?.cancel()
+                self.pipStartTimeoutTask = nil
+                self.errorMessage = "浮窗启动失败：\(message)"
+                self.status = .failed(message)
+            }
+        }
+
+        // 超时诊断：若 5 秒内系统既未回调启动成功、也未回调失败，说明画中画被静默拒绝，
+        // 提示用户查看诊断日志定位。
+        pipStartTimeoutTask?.cancel()
+        pipStartTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            guard let self else { return }
+            if self.status == .preparing, !self.pip.isActive, self.pip.lastErrorMessage == nil {
+                self.errorMessage = "画中画启动无响应（系统未回调），请点「画中画诊断」查看并反馈日志。"
+            }
+        }
+
+        if pip.isActive {
+            // 画中画已在运行：直接弹共享面板。
+            Task { [weak self] in
+                await self?.prepareAndPresent(sourceLanguage: sourceLanguage)
+            }
+        } else {
+            // 同步拉起画中画：确保 startPictureInPicture 在用户手势链、App foregroundActive 时被调用。
+            pip.start()
         }
     }
 
@@ -122,6 +160,8 @@ final class ImmersiveInterpreter: ObservableObject {
     }
 
     func stop() async {
+        pipStartTimeoutTask?.cancel()
+        pipStartTimeoutTask = nil
         await cleanup()
         status = .idle
     }

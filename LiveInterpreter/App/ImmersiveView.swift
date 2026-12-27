@@ -10,6 +10,8 @@ struct ImmersiveView: View {
     private let sampleSource = "This upgrade is a game changer for our workflow."
     private let sampleTranslation = "这次升级彻底改变了我们的工作方式。"
 
+    @State private var showDiagnostics = false
+
     var body: some View {
         ZStack {
             background
@@ -19,6 +21,7 @@ struct ImmersiveView: View {
                     if let error = immersive.errorMessage {
                         errorBanner(error)
                     }
+                    diagnosticsButton
                     settingsCard
                     infoCard
                 }
@@ -28,6 +31,13 @@ struct ImmersiveView: View {
         .navigationTitle("沉浸式翻译")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showDiagnostics) {
+            PipDiagnosticsSheet(
+                log: immersive.pip.diagnosticLog,
+                isSupported: immersive.pip.isSupported,
+                isActive: immersive.pip.isActive
+            )
+        }
     }
 
     // MARK: - 背景
@@ -103,6 +113,36 @@ struct ImmersiveView: View {
             return "当前设备不支持画中画"
         }
         return "开启后选音源，原文与译文悬浮显示，不播报"
+    }
+
+    // MARK: - 诊断
+
+    private var diagnosticsButton: some View {
+        Button {
+            showDiagnostics = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "stethoscope")
+                Text("画中画诊断")
+                Spacer()
+                if let error = immersive.pip.lastErrorMessage, !error.isEmpty {
+                    Text("异常")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.orange, in: Capsule())
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(12)
+            .background(
+                Color.secondary.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 设置卡片
@@ -200,6 +240,52 @@ struct ImmersiveView: View {
             Color.orange.opacity(0.12),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
+    }
+}
+
+/// 画中画启动诊断面板：展示关键状态与完整启动日志，便于真机排查「浮窗不弹」。
+struct PipDiagnosticsSheet: View {
+    let log: [String]
+    let isSupported: Bool
+    let isActive: Bool
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("状态") {
+                    LabeledContent("设备支持画中画", value: isSupported ? "是" : "否")
+                    LabeledContent("当前浮窗", value: isActive ? "已开启" : "未开启")
+                }
+                Section("启动日志") {
+                    if log.isEmpty {
+                        Text("暂无日志，请先开启一次浮窗。")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(log, id: \.self) { line in
+                            Text(line)
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("画中画诊断")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if !log.isEmpty {
+                        Button("复制日志") {
+                            UIPasteboard.general.string = log.joined(separator: "\n")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
