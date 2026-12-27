@@ -1,7 +1,6 @@
 import AVFoundation
 import AVKit
 import Combine
-import ObjectiveC
 import UIKit
 
 /// 沉浸式翻译浮窗：用画中画（PiP）把「原文 + 译文」悬浮在其他 App 之上。
@@ -74,6 +73,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var willStartNotified = false
     /// 启动画中画前 window 上已有的直接子视图，用于识别系统随后插入的占位层。
     private var preStartWindowSubviews: Set<ObjectIdentifier> = []
+    /// 启动画中画前 App 已有窗口集合，用于识别系统新建的画中画窗口。
+    private var preStartWindowIDs: Set<ObjectIdentifier> = []
 
     private var displayLayer: AVSampleBufferDisplayLayer {
         sourceView.sampleBufferDisplayLayer
@@ -100,6 +101,12 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
         lastErrorMessage = nil
         willStartNotified = false
+        preStartWindowIDs = Set(
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+                .map(ObjectIdentifier.init)
+        )
 
         // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
@@ -126,8 +133,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         )
         let controller = AVPictureInPictureController(contentSource: contentSource)
         controller.delegate = self
-        let hiddenAll = applyMinimalControls(to: controller)
-        log("已隐藏浮窗播放控件（requiresLinearPlayback=true，controlsStyle=\(hiddenAll ? "1" : "不可用")，保留关闭按钮）")
+        applyMinimalControls(to: controller)
+        log("已启用 requiresLinearPlayback=true（本次不隐藏系统控件，避免点击浮窗误退出；控件结构诊断中）")
         pipController = controller
 
         // 先喂一帧，避免启动瞬间黑屏。
@@ -423,27 +430,65 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.removeFromSuperview()
     }
 
-    /// 隐藏浮窗上的系统播放控件（快进/快退 10 秒、播放/暂停、直播角标与进度条）：
-    /// - `requiresLinearPlayback = true` 是公开 API，禁止跳转/拖动进度；
-    /// - 播放/暂停与直播角标系统没有公开开关，运行时确认存在 `controlsStyle` 属性后设为 1。
-    ///   注意：不能用 2（隐藏全部控件）——那会把左上角「关闭」按钮也藏掉，用户点击浮窗任意位置
-    ///   会被系统当成「返回 App」，画中画会立刻停止；1 只隐藏播放控件与进度条，保留关闭按钮。
-    @discardableResult
-    private func applyMinimalControls(to controller: AVPictureInPictureController) -> Bool {
+    /// 限制浮窗播放行为。
+    /// 注意：不要再用私有 KVC `controlsStyle` 去隐藏系统控件——在 iOS 26 上设为 1 或 2 都会
+    /// 连「关闭」按钮一起隐藏，点击浮窗任意位置被系统当成「返回 App」，画中画立刻停止。
+    /// 这里只保留公开 API `requiresLinearPlayback = true`（禁止跳转/拖动进度），
+    /// 系统控件隐藏改由后续基于 PiP 窗口视图层级的定向处理完成。
+    private func applyMinimalControls(to controller: AVPictureInPictureController) {
         controller.requiresLinearPlayback = true
-        guard Self.supportsControlsStyle(on: controller) else { return false }
-        controller.setValue(NSNumber(value: 1), forKey: "controlsStyle")
-        return true
     }
 
-    private static func supportsControlsStyle(on controller: AVPictureInPictureController) -> Bool {
-        guard type(of: controller).accessInstanceVariablesDirectly else { return false }
-        var current: AnyClass? = type(of: controller)
-        while let cls = current {
-            if class_getInstanceVariable(cls, "_controlsStyle") != nil { return true }
-            current = class_getSuperclass(cls)
+    /// 诊断：记录启动前后窗口列表与画中画窗口内的控件视图层级，用于精准定位需要隐藏的控件。
+    private func dumpWindowHierarchy(reason: String) {
+        let all = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+        log("窗口诊断[\(reason)] 窗口总数=\(all.count)")
+        for window in all {
+            let isNew = !preStartWindowIDs.contains(ObjectIdentifier(window))
+            let tag = isNew ? "新窗口" : "既有窗口"
+            log("  [\(tag)] \(type(of: window)) level=\(window.windowLevel.rawValue) hidden=\(window.isHidden) alpha=\(String(format: "%.2f", window.alpha)) frame=\(Self.format(window.frame))")
         }
-        return false
+        var lines: [String] = []
+        for window in all where !preStartWindowIDs.contains(ObjectIdentifier(window)) {
+            collectNodes(in: window, depth: 0, lines: &lines)
+        }
+        if lines.isEmpty {
+            if let key = Self.keyWindow { collectNodes(in: key, depth: 0, lines: &lines) }
+        }
+        for line in lines.prefix(70) { log("    \(line)") }
+    }
+
+    private func collectNodes(in view: UIView, depth: Int, lines: inout [String]) {
+        guard depth <= 7, lines.count < 70 else { return }
+        let cls = String(describing: type(of: view))
+        let label = view.accessibilityLabel ?? ""
+        let important = depth <= 2
+            || view is UIControl
+            || view is UILabel
+            || view is UIImageView
+            || !label.isEmpty
+            || cls.contains("Button")
+            || cls.contains("Control")
+            || cls.contains("Playback")
+            || cls.contains("Progress")
+            || cls.contains("Slider")
+            || cls.contains("Live")
+        if important {
+            let indent = String(repeating: "  ", count: depth)
+            let hidden = view.isHidden ? " hidden" : ""
+            lines.append("\(indent)[d\(depth)] \(cls) frame=\(Self.format(view.frame))\(hidden) a=\(String(format: "%.2f", view.alpha)) label=\(label)")
+        }
+        if depth < 7, !(view is UIControl) {
+            for sub in view.subviews {
+                collectNodes(in: sub, depth: depth + 1, lines: &lines)
+            }
+        }
+    }
+
+    private static func format(_ rect: CGRect) -> String {
+        "(\(Int(rect.origin.x)),\(Int(rect.origin.y)),\(Int(rect.width)),\(Int(rect.height)))"
     }
 
     private static var keyWindow: UIWindow? {
@@ -508,6 +553,13 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         isActive = true
         refresh()
         concealSourceViewAfterStart()
+        // 诊断：启动后窗口列表与画中画窗口内的控件层级（供定位需要隐藏的播放控件）。
+        for delay in [0.6, 1.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.pipController != nil else { return }
+                self.dumpWindowHierarchy(reason: "didStart+\(delay)s")
+            }
+        }
         onDidStart?()
     }
 
