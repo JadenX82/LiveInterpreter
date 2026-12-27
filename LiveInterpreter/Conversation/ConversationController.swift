@@ -30,7 +30,7 @@ final class ConversationController: ObservableObject {
         case failed(String)
     }
 
-    /// 一轮对话（气泡）。isMine 表示是否我方（中文）说的话，决定气泡左右与播报声道。
+    /// 一轮对话（气泡）。isMine 表示是否我方说的话，决定气泡左右；播报声道按「说话方 / 听话方」分配。
     struct Turn: Identifiable, Equatable {
         let id = UUID()
         let isMine: Bool
@@ -40,6 +40,7 @@ final class ConversationController: ObservableObject {
     }
 
     private static let foreignLanguageKey = "conversation.foreignLanguage"
+    private static let directionKey = "conversation.direction"
 
     @Published private(set) var status: Status = .idle
     @Published private(set) var turns: [Turn] = []
@@ -55,7 +56,37 @@ final class ConversationController: ObservableObject {
         }
     }
 
+    /// 翻译方向：正向「外语 → 中文」时「我」说中文、对方说所选外语；
+    /// 反向「中文 → 外语」时「我」说所选外语、对方说中文。切换后持久化。
+    @Published var direction: TranslationDirection {
+        didSet {
+            guard direction != oldValue else { return }
+            UserDefaults.standard.set(direction.rawValue, forKey: Self.directionKey)
+        }
+    }
+
     var isListening: Bool { status == .listening }
+    var isBusy: Bool { status == .listening || status == .preparing }
+
+    /// 「我」的语言（右侧气泡、右耳播报）：正向为中文，反向为所选外语。
+    var myLanguage: ConversationLanguage {
+        direction == .foreignToChinese ? .chinese : foreignLanguage
+    }
+
+    /// 对方的语言（左侧气泡、左耳播报）。
+    var otherLanguage: ConversationLanguage {
+        direction == .foreignToChinese ? foreignLanguage : .chinese
+    }
+
+    /// 方向栏左侧（我的语言）菜单项。
+    var myChoice: LanguageChoice {
+        LanguageChoice(rawValue: myLanguage.rawValue) ?? .chinese
+    }
+
+    /// 方向栏右侧（对方语言）菜单项。
+    var otherChoice: LanguageChoice {
+        LanguageChoice(rawValue: otherLanguage.rawValue) ?? .english
+    }
 
     private let capture = MicrophoneCapture()
     private let speaker = ConversationSpeaker()
@@ -73,7 +104,10 @@ final class ConversationController: ObservableObject {
     init() {
         let savedForeign = UserDefaults.standard.string(forKey: Self.foreignLanguageKey)
             .flatMap(ConversationLanguage.init(rawValue:))
+        let savedDirection = UserDefaults.standard.string(forKey: Self.directionKey)
+            .flatMap(TranslationDirection.init(rawValue:)) ?? .foreignToChinese
         self.foreignLanguage = savedForeign ?? .english
+        self.direction = savedDirection
         // 语速档复用同传的设置（键一致）。
         let savedRate = SpeechRatePreset.resolveSaved(
             UserDefaults.standard.string(forKey: "interpreter.speechRate")
@@ -147,7 +181,7 @@ final class ConversationController: ObservableObject {
             status = .listening
             await liveActivity.start(
                 feature: .conversation,
-                languagePair: "中文 ⇄ \(foreign.displayName)"
+                languagePair: "\(myChoice.displayName) ⇄ \(otherChoice.displayName)"
             )
         } catch {
             errorMessage = error.localizedDescription
@@ -204,11 +238,14 @@ final class ConversationController: ObservableObject {
 
     private func translateAndSpeak(language: ConversationLanguage, text: String) async {
         guard status == .listening, let translator else { return }
+        let mineLanguage = myLanguage
+        let sessionForeign = foreignLanguage
+        let isMine = language == mineLanguage
+        let translatedLanguage: ConversationLanguage = language.isChinese ? sessionForeign : .chinese
         do {
             let translation = try await translator.translate(text, from: language)
             guard !translation.isEmpty, status == .listening else { return }
 
-            let isMine = language.isChinese
             turns.append(Turn(
                 isMine: isMine,
                 source: text,
@@ -219,14 +256,40 @@ final class ConversationController: ObservableObject {
                 turns.removeFirst(turns.count - 60)
             }
 
-            // 分声道播报：我（中文）→ 对方语言 → 左耳给对方；对方（外语）→ 中文 → 右耳给我。
-            if isMine {
-                speaker.speakForeign(translation, language: foreignLanguage)
+            // 分声道播报：译文给没说话的一方——我说话 → 译文进对方左耳；对方说话 → 译文进我右耳。
+            // 语言与声道解耦后，反向方向（我说外语）也能正确分耳。
+            let toRight = !isMine
+            if translatedLanguage.isChinese {
+                speaker.speakChinese(translation, toRight: toRight)
             } else {
-                speaker.speakChinese(translation)
+                speaker.speakForeign(translation, language: sessionForeign, toRight: toRight)
             }
         } catch {
             // 翻译失败静默跳过，不打断对话流。
+        }
+    }
+
+    // MARK: - 方向栏下拉选择
+
+    /// 从下拉菜单选择「我的语言」：选中文即正向（外语 → 中文）；选外语即反向（中文 → 该外语，对方说中文）。
+    func selectMyLanguage(_ choice: LanguageChoice) {
+        guard !isBusy else { return }
+        if let foreign = choice.sourceLanguage {
+            foreignLanguage = foreign
+            direction = .chineseToForeign
+        } else {
+            direction = .foreignToChinese
+        }
+    }
+
+    /// 从下拉菜单选择「对方语言」：选外语即正向；选中文即反向。
+    func selectOtherLanguage(_ choice: LanguageChoice) {
+        guard !isBusy else { return }
+        if let foreign = choice.sourceLanguage {
+            foreignLanguage = foreign
+            direction = .foreignToChinese
+        } else {
+            direction = .chineseToForeign
         }
     }
 

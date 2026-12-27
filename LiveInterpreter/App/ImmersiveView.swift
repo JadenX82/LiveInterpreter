@@ -88,17 +88,18 @@ struct ImmersiveView: View {
     // MARK: - 翻译方向栏
 
     private var directionBar: some View {
-        let language = interpreter.sourceLanguage
-        let direction = interpreter.direction
-        return LanguageDirectionBar(
-            sourceTitle: language.sourceDisplayName(direction: direction),
-            sourceNative: language.sourceNativeName(direction: direction),
-            targetTitle: language.targetDisplayName(direction: direction),
-            targetNative: language.targetNativeName(direction: direction),
-            isLocked: immersive.isBusy
-        ) {
-            interpreter.direction = direction.isReverse ? .foreignToChinese : .chineseToForeign
-        }
+        LanguageDirectionBar(
+            source: interpreter.sourceChoice,
+            target: interpreter.targetChoice,
+            isLocked: immersive.isBusy || interpreter.isBusy,
+            onSelectSource: { interpreter.selectSourceLanguage($0) },
+            onSelectTarget: { interpreter.selectTargetLanguage($0) },
+            onSwap: {
+                interpreter.direction = interpreter.direction.isReverse
+                    ? .foreignToChinese
+                    : .chineseToForeign
+            }
+        )
     }
 
     // MARK: - 音视频翻译模块（快捷开启）

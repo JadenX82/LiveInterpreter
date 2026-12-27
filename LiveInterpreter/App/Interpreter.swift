@@ -507,4 +507,41 @@ final class Interpreter: ObservableObject {
         }
     }
 
+    // MARK: - 方向栏下拉选择
+
+    /// 当前方向栏左侧（源语言）。
+    var sourceChoice: LanguageChoice {
+        direction == .foreignToChinese
+            ? LanguageChoice(sourceLanguage: sourceLanguage)
+            : .chinese
+    }
+
+    /// 当前方向栏右侧（译文语言）。
+    var targetChoice: LanguageChoice {
+        direction == .foreignToChinese
+            ? .chinese
+            : LanguageChoice(sourceLanguage: sourceLanguage)
+    }
+
+    /// 从下拉菜单选择源语言：选中文即「中文 → 外语」，选外语即「该外语 → 中文」。
+    func selectSourceLanguage(_ choice: LanguageChoice) {
+        guard !isBusy else { return }
+        if let foreign = choice.sourceLanguage {
+            sourceLanguage = foreign
+            direction = .foreignToChinese
+        } else {
+            direction = .chineseToForeign
+        }
+    }
+
+    /// 从下拉菜单选择译文语言：选中文即「外语 → 中文」，选外语即「中文 → 该外语」。
+    func selectTargetLanguage(_ choice: LanguageChoice) {
+        guard !isBusy else { return }
+        if let foreign = choice.sourceLanguage {
+            sourceLanguage = foreign
+            direction = .chineseToForeign
+        } else {
+            direction = .foreignToChinese
+        }
+    }
 }

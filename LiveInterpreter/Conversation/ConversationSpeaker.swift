@@ -1,7 +1,8 @@
 import AVFoundation
 import Foundation
 
-/// 对话模式的分声道播报：中文译文走右声道（我方右耳），外语译文走左声道（对方左耳）。
+/// 对话模式的分声道播报：默认中文译文走右声道（我方右耳）、外语译文走左声道（对方左耳）；
+/// 反向方向（我说外语）时按「说话方 / 听话方」对调声道。
 ///
 /// - 中文方向复用端侧神经网络音色（`NeuralVoiceEngine` 合成双声道 WAV，仅右声道有声）；
 /// - 外语方向用系统语音离线合成（英文 / 日文 / 韩文），经 `AVSpeechSynthesizer.write` 拿到 PCM
@@ -27,6 +28,8 @@ final class ConversationSpeaker: NSObject {
     private var foreignPlayer: AVAudioPlayer?
     private var foreignBuffers: [AVAudioPCMBuffer] = []
     private var foreignToken = 0
+    /// 外语译文目标声道（true = 右耳「我」，false = 左耳「对方」）。
+    private var foreignToRight = false
 
     private var isSessionActive = false
     private var activePlayerCount = 0
@@ -60,13 +63,14 @@ final class ConversationSpeaker: NSObject {
 
     // MARK: - 播报
 
-    /// 中文译文播到右耳（给我）。用「右声道有声、左声道静音」的物理双声道实现，不依赖 pan。
-    func speakChinese(_ text: String) {
+    /// 中文译文播到指定耳朵（默认右耳给「我」）。
+    /// 用「单声道有声、另一声道静音」的物理双声道实现，不依赖 pan。
+    func speakChinese(_ text: String, toRight: Bool = true) {
         chineseToken &+= 1
         let token = chineseToken
         stopActivePlayer(&chinesePlayer)
         let speed = max(0.5, min(2.0, ratePreset.rate))
-        NeuralVoiceEngine.shared.synthesizeSplit(text: text, style: .standardFemale, speed: speed, toRight: true) { [weak self] result in
+        NeuralVoiceEngine.shared.synthesizeSplit(text: text, style: .standardFemale, speed: speed, toRight: toRight) { [weak self] result in
             guard let self, self.chineseToken == token else { return }
             if case .success(let wav) = result,
                let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) {
@@ -78,12 +82,13 @@ final class ConversationSpeaker: NSObject {
         }
     }
 
-    /// 外语译文播到左耳（给对方）。
-    func speakForeign(_ text: String, language: ConversationLanguage) {
+    /// 外语译文播到指定耳朵（默认左耳给对方）。
+    func speakForeign(_ text: String, language: ConversationLanguage, toRight: Bool = false) {
         foreignToken &+= 1
         let token = foreignToken
         stopActivePlayer(&foreignPlayer)
         foreignBuffers = []
+        foreignToRight = toRight
 
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = Self.foreignVoice(for: language) ?? AVSpeechSynthesisVoice(language: language.speechLocaleIdentifier)
@@ -231,8 +236,8 @@ final class ConversationSpeaker: NSObject {
             return
         }
         foreignBuffers = []
-        // 外语译文播到左耳（给对方）：左声道有声、右声道静音，物理保证分耳。
-        let wav = NeuralVoiceEngine.makeSplitWAV(samples: samples, sampleRate: sampleRate, toRight: false)
+        // 外语译文按目标声道输出：只有目标声道有声，物理保证分耳。
+        let wav = NeuralVoiceEngine.makeSplitWAV(samples: samples, sampleRate: sampleRate, toRight: foreignToRight)
         if let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) {
             player.delegate = self
             player.prepareToPlay()

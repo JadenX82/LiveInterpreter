@@ -101,19 +101,28 @@ struct GlassCircleButton: View {
 // MARK: - 翻译方向栏（源语言 ⇄ 译文语言）
 
 /// 功能页顶部的语言方向栏：左「源语言」、中间可点按切换方向、右「译文语言」。
-/// 同传同译与沉浸式翻译共用；反向（中文 → 所选外语）时左右两侧自动对调。
+/// 两侧标签都是下拉菜单（中文 / 英语 / 日语 / 韩语），用户可直接选择翻译方向；
+/// 同传同译、沉浸式翻译与对话翻译共用同一套下拉样式。
 struct LanguageDirectionBar: View {
-    let sourceTitle: String
-    let sourceNative: String
-    let targetTitle: String
-    let targetNative: String
+    /// 当前源语言（说话语言）。
+    let source: LanguageChoice
+    /// 当前译文语言（翻译后语言）。
+    let target: LanguageChoice
     /// 正在翻译（同传 / 浮窗进行中）时锁定方向，避免运行中切换导致引擎与设置不一致。
     let isLocked: Bool
+    let onSelectSource: (LanguageChoice) -> Void
+    let onSelectTarget: (LanguageChoice) -> Void
     let onSwap: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            chip(title: sourceTitle, native: sourceNative, emphasized: true)
+            chip(
+                choice: source,
+                emphasized: true,
+                accessibilityName: "源语言",
+                isLocked: isLocked,
+                action: onSelectSource
+            )
 
             Button(action: onSwap) {
                 Image(systemName: "arrow.left.arrow.right")
@@ -127,28 +136,66 @@ struct LanguageDirectionBar: View {
             .opacity(isLocked ? 0.45 : 1)
             .accessibilityLabel("切换翻译方向")
 
-            chip(title: targetTitle, native: targetNative, emphasized: false)
+            chip(
+                choice: target,
+                emphasized: false,
+                accessibilityName: "译文语言",
+                isLocked: isLocked,
+                action: onSelectTarget
+            )
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .cardSurface()
     }
 
-    private func chip(title: String, native: String, emphasized: Bool) -> some View {
-        VStack(spacing: 2) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(emphasized ? Palette.teal : Color.primary)
-            Text(native)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+    private func chip(
+        choice: LanguageChoice,
+        emphasized: Bool,
+        accessibilityName: String,
+        isLocked: Bool,
+        action: @escaping (LanguageChoice) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(LanguageChoice.allCases) { option in
+                Button {
+                    action(option)
+                } label: {
+                    if option == choice {
+                        Label(option.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(option.displayName)
+                    }
+                }
+            }
+        } label: {
+            VStack(spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(choice.displayName)
+                        .font(.headline)
+                        .foregroundStyle(emphasized ? Palette.teal : Color.primary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Text(choice.nativeName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemBackground).opacity(emphasized ? 0.9 : 0.6))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
+        .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground).opacity(emphasized ? 0.9 : 0.6))
-        )
+        .disabled(isLocked)
+        .opacity(isLocked ? 0.55 : 1)
+        .accessibilityLabel("\(accessibilityName)：\(choice.displayName)")
+        .accessibilityHint("点按打开下拉菜单选择语言")
     }
 }
 

@@ -25,7 +25,7 @@
 - **系统音频采集**：iOS 27 的 `SCContentSharingPicker` + `SCStream`，直接采集其他 App 正在播放的声音，不录麦克风、不用 Broadcast 扩展。
 - **端侧转写与翻译**：`SpeechAnalyzer` 流式转写 + Apple Translation 本地翻译，音频与文字不离开设备，无账号、无 API 费用。
 - **多源语言**：英语 / 日语 / 韩语 → 简体中文；语言包在「语言」页按需下载、随时删除，可提前准备。
-- **对话模式**：底部导航新增「对话」，两位使用者各戴一只 AirPods，面对面双向同传——你戴右耳只听到中文译文、对方戴左耳只听到外语译文；自动检测中 / 英 / 日 / 韩，物理分左右声道（数据层写入单声道，任何耳机路由都可靠）。
+- **对话模式**：底部导航新增「对话」，两位使用者各戴一只 AirPods，面对面双向同传——默认你戴右耳听到中文译文、对方戴左耳听到外语译文；可在顶部下拉菜单切换双方语言与方向；自动检测中 / 英 / 日 / 韩，物理分左右声道（数据层写入单声道，任何耳机路由都可靠）。
 - **音色与语速设置**：女声一档、播报语速 X0.8 / X1.0 / X1.25 / X1.5、英文播报口音 美式 / 英式，支持试听。中文译文改为**端侧离线神经网络音色**（sherpa-onnx VITS）：女声「小雅」（22.05 kHz，自然年轻的女声），不再依赖系统普通话语音或女声降调；模型随包内置、压缩后约 21 MB，全程不联网。英文内容仍用系统英文语音按口音播报。播报时压低原声（`.duckOthers`），播完自动恢复。
 - **灵动岛与锁屏实时活动**：同传同译、对话翻译、沉浸式翻译进行时，灵动岛（紧凑 / 展开 / 最小）与锁屏同步显示「功能 + 状态 + 语言方向 + 计时」；同传支持暂停 / 继续，三个功能均可直接结束。只显示状态，不显示字幕。
 - **画中画场景支持**：视频切到画中画后继续采集与翻译；系统在画中画切换时停掉采集流会自动重建，灵动岛状态在后台持续同步。
@@ -105,7 +105,7 @@ LiveInterpreter/
 | 播报 | `Speech/SpeechPlayer.swift`、`Speech/VoiceOptions.swift` | 队列上限 2 句；中文优先走神经网络音色，英文 / 失败回退系统语音；女声一档、语速 X0.8 / X1.0 / X1.25 / X1.5、英文口音 美式 / 英式；过滤趣味语音与 Siri 语音；语音映射做进程内缓存与后台预热 |
 | 神经网络音色 | `Speech/NeuralVoice.swift`、`Support/LiveInterpreter-Bridging-Header.h` | 桥接 sherpa-onnx C API（v2.0.4，动态框架内嵌 onnxruntime）；后台串行队列加载 `NeuralVoices/female`（小雅 int8，22.05 kHz，约 21 MB）并合成 WAV（单声道或指定声道）；启动 / 切换音色时后台预热；失败回退系统语音 |
 | 编排 | `App/Interpreter.swift` | 采集 → 转写 → 翻译 → 实时活动状态 → 播报；暂停 / 继续 / 结束与错误收敛 |
-| 对话模式 | `Conversation/`（`MicrophoneCapture`、`ConversationTranscriber`、`ConversationTranslator`、`ConversationSpeaker`、`ConversationController`、`ConversationLanguage`） | 麦克风采集（AVAudioEngine）→ 并行多语言转写 + 语言检测 → 双向翻译 → 物理分声道播报（中文右耳、外语左耳）；中文用神经网络音色、外语用系统语音写 PCM 后包 WAV |
+| 对话模式 | `Conversation/`（`MicrophoneCapture`、`ConversationTranscriber`、`ConversationTranslator`、`ConversationSpeaker`、`ConversationController`、`ConversationLanguage`） | 麦克风采集（AVAudioEngine）→ 并行多语言转写 + 语言检测 → 双向翻译 → 物理分声道播报（默认中文右耳、外语左耳，反向方向自动对调）；中文用神经网络音色、外语用系统语音写 PCM 后包 WAV |
 | 采集 | `Capture/SystemAudioCapture.swift` | ScreenCaptureKit 音频采集；记住最近一次过滤器，系统停流（画中画 / 源 App 上下文变化）时自动重建最多 3 次；用户主动停止按正常结束处理 |
 | 实时活动 | `LiveInterpreter/LiveActivity/LiveActivityController.swift`、`Shared/TranslationActivityAttributes.swift`、`Shared/LiveActivityControl.swift`、`Shared/LiveActivityIntents.swift` | 开始 / 暂停 / 结束实时活动；状态含功能类型、是否暂停、语言方向、开始时间；灵动岛与锁屏按钮通过 `LiveActivityIntent` 发送暂停 / 继续 / 结束指令 |
 | 实时活动界面 | `LiveInterpreterLiveActivity/TranslationLiveActivity.swift` | `ActivityConfiguration`：灵动岛展开 / 紧凑 / 最小 + 锁屏卡片；只显示状态与计时，不显示字幕；同传带暂停 / 继续，全部功能带结束 |

@@ -38,49 +38,75 @@ struct ConversationView: View {
 
     private var languageBar: some View {
         HStack(spacing: 12) {
-            languageLabel("中文", native: "普通话", isMine: true)
+            Menu {
+                ForEach(LanguageChoice.allCases) { choice in
+                    Button {
+                        conversation.selectMyLanguage(choice)
+                    } label: {
+                        if choice == conversation.myChoice {
+                            Label(choice.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(choice.displayName)
+                        }
+                    }
+                }
+            } label: {
+                languageLabel(
+                    conversation.myLanguage.displayName,
+                    native: conversation.myLanguage.nativeName,
+                    emphasized: true
+                )
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .disabled(conversation.isBusy)
+            .opacity(conversation.isBusy ? 0.55 : 1)
+            .accessibilityLabel("我的语言：\(conversation.myLanguage.displayName)")
+            .accessibilityHint("点按打开下拉菜单选择我的语言")
 
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             Menu {
-                ForEach(ConversationLanguage.foreignCases) { language in
+                ForEach(LanguageChoice.allCases) { choice in
                     Button {
-                        switchForeign(to: language)
+                        conversation.selectOtherLanguage(choice)
                     } label: {
-                        if conversation.foreignLanguage == language {
-                            Label(language.displayName, systemImage: "checkmark")
+                        if choice == conversation.otherChoice {
+                            Label(choice.displayName, systemImage: "checkmark")
                         } else {
-                            Text(language.displayName)
+                            Text(choice.displayName)
                         }
                     }
                 }
             } label: {
                 languageLabel(
-                    conversation.foreignLanguage.displayName,
-                    native: conversation.foreignLanguage.nativeName,
-                    isMine: false
+                    conversation.otherLanguage.displayName,
+                    native: conversation.otherLanguage.nativeName,
+                    emphasized: false
                 )
             }
-            .disabled(conversation.isListening)
-            .opacity(conversation.isListening ? 0.55 : 1)
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .disabled(conversation.isBusy)
+            .opacity(conversation.isBusy ? 0.55 : 1)
+            .accessibilityLabel("对方语言：\(conversation.otherLanguage.displayName)")
+            .accessibilityHint("点按打开下拉菜单选择对方语言")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
 
-    private func languageLabel(_ title: String, native: String, isMine: Bool) -> some View {
+    private func languageLabel(_ title: String, native: String, emphasized: Bool) -> some View {
         VStack(spacing: 2) {
             HStack(spacing: 5) {
                 Text(title)
                     .font(.headline)
-                    .foregroundStyle(.primary)
-                if !isMine {
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
+                    .foregroundStyle(emphasized ? Palette.teal : Color.primary)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
             Text(native)
                 .font(.caption2)
@@ -92,6 +118,7 @@ struct ConversationView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color(uiColor: .secondarySystemBackground))
         )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: - 对话列表
@@ -172,7 +199,7 @@ struct ConversationView: View {
     }
 
     private var liveBubble: some View {
-        let isMine = conversation.liveLanguage?.isChinese ?? false
+        let isMine = conversation.liveLanguage.map { $0 == conversation.myLanguage } ?? false
         return HStack {
             if isMine { Spacer(minLength: 48) }
             HStack(spacing: 6) {
@@ -260,7 +287,7 @@ struct ConversationView: View {
             .accessibilityLabel(conversation.isListening ? "结束对话" : "开始对话")
 
             Text(conversation.isListening
-                 ? "聆听中 · 中文进右耳、\(conversation.foreignLanguage.displayName)进左耳"
+                 ? "聆听中 · \(conversation.myLanguage.displayName)进右耳、\(conversation.otherLanguage.displayName)进左耳"
                  : "开始后自动识别双方语言并互译")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -268,11 +295,6 @@ struct ConversationView: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 8)
-    }
-
-    private func switchForeign(to language: ConversationLanguage) {
-        guard !conversation.isListening else { return }
-        conversation.foreignLanguage = language
     }
 }
 

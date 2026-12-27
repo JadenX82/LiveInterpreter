@@ -138,3 +138,52 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
+
+/// 方向栏下拉菜单里可选的语言（中文 + 各外语）。
+/// 同传同译、沉浸式翻译与对话翻译的方向选择统一使用这套选项，
+/// 保证三个功能的下拉菜单内容一致、可自由选择「中 → 外」或「外 → 中」。
+enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case chinese = "zh"
+    case english = "en"
+    case japanese = "ja"
+    case korean = "ko"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .chinese: return TranslationDirection.chineseDisplayName
+        case .english: return SourceLanguage.english.displayName
+        case .japanese: return SourceLanguage.japanese.displayName
+        case .korean: return SourceLanguage.korean.displayName
+        }
+    }
+
+    var nativeName: String {
+        switch self {
+        case .chinese: return TranslationDirection.chineseNativeName
+        case .english: return SourceLanguage.english.nativeName
+        case .japanese: return SourceLanguage.japanese.nativeName
+        case .korean: return SourceLanguage.korean.nativeName
+        }
+    }
+
+    /// 对应的外语；中文返回 nil。
+    var sourceLanguage: SourceLanguage? {
+        switch self {
+        case .chinese: return nil
+        case .english: return .english
+        case .japanese: return .japanese
+        case .korean: return .korean
+        }
+    }
+
+    /// 由外语生成对应菜单项。
+    init(sourceLanguage: SourceLanguage) {
+        switch sourceLanguage {
+        case .english: self = .english
+        case .japanese: self = .japanese
+        case .korean: self = .korean
+        }
+    }
+}
