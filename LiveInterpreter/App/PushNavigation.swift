@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// 全 App 页面转场规格（定稿参数，所有通过卡片进入的二级页面统一复用）。
+///
+/// | 项目 | 值 |
+/// |---|---|
+/// | 进入动画 | 0.35s |
+/// | 返回动画 | 0.35s |
+/// | 曲线 | `timingCurve(0.25, 0.46, 0.45, 1)` |
+/// | 手势 | 左边缘右滑跟手返回，松手按位移/速度判定完成或回弹 |
+///
+/// 约定：任何新增页面从卡片进入时都走 `PushNavigation`，不要退回系统
+/// `NavigationStack` 推入，也不要另写淡入淡出；改时长/曲线只改这里。
+enum AppPageTransition {
+    /// 进入动画与返回动画共用的时长（秒）。
+    static let duration: Double = 0.35
+    /// 缓动曲线：cubic-bezier(0.25, 0.46, 0.45, 1)（easeOutQuad），收尾利落。
+    static let animation: Animation = .timingCurve(0.25, 0.46, 0.45, 1, duration: duration)
+}
+
 /// 自建横向推入 / 退出转场容器（替代 NavigationStack 的 push 跳转）。
 ///
 /// - 进入二级页：新页面从右侧滑入，底层页面向左移动 30% 并逐渐压暗；
@@ -18,13 +36,9 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
     /// 是否已通过左边缘拖拽激活返回手势。
     @State private var isDraggingBack = false
 
-    private static var pushAnimation: Animation {
-        .timingCurve(0.25, 0.46, 0.45, 1, duration: 0.35)
-    }
+    private static var pushAnimation: Animation { AppPageTransition.animation }
 
-    private static var popAnimation: Animation {
-        .timingCurve(0.25, 0.46, 0.45, 1, duration: 0.35)
-    }
+    private static var popAnimation: Animation { AppPageTransition.animation }
 
     /// 左边缘手势的起始判定宽度（pt）。
     private static var edgeWidth: CGFloat { 26 }
