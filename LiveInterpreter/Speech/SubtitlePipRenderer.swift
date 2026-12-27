@@ -297,21 +297,24 @@ final class SubtitlePipRenderer {
             return
         }
 
-        // 字号自适应：若最新一条单独就放不下窗格，整体逐步缩小直到能完整显示。
-        var fontSize = baseFontSize
+        // 字号自适应：先确定最新一条的基准字号（若单独就放不下窗格，则逐步缩小直到能完整显示）；
+        // 历史句在该基准上按「越旧越小、越近越大」逐级递减字号。
+        var newestFontSize = baseFontSize
         var heights: [CGFloat] = []
         for _ in 0..<6 {
-            heights = entries.map { entry in
-                measureHeight(entry.text, fontSize: fontSize, weight: weight, width: paneRect.width)
+            heights = entries.enumerated().map { index, entry in
+                let distance = entries.count - 1 - index
+                let size = fontSizeForDistance(distance, newestFontSize: newestFontSize)
+                return measureHeight(entry.text, fontSize: size, weight: weight, width: paneRect.width)
             }
             if let newestHeight = heights.last, newestHeight <= paneRect.height {
                 break
             }
-            fontSize *= 0.90
+            newestFontSize *= 0.90
         }
 
         let count = entries.count
-        let spacing = max(2, fontSize * spacingRatio)
+        let spacing = max(2, newestFontSize * spacingRatio)
         let contentHeight = heights.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
 
         // 滚动动画状态机：
@@ -379,8 +382,9 @@ final class SubtitlePipRenderer {
             let drawRect = CGRect(x: paneRect.minX, y: y, width: paneRect.width, height: height)
             // 完全滚出窗格的条目直接跳过，减少无谓绘制。
             if y + height > paneRect.minY - 0.5, y < paneRect.maxY + 0.5 {
+                let entryFontSize = fontSizeForDistance(distance, newestFontSize: newestFontSize)
                 let attrs = textAttributes(
-                    size: fontSize,
+                    size: entryFontSize,
                     weight: weight,
                     color: color.withAlphaComponent(alpha)
                 )
@@ -395,6 +399,12 @@ final class SubtitlePipRenderer {
         }
 
         context.restoreGState()
+    }
+
+    /// 历史句字号随「距最新一句的条数」递减：最新一句保持基准字号，越旧越小，最低约 0.56 倍。
+    private func fontSizeForDistance(_ distance: Int, newestFontSize: CGFloat) -> CGFloat {
+        let scale = max(0.56, pow(0.86, CGFloat(distance)))
+        return newestFontSize * scale
     }
 
     /// 组装一个窗格的条目：历史文本 + 实时文本（若与最后一条相同则不重复）。
