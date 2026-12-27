@@ -144,31 +144,9 @@ final class SubtitlePipRenderer {
             }
 
             let inset = max(10, size.height * 0.062)
-            let headerFontSize = max(9, size.height * 0.054)
-            let headerY = max(8, size.height * 0.052)
-            let dotRadius = max(2.2, size.height * 0.013)
 
-            // 顶部状态条：只保留左侧圆点 +「实时翻译」，右上角不再显示状态文字。
-            let dotRect = CGRect(
-                x: inset,
-                y: headerY + (headerFontSize - dotRadius * 2) / 2,
-                width: dotRadius * 2,
-                height: dotRadius * 2
-            )
-            colors.accent.setFill()
-            cg.fillEllipse(in: dotRect)
-
-            let headerAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: headerFontSize, weight: .medium),
-                .foregroundColor: colors.secondaryText
-            ]
-            ("实时翻译" as NSString).draw(
-                at: CGPoint(x: dotRect.maxX + 5, y: headerY),
-                withAttributes: headerAttrs
-            )
-
-            // 内容区域：去掉顶部状态条与左右/底部安全边距。
-            let contentTop = headerY + headerFontSize + max(6, size.height * 0.038)
+            // 内容区域：顶部不再显示「● 实时翻译」状态条，字幕直接从顶部安全边距开始。
+            let contentTop = max(10, size.height * 0.055)
             let contentRect = CGRect(
                 x: inset,
                 y: contentTop,
@@ -289,9 +267,9 @@ final class SubtitlePipRenderer {
                 color: colors.secondaryText.withAlphaComponent(alpha)
             )
 
-            // 最新句可换两行，历史句压成一行，像字幕列表一样逐句堆叠。
-            let translationLines = isNewest ? 2 : 1
-            let sourceLines = 1
+            // 最新句最多 4 行、历史句最多 2 行，长句自动换行完整显示，不再单行截断。
+            let translationLines = isNewest ? 4 : 2
+            let sourceLines = isNewest ? 2 : 1
             let translationHeight = showTranslation
                 ? cappedHeight(translation, attrs: translationAttrs, width: width, maxLines: translationLines, fontSize: translationSize)
                 : 0
@@ -364,7 +342,8 @@ final class SubtitlePipRenderer {
     private func textAttributes(size: CGFloat, weight: UIFont.Weight, color: UIColor) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
-        style.lineBreakMode = .byTruncatingTail
+        // 按词/字符自动换行，超出行数上限时才在末行截断。
+        style.lineBreakMode = .byWordWrapping
         style.lineSpacing = max(1, size * 0.12)
         return [
             .font: UIFont.systemFont(ofSize: size, weight: weight),
