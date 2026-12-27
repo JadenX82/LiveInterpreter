@@ -236,13 +236,14 @@ final class SubtitlePipController: NSObject, ObservableObject {
     ///    全屏视图完全盖住，系统判定「内容源不在屏幕上」，startPictureInPicture() 静默无响应；
     /// 2. frame 取屏幕底部 16:9 区域（宽=屏宽、高=屏宽×9/16、贴底），
     ///    系统画中画浮窗直接从底部这块区域起飞，不再在左下角先摆一个 132×74 小窗；
-    /// 3. alpha = 1、isHidden = false、isUserInteractionEnabled = false。
-    private func attachSourceView() {
+    /// 3. alpha = preStartAlpha（start 传入 0 做实测：源视图完全透明上屏，看系统是否仍受理启动；
+    ///    若系统不认，看门狗会自动恢复 alpha=1 重试）、isHidden = false、isUserInteractionEnabled = false。
+    private func attachSourceView(preStartAlpha: CGFloat = 0) {
         guard let window = Self.keyWindow else {
             log("未找到 keyWindow，画中画可能无法启动")
             return
         }
-        sourceView.alpha = 1
+        sourceView.alpha = preStartAlpha
         sourceView.isHidden = false
         sourceView.isUserInteractionEnabled = false
         let width = window.bounds.width
@@ -260,7 +261,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.layoutIfNeeded()
         window.layoutIfNeeded()
         preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
-        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，屏幕底部 16:9，window 顶层，alpha=1）")
+        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，屏幕底部 16:9，window 顶层，alpha=\(sourceView.alpha)）")
     }
 
     /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。
@@ -275,13 +276,19 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
     }
 
-    /// 启动看门狗：若 0.8s 内系统连 willStart 都没回调，重试一次 startPictureInPicture()；
-    /// 再等 1.2s 仍无响应，就把关键状态写进日志并上报错误，避免「点了没反应」无从排查。
+    /// 启动看门狗：若 0.8s 内系统连 willStart 都没回调，先把源视图恢复为 alpha=1（兜底：系统可能因
+    /// 源视图完全透明而不受理启动），再重试一次 startPictureInPicture()；再等 1.2s 仍无响应，
+    /// 就把关键状态写进日志并上报错误，避免「点了没反应」无从排查。
     private func startWatchdog() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             guard let self, let controller = self.pipController,
                   !self.willStartNotified, !controller.isPictureInPictureActive else { return }
-            self.log("0.8s 内未收到 willStart，重试一次 startPictureInPicture()（app=\(UIApplication.shared.applicationState.rawValue)，possible=\(controller.isPictureInPicturePossible)，readyForDisplay=\(self.displayLayer.isReadyForDisplay)，layerStatus=\(self.displayLayer.status.rawValue)）")
+            let previousAlpha = self.sourceView.alpha
+            if previousAlpha < 1 {
+                self.sourceView.alpha = 1
+                self.log("alpha=\(previousAlpha) 未被系统受理，已恢复 alpha=1 重试")
+            }
+            self.log("0.8s 内未收到 willStart，重试一次 startPictureInPicture()（app=\(UIApplication.shared.applicationState.rawValue)，possible=\(controller.isPictureInPicturePossible)，readyForDisplay=\(self.displayLayer.isReadyForDisplay)，layerStatus=\(self.displayLayer.status.rawValue)，alpha=\(self.sourceView.alpha)）")
             controller.startPictureInPicture()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 guard let self, let controller = self.pipController,
@@ -459,8 +466,8 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        // 用户点 PiP 的「返回 App」：把 displayLayer 重新挂回 key window。
-        attachSourceView()
+        // 用户点 PiP 的「返回 App」：把 displayLayer 重新挂回 key window（此时恢复可见，便于缩回动画）。
+        attachSourceView(preStartAlpha: 1)
         completionHandler(true)
     }
 }
