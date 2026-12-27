@@ -22,6 +22,7 @@ struct LanguageView: View {
     var body: some View {
         NavigationStack {
             List {
+                directionSection
                 sourceSection
                 packSection
                 if let message {
@@ -39,12 +40,13 @@ struct LanguageView: View {
             }
             .translationTask(prepareConfiguration) { session in
                 guard let language = preparingLanguage else { return }
+                let pair = language.pairTitle(direction: interpreter.direction)
                 do {
                     // 首次会弹出系统下载授权；已安装时立即返回。
                     try await session.prepareTranslation()
-                    message = "\(language.pairTitle) 语言包已就绪，可以开始同传。"
+                    message = "\(pair) 语言包已就绪，可以开始同传。"
                 } catch {
-                    message = "\(language.pairTitle) 语言包准备失败：\(error.localizedDescription)"
+                    message = "\(pair) 语言包准备失败：\(error.localizedDescription)"
                 }
                 preparingLanguage = nil
                 prepareConfiguration = nil
@@ -56,10 +58,42 @@ struct LanguageView: View {
             .onChange(of: interpreter.sourceLanguage) { _, _ in
                 message = nil
             }
+            .onChange(of: interpreter.direction) { _, _ in
+                message = nil
+                Task { await refreshPackStates() }
+            }
         }
     }
 
-    // MARK: - 源语言
+    // MARK: - 翻译方向
+
+    private var directionSection: some View {
+        Section {
+            Picker("翻译方向", selection: directionBinding) {
+                ForEach(TranslationDirection.allCases) { direction in
+                    Text(direction.title).tag(direction)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(interpreter.isBusy || preparingLanguage != nil)
+        } header: {
+            Text("翻译方向")
+        } footer: {
+            Text("正向：所选外语 → 中文；反向：中文 → 所选外语（译文为所选外语）。同传同译与沉浸式翻译共用此设置；对话翻译始终自动双向互译。")
+        }
+    }
+
+    private var directionBinding: Binding<TranslationDirection> {
+        Binding(
+            get: { interpreter.direction },
+            set: { newValue in
+                guard !interpreter.isBusy, preparingLanguage == nil, interpreter.direction != newValue else { return }
+                interpreter.direction = newValue
+            }
+        )
+    }
+
+    // MARK: - 外语选择
 
     private var sourceSection: some View {
         Section {
@@ -90,7 +124,7 @@ struct LanguageView: View {
                 .opacity(opacity(for: language))
             }
         } header: {
-            Text("源语言")
+            Text("外语")
         } footer: {
             Text(sourceFooter)
         }
@@ -104,9 +138,9 @@ struct LanguageView: View {
 
     private var sourceFooter: String {
         if interpreter.isBusy {
-            return "同传进行中，暂停或结束后才能切换源语言。"
+            return "同传进行中，暂停或结束后才能切换语言与方向。"
         }
-        return "选择要翻译的语音语言；译文固定为简体中文。"
+        return "选择与中文互译的外语；当前方向：\(interpreter.direction.title)。"
     }
 
     // MARK: - 语言包
@@ -116,7 +150,7 @@ struct LanguageView: View {
             ForEach(SourceLanguage.allCases) { language in
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(language.pairTitle)
+                        Text(language.pairTitle(direction: interpreter.direction))
                             .font(.body.weight(.medium))
                         Text(packDescription(for: language))
                             .font(.caption)
@@ -214,9 +248,10 @@ struct LanguageView: View {
         guard !interpreter.isBusy, preparingLanguage == nil else { return }
         message = nil
         preparingLanguage = language
+        let direction = interpreter.direction
         prepareConfiguration = TranslationSession.Configuration(
-            source: language.translationLanguage,
-            target: TranslationPair.target,
+            source: language.translationSourceLanguage(direction: direction),
+            target: language.translationTargetLanguage(direction: direction),
             preferredStrategy: .lowLatency
         )
     }
@@ -224,9 +259,13 @@ struct LanguageView: View {
     @MainActor
     private func refreshPackStates() async {
         let availability = LanguageAvailability()
+        let direction = interpreter.direction
         var result: [SourceLanguage: PackState] = [:]
         for language in SourceLanguage.allCases {
-            let status = await availability.status(from: language.translationLanguage, to: TranslationPair.target)
+            let status = await availability.status(
+                from: language.translationSourceLanguage(direction: direction),
+                to: language.translationTargetLanguage(direction: direction)
+            )
             switch status {
             case .installed:
                 result[language] = .installed

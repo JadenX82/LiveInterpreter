@@ -1,6 +1,35 @@
 import Foundation
 
-/// 支持的源语言（译文固定为简体中文）。
+/// 翻译方向：
+/// - 正向 `foreignToChinese`：所选外语 → 中文
+/// - 反向 `chineseToForeign`：中文 → 所选外语
+/// 同传同译、沉浸式翻译共用该方向；对话翻译始终自动双向互译，不受此开关影响。
+enum TranslationDirection: String, CaseIterable, Identifiable, Sendable {
+    case foreignToChinese = "foreignToChinese"
+    case chineseToForeign = "chineseToForeign"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .foreignToChinese: return "外语 → 中文"
+        case .chineseToForeign: return "中文 → 外语"
+        }
+    }
+
+    var isReverse: Bool { self == .chineseToForeign }
+
+    /// 中文（简体）的 Translation framework 标识。
+    static let chineseTranslationIdentifier = "zh-Hans"
+    /// 中文（普通话）的 Speech 区域标识。
+    static let chineseSpeechLocaleIdentifier = "zh-CN"
+    static let chineseDisplayName = "中文"
+    static let chineseNativeName = "普通话"
+
+    static let chineseTranslationLanguage = Locale.Language(identifier: chineseTranslationIdentifier)
+}
+
+/// 支持的外语（正向为源语言，反向为译文语言）。
 enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
     case english = "en"
     case japanese = "ja"
@@ -41,5 +70,71 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
         Locale.Language(identifier: translationIdentifier)
     }
 
+    /// 正向（外语 → 中文）的语言对标题；反向请用 `pairTitle(direction:)`。
     var pairTitle: String { "\(displayName) → 中文" }
+
+    // MARK: - 按方向解析语言对
+
+    /// 语言对标题，例如「英语 → 中文」/「中文 → 英语」。
+    func pairTitle(direction: TranslationDirection) -> String {
+        switch direction {
+        case .foreignToChinese:
+            return "\(displayName) → \(TranslationDirection.chineseDisplayName)"
+        case .chineseToForeign:
+            return "\(TranslationDirection.chineseDisplayName) → \(displayName)"
+        }
+    }
+
+    /// 实际"说话"的语言（语音识别使用的语言）。
+    func sourceDisplayName(direction: TranslationDirection) -> String {
+        switch direction {
+        case .foreignToChinese: return displayName
+        case .chineseToForeign: return TranslationDirection.chineseDisplayName
+        }
+    }
+
+    func sourceNativeName(direction: TranslationDirection) -> String {
+        switch direction {
+        case .foreignToChinese: return nativeName
+        case .chineseToForeign: return TranslationDirection.chineseNativeName
+        }
+    }
+
+    func sourceSpeechLocaleIdentifier(direction: TranslationDirection) -> String {
+        switch direction {
+        case .foreignToChinese: return speechLocaleIdentifier
+        case .chineseToForeign: return TranslationDirection.chineseSpeechLocaleIdentifier
+        }
+    }
+
+    /// 译文语言（播报 / 浮窗译文使用的语言）。
+    func targetDisplayName(direction: TranslationDirection) -> String {
+        switch direction {
+        case .foreignToChinese: return TranslationDirection.chineseDisplayName
+        case .chineseToForeign: return displayName
+        }
+    }
+
+    func targetNativeName(direction: TranslationDirection) -> String {
+        switch direction {
+        case .foreignToChinese: return TranslationDirection.chineseNativeName
+        case .chineseToForeign: return nativeName
+        }
+    }
+
+    /// Translation framework 的源语言。
+    func translationSourceLanguage(direction: TranslationDirection) -> Locale.Language {
+        switch direction {
+        case .foreignToChinese: return translationLanguage
+        case .chineseToForeign: return TranslationDirection.chineseTranslationLanguage
+        }
+    }
+
+    /// Translation framework 的目标语言。
+    func translationTargetLanguage(direction: TranslationDirection) -> Locale.Language {
+        switch direction {
+        case .foreignToChinese: return TranslationDirection.chineseTranslationLanguage
+        case .chineseToForeign: return translationLanguage
+        }
+    }
 }

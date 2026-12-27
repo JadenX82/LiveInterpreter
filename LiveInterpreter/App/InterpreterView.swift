@@ -14,6 +14,7 @@ struct InterpreterView: View {
             background
             ScrollView {
                 VStack(spacing: 16) {
+                    directionBar
                     statusCard
                     if let message = interpreter.errorMessage {
                         errorBanner(message)
@@ -51,6 +52,22 @@ struct InterpreterView: View {
                 endPoint: .bottomTrailing
             )
             .ignoresSafeArea()
+        }
+    }
+
+    // MARK: - 翻译方向栏
+
+    private var directionBar: some View {
+        let language = interpreter.sourceLanguage
+        let direction = interpreter.direction
+        return LanguageDirectionBar(
+            sourceTitle: language.sourceDisplayName(direction: direction),
+            sourceNative: language.sourceNativeName(direction: direction),
+            targetTitle: language.targetDisplayName(direction: direction),
+            targetNative: language.targetNativeName(direction: direction),
+            isLocked: interpreter.isBusy
+        ) {
+            interpreter.direction = direction.isReverse ? .foreignToChinese : .chineseToForeign
         }
     }
 
@@ -152,7 +169,7 @@ struct InterpreterView: View {
                     Text("播报音色")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("\(interpreter.voiceStyle.title) · \(interpreter.speechRate.title)")
+                    Text(voiceSummary)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                 }
@@ -274,9 +291,17 @@ struct InterpreterView: View {
         }
     }
 
-    /// 当前源语言描述，例如「英语 → 中文」。
+    /// 当前语言对描述，例如「英语 → 中文」或「中文 → 英语」。
     private var sourceDescription: String {
-        interpreter.sourceLanguage.pairTitle
+        interpreter.sourceLanguage.pairTitle(direction: interpreter.direction)
+    }
+
+    /// 播报音色摘要：中文译文用神经女声，反向（外语译文）用系统外语语音。
+    private var voiceSummary: String {
+        if interpreter.direction.isReverse {
+            return "系统\(interpreter.sourceLanguage.displayName)语音 · \(interpreter.speechRate.title)"
+        }
+        return "\(interpreter.voiceStyle.title) · \(interpreter.speechRate.title)"
     }
 
     private var statusDetail: String {

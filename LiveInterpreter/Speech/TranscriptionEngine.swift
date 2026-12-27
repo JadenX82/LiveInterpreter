@@ -3,12 +3,12 @@ import Foundation
 import Speech
 
 enum TranscriptionError: LocalizedError {
-    case unsupportedLocale(SourceLanguage)
+    case unsupportedLocale(String)
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedLocale(let language):
-            return "当前设备不支持\(language.displayName)的语音识别模型。"
+        case .unsupportedLocale(let name):
+            return "当前设备不支持\(name)的语音识别模型。"
         }
     }
 }
@@ -43,11 +43,14 @@ final class TranscriptionEngine {
         self.inputContinuation = continuation
     }
 
-    /// 解析出设备支持的对应语言资源，再创建引擎。
-    static func make(source: SourceLanguage) async throws -> TranscriptionEngine {
-        let requested = Locale(identifier: source.speechLocaleIdentifier)
+    /// 解析出设备支持的指定语音识别语言资源，再创建引擎。
+    /// - Parameters:
+    ///   - speechLocaleIdentifier: 例如 "en-US" / "ja-JP" / "ko-KR" / "zh-CN"。
+    ///   - displayName: 报错时展示的语言名，例如「中文」「英语」。
+    static func make(speechLocaleIdentifier: String, displayName: String) async throws -> TranscriptionEngine {
+        let requested = Locale(identifier: speechLocaleIdentifier)
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
-            throw TranscriptionError.unsupportedLocale(source)
+            throw TranscriptionError.unsupportedLocale(displayName)
         }
         return TranscriptionEngine(locale: locale)
     }

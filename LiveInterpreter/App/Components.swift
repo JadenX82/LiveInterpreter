@@ -98,6 +98,60 @@ struct GlassCircleButton: View {
     }
 }
 
+// MARK: - 翻译方向栏（源语言 ⇄ 译文语言）
+
+/// 功能页顶部的语言方向栏：左「源语言」、中间可点按切换方向、右「译文语言」。
+/// 同传同译与沉浸式翻译共用；反向（中文 → 所选外语）时左右两侧自动对调。
+struct LanguageDirectionBar: View {
+    let sourceTitle: String
+    let sourceNative: String
+    let targetTitle: String
+    let targetNative: String
+    /// 正在翻译（同传 / 浮窗进行中）时锁定方向，避免运行中切换导致引擎与设置不一致。
+    let isLocked: Bool
+    let onSwap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            chip(title: sourceTitle, native: sourceNative, emphasized: true)
+
+            Button(action: onSwap) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.teal)
+                    .frame(width: 38, height: 38)
+                    .background(Palette.teal.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isLocked)
+            .opacity(isLocked ? 0.45 : 1)
+            .accessibilityLabel("切换翻译方向")
+
+            chip(title: targetTitle, native: targetNative, emphasized: false)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .cardSurface()
+    }
+
+    private func chip(title: String, native: String, emphasized: Bool) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(emphasized ? Palette.teal : Color.primary)
+            Text(native)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemBackground).opacity(emphasized ? 0.9 : 0.6))
+        )
+    }
+}
+
 // MARK: - 页面顶部栏（自建转场用）
 
 /// 自建页面顶部栏：居中的标题 + 左侧圆形返回按钮。

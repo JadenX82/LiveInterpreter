@@ -66,7 +66,7 @@ struct RootView: View {
                 route = nil
             }
         case .immersive:
-            ImmersiveView(immersive: immersive, sourceLanguage: interpreter.sourceLanguage) {
+            ImmersiveView(immersive: immersive, interpreter: interpreter) {
                 route = nil
             }
         }

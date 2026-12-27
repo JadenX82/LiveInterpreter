@@ -1,17 +1,32 @@
 import AVFoundation
 import Foundation
 
+/// 播报语言：中文（端侧神经音色优先）或所选外语（系统 TTS）。
+enum SpeechLanguage: Equatable, Sendable {
+    case chinese
+    case foreign(SourceLanguage)
+
+    init(direction: TranslationDirection, foreign: SourceLanguage) {
+        switch direction {
+        case .foreignToChinese: self = .chinese
+        case .chineseToForeign: self = .foreign(foreign)
+        }
+    }
+}
+
 /// 译文播报 + 压低原声。
 /// 原理：自己的 AVAudioSession 用 .playback + [.mixWithOthers, .duckOthers]，
 /// 只有在本 App 真正发声（朗读译文）时，系统才会把其他 App 的音频压下去，播完自动恢复。
 ///
 /// 中文译文优先用端侧神经网络音色（`NeuralVoiceEngine`，原生 AI 女声）离线合成，
 /// 再用 AVAudioPlayer 播出；英文内容、模型缺失或合成失败时回退到系统 `AVSpeechSynthesizer`。
+/// 反向翻译（中文 → 外语）时按目标外语选择系统 TTS 音色（英 / 日 / 韩）。
 @MainActor
 final class SpeechPlayer: NSObject {
     private struct Pending {
         let id: UUID?
         let text: String
+        let language: SpeechLanguage
     }
 
     /// 诊断回调：开始播报 / 播完 / 被丢弃或打断。
@@ -119,7 +134,7 @@ final class SpeechPlayer: NSObject {
 
     // MARK: - 播报
 
-    func speak(_ text: String, id: UUID? = nil) {
+    func speak(_ text: String, id: UUID? = nil, language: SpeechLanguage = .chinese) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -127,7 +142,7 @@ final class SpeechPlayer: NSObject {
             let dropped = pending.removeFirst()
             onDrop?(dropped.id)
         }
-        pending.append(Pending(id: id, text: trimmed))
+        pending.append(Pending(id: id, text: trimmed, language: language))
         drainIfNeeded()
     }
 
@@ -162,10 +177,18 @@ final class SpeechPlayer: NSObject {
         currentID = item.id
         isBusy = true
 
-        if Self.isPredominantlyEnglish(item.text) || !NeuralVoiceEngine.hasModel(for: style) {
-            speakWithSystem(item.text)
-        } else {
-            speakWithNeural(item.text)
+        switch item.language {
+        case .chinese:
+            if Self.isPredominantlyEnglish(item.text) {
+                // 中文译文里夹带整句英文时，沿用英文口音播报。
+                speakWithSystem(item.text, language: .foreign(.english))
+            } else if !NeuralVoiceEngine.hasModel(for: style) {
+                speakWithSystem(item.text, language: .chinese)
+            } else {
+                speakWithNeural(item.text)
+            }
+        case .foreign(let language):
+            speakWithSystem(item.text, language: .foreign(language))
         }
     }
 
@@ -181,14 +204,14 @@ final class SpeechPlayer: NSObject {
             case .success(let wav):
                 self.playNeural(wav, fallbackText: text)
             case .failure:
-                self.speakWithSystem(text)
+                self.speakWithSystem(text, language: .chinese)
             }
         }
     }
 
     private func playNeural(_ wav: Data, fallbackText: String) {
         guard let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) else {
-            speakWithSystem(fallbackText)
+            speakWithSystem(fallbackText, language: .chinese)
             return
         }
         player.delegate = self
@@ -200,21 +223,27 @@ final class SpeechPlayer: NSObject {
         } else {
             player.delegate = nil
             neuralPlayer = nil
-            speakWithSystem(fallbackText)
+            speakWithSystem(fallbackText, language: .chinese)
         }
     }
 
-    private func speakWithSystem(_ text: String) {
+    private func speakWithSystem(_ text: String, language: SpeechLanguage) {
         let utterance = AVSpeechUtterance(string: text)
-        if Self.isPredominantlyEnglish(text) {
-            // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
-            utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
-                ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
-            utterance.pitchMultiplier = 1.0
-        } else {
-            // 模型缺失时的中文兜底：系统女声。
+        switch language {
+        case .chinese:
             utterance.voice = VoiceCatalog.voice(for: style) ?? AVSpeechSynthesisVoice(language: "zh-CN")
             utterance.pitchMultiplier = VoiceCatalog.pitch(for: style)
+        case .foreign(let foreign):
+            switch foreign {
+            case .english:
+                // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
+                utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
+                    ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
+            case .japanese, .korean:
+                // 日 / 韩译文用系统对应语言的离线语音，音高保持原样。
+                utterance.voice = AVSpeechSynthesisVoice(language: foreign.speechLocaleIdentifier)
+            }
+            utterance.pitchMultiplier = 1.0
         }
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * ratePreset.rate
         utterance.preUtteranceDelay = 0

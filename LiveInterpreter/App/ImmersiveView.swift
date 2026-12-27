@@ -8,7 +8,7 @@ import Combine
 /// 链路复用 ImmersiveInterpreter，本页只负责交互编排。
 struct ImmersiveView: View {
     @ObservedObject var immersive: ImmersiveInterpreter
-    let sourceLanguage: SourceLanguage
+    @ObservedObject var interpreter: Interpreter
     let onBack: () -> Void
 
     @State private var showGuide = false
@@ -20,6 +20,7 @@ struct ImmersiveView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     introCard
+                    directionBar
                     if let error = immersive.errorMessage, !error.isEmpty {
                         errorBanner(error)
                     }
@@ -82,6 +83,22 @@ struct ImmersiveView: View {
             Palette.purple.opacity(0.06),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
+    }
+
+    // MARK: - 翻译方向栏
+
+    private var directionBar: some View {
+        let language = interpreter.sourceLanguage
+        let direction = interpreter.direction
+        return LanguageDirectionBar(
+            sourceTitle: language.sourceDisplayName(direction: direction),
+            sourceNative: language.sourceNativeName(direction: direction),
+            targetTitle: language.targetDisplayName(direction: direction),
+            targetNative: language.targetNativeName(direction: direction),
+            isLocked: immersive.isBusy
+        ) {
+            interpreter.direction = direction.isReverse ? .foreignToChinese : .chineseToForeign
+        }
     }
 
     // MARK: - 音视频翻译模块（快捷开启）
@@ -182,6 +199,11 @@ struct ImmersiveView: View {
         }
     }
 
+    /// 当前方向的译文语言名（正向「中文」，反向为所选外语）。
+    private var targetDisplayName: String {
+        interpreter.sourceLanguage.targetDisplayName(direction: interpreter.direction)
+    }
+
     // MARK: - 引导浮层（确认后才真正开始）
 
     private var guideOverlay: some View {
@@ -209,7 +231,7 @@ struct ImmersiveView: View {
                     Text("开始音视频翻译")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.white)
-                    Text("将在系统面板选择内容来源，只采集声音、不采集画面，实时翻译成中文并悬浮显示。")
+                    Text("将在系统面板选择内容来源，只采集声音、不采集画面，实时翻译成\(targetDisplayName)并悬浮显示。")
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.72))
                         .multilineTextAlignment(.center)
@@ -218,7 +240,7 @@ struct ImmersiveView: View {
 
                 Button {
                     showGuide = false
-                    immersive.begin(sourceLanguage: sourceLanguage)
+                    immersive.begin(sourceLanguage: interpreter.sourceLanguage, direction: interpreter.direction)
                 } label: {
                     Label("开始", systemImage: "play.fill")
                         .font(.headline)

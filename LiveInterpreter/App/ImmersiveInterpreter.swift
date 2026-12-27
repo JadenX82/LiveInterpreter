@@ -63,7 +63,7 @@ final class ImmersiveInterpreter: ObservableObject {
     /// 若在画中画启动途中弹出共享面板 / 授权弹窗，App 会切到 inactive，导致画中画启动被系统
     /// 拒绝（表现就是“开关开了但浮窗不出现”）。因此这里先同步拉起画中画，等它真正启动成功
     /// （didStart 回调）后再弹共享面板；启动失败则不弹面板、直接透出错误。
-    func begin(sourceLanguage: SourceLanguage) {
+    func begin(sourceLanguage: SourceLanguage, direction: TranslationDirection = .foreignToChinese) {
         guard !isBusy else { return }
         status = .preparing
         errorMessage = nil
@@ -78,7 +78,7 @@ final class ImmersiveInterpreter: ObservableObject {
                 self.pipStartTimeoutTask?.cancel()
                 self.pipStartTimeoutTask = nil
                 guard self.status == .preparing else { return }
-                await self.prepareAndPresent(sourceLanguage: sourceLanguage)
+                await self.prepareAndPresent(sourceLanguage: sourceLanguage, direction: direction)
             }
         }
 
@@ -108,7 +108,7 @@ final class ImmersiveInterpreter: ObservableObject {
         if pip.isActive {
             // 画中画已在运行：直接弹共享面板。
             Task { [weak self] in
-                await self?.prepareAndPresent(sourceLanguage: sourceLanguage)
+                await self?.prepareAndPresent(sourceLanguage: sourceLanguage, direction: direction)
             }
         } else {
             // 同步拉起画中画：确保 startPictureInPicture 在用户手势链、App foregroundActive 时被调用。
@@ -117,13 +117,16 @@ final class ImmersiveInterpreter: ObservableObject {
     }
 
     /// 异步完成剩余初始化：授权 → 建引擎 → 弹共享面板选音源。
-    private func prepareAndPresent(sourceLanguage: SourceLanguage) async {
-        pip.log("准备音视频翻译：\(sourceLanguage.pairTitle)")
+    private func prepareAndPresent(sourceLanguage: SourceLanguage, direction: TranslationDirection) async {
+        pip.log("准备音视频翻译：\(sourceLanguage.pairTitle(direction: direction))")
         do {
             try await ensureSpeechAuthorization()
-            try await ensureTranslationAvailable(for: sourceLanguage)
+            try await ensureTranslationAvailable(for: sourceLanguage, direction: direction)
 
-            let transcription = try await TranscriptionEngine.make(source: sourceLanguage)
+            let transcription = try await TranscriptionEngine.make(
+                speechLocaleIdentifier: sourceLanguage.sourceSpeechLocaleIdentifier(direction: direction),
+                displayName: sourceLanguage.sourceDisplayName(direction: direction)
+            )
             transcription.onResult = { [weak self] text, isFinal in
                 Task { @MainActor [weak self] in
                     self?.handleTranscript(text, isFinal: isFinal)
@@ -131,7 +134,7 @@ final class ImmersiveInterpreter: ObservableObject {
             }
             try await transcription.prepare()
             engine = transcription
-            translator = TranslationEngine(source: sourceLanguage)
+            translator = TranslationEngine(source: sourceLanguage, direction: direction)
             pip.log("语音识别与翻译引擎就绪")
 
             // 定稿句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
@@ -312,17 +315,21 @@ final class ImmersiveInterpreter: ObservableObject {
         }
     }
 
-    private func ensureTranslationAvailable(for language: SourceLanguage) async throws {
-        let status = await LanguageAvailability().status(from: language.translationLanguage, to: TranslationPair.target)
+    private func ensureTranslationAvailable(for language: SourceLanguage, direction: TranslationDirection) async throws {
+        let pair = language.pairTitle(direction: direction)
+        let status = await LanguageAvailability().status(
+            from: language.translationSourceLanguage(direction: direction),
+            to: language.translationTargetLanguage(direction: direction)
+        )
         switch status {
         case .installed:
             return
         case .supported:
-            throw InterpreterError.translationNotInstalled(language)
+            throw InterpreterError.translationNotInstalled(pair)
         case .unsupported:
-            throw InterpreterError.translationUnsupported(language)
+            throw InterpreterError.translationUnsupported(pair)
         @unknown default:
-            throw InterpreterError.translationUnsupported(language)
+            throw InterpreterError.translationUnsupported(pair)
         }
     }
 

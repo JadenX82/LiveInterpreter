@@ -124,7 +124,7 @@ struct SubtitleProvider: TimelineProvider {
 extension SubtitleSnapshot {
     static let preview = SubtitleSnapshot(
         phase: .running,
-        sourceLanguage: "英语",
+        sourceLanguage: "英语 → 中文",
         lines: [
             SubtitleLine(
                 source: "The new update makes listening to foreign videos much easier.",
@@ -393,7 +393,7 @@ private struct SmallLayout: View {
             Spacer(minLength: 0)
 
             if !entry.snapshot.lines.isEmpty {
-                Text("\(entry.snapshot.sourceLanguage) → 中文")
+                Text(entry.snapshot.sourceLanguage)
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(colors.tertiary)
             }

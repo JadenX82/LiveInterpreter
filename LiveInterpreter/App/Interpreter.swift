@@ -6,17 +6,17 @@ import Translation
 
 enum InterpreterError: LocalizedError {
     case speechNotAuthorized
-    case translationNotInstalled(SourceLanguage)
-    case translationUnsupported(SourceLanguage)
+    case translationNotInstalled(String)
+    case translationUnsupported(String)
 
     var errorDescription: String? {
         switch self {
         case .speechNotAuthorized:
             return "未获得语音识别权限，请到系统设置里允许“即听同传”使用语音识别。"
-        case .translationNotInstalled(let language):
-            return "\(language.pairTitle) 语言包尚未安装，请先在「语言」页下载“\(language.pairTitle)”语言包。"
-        case .translationUnsupported(let language):
-            return "当前系统不支持\(language.pairTitle)的翻译。"
+        case .translationNotInstalled(let pair):
+            return "\(pair) 语言包尚未安装，请先在「语言」页下载“\(pair)”语言包。"
+        case .translationUnsupported(let pair):
+            return "当前系统不支持\(pair)的翻译。"
         }
     }
 }
@@ -50,6 +50,7 @@ final class Interpreter: ObservableObject {
     }
 
     private static let sourceLanguageKey = "interpreter.sourceLanguage"
+    private static let directionKey = "interpreter.direction"
     private static let voiceStyleKey = "interpreter.voiceStyle"
     private static let speechRateKey = "interpreter.speechRate"
     private static let englishAccentKey = "interpreter.englishAccent"
@@ -59,11 +60,20 @@ final class Interpreter: ObservableObject {
     @Published private(set) var liveSource = ""
     @Published var errorMessage: String?
 
-    /// 源语言：英语 / 日语 / 韩语，译文固定为简体中文。切换后持久化。
+    /// 所选外语：英语 / 日语 / 韩语。切换后持久化。
     @Published var sourceLanguage: SourceLanguage {
         didSet {
             guard sourceLanguage != oldValue else { return }
             UserDefaults.standard.set(sourceLanguage.rawValue, forKey: Self.sourceLanguageKey)
+        }
+    }
+
+    /// 翻译方向：正向「外语 → 中文」，反向「中文 → 所选外语」。全局共用，切换后持久化。
+    /// 同传进行中不能切换（语言包与引擎在开始时按当前方向建立）。
+    @Published var direction: TranslationDirection {
+        didSet {
+            guard direction != oldValue else { return }
+            UserDefaults.standard.set(direction.rawValue, forKey: Self.directionKey)
         }
     }
 
@@ -104,6 +114,8 @@ final class Interpreter: ObservableObject {
 
     private var translator: TranslationEngine?
     private var engine: TranscriptionEngine?
+    /// 本次同传的译文播报语言（开始时按方向固定，播报时透传给 SpeechPlayer）。
+    private var targetSpeechLanguage: SpeechLanguage = .chinese
     private var pipelineTask: Task<Void, Never>?
     private var sentenceContinuation: AsyncStream<PendingSentence>.Continuation?
     /// 累积尚未翻译的 final 片段，合并被断句切碎的短句，提升翻译准确率。
@@ -126,6 +138,8 @@ final class Interpreter: ObservableObject {
     init() {
         let savedLanguage = UserDefaults.standard.string(forKey: Self.sourceLanguageKey)
             .flatMap(SourceLanguage.init(rawValue:)) ?? .english
+        let savedDirection = UserDefaults.standard.string(forKey: Self.directionKey)
+            .flatMap(TranslationDirection.init(rawValue:)) ?? .foreignToChinese
         let savedVoice = SpeechVoiceStyle.resolveSaved(
             UserDefaults.standard.string(forKey: Self.voiceStyleKey)
         )
@@ -137,6 +151,7 @@ final class Interpreter: ObservableObject {
         )
 
         self.sourceLanguage = savedLanguage
+        self.direction = savedDirection
         self.voiceStyle = savedVoice
         self.speechRate = savedRate
         self.englishAccent = savedAccent
@@ -172,12 +187,16 @@ final class Interpreter: ObservableObject {
         liveSource = ""
 
         let language = sourceLanguage
+        let currentDirection = direction
         do {
             try await ensureSpeechAuthorization()
-            try await ensureTranslationAvailable(for: language)
+            try await ensureTranslationAvailable(for: language, direction: currentDirection)
 
-            // 建立单语言转写与翻译引擎（译文固定为简体中文）。
-            let transcription = try await TranscriptionEngine.make(source: language)
+            // 按当前方向建转写与翻译引擎：正向 外语→中文，反向 中文→所选外语。
+            let transcription = try await TranscriptionEngine.make(
+                speechLocaleIdentifier: language.sourceSpeechLocaleIdentifier(direction: currentDirection),
+                displayName: language.sourceDisplayName(direction: currentDirection)
+            )
             transcription.onResult = { [weak self] text, isFinal in
                 Task { @MainActor [weak self] in
                     self?.handleTranscript(text, isFinal: isFinal)
@@ -185,7 +204,8 @@ final class Interpreter: ObservableObject {
             }
             try await transcription.prepare()
             engine = transcription
-            translator = TranslationEngine(source: language)
+            translator = TranslationEngine(source: language, direction: currentDirection)
+            targetSpeechLanguage = SpeechLanguage(direction: currentDirection, foreign: language)
 
             // 已定稿的句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
             let (stream, continuation) = AsyncStream.makeStream(of: PendingSentence.self)
@@ -249,7 +269,7 @@ final class Interpreter: ObservableObject {
         status = .listening
         // 采集真正开始后再启动后台保活，保证切后台后播报与采集都不被系统中断。
         keepAlive.start()
-        widgets.start(language: sourceLanguage.displayName)
+        widgets.start(language: sourceLanguage.pairTitle(direction: direction))
         widgetSessionActive = true
         startHeartbeat()
     }
@@ -434,7 +454,7 @@ final class Interpreter: ObservableObject {
 
             // 按句更新桌面小组件。
             widgets.append(source: sentence.text, translation: translation)
-            player.speak(translation, id: traceID)
+            player.speak(translation, id: traceID, language: targetSpeechLanguage)
         } catch {
             diagnostics.noteDrop()
             errorMessage = "翻译失败：\(error.localizedDescription)"
@@ -488,17 +508,21 @@ final class Interpreter: ObservableObject {
         }
     }
 
-    private func ensureTranslationAvailable(for language: SourceLanguage) async throws {
-        let status = await LanguageAvailability().status(from: language.translationLanguage, to: TranslationPair.target)
+    private func ensureTranslationAvailable(for language: SourceLanguage, direction: TranslationDirection) async throws {
+        let pair = language.pairTitle(direction: direction)
+        let status = await LanguageAvailability().status(
+            from: language.translationSourceLanguage(direction: direction),
+            to: language.translationTargetLanguage(direction: direction)
+        )
         switch status {
         case .installed:
             return
         case .supported:
-            throw InterpreterError.translationNotInstalled(language)
+            throw InterpreterError.translationNotInstalled(pair)
         case .unsupported:
-            throw InterpreterError.translationUnsupported(language)
+            throw InterpreterError.translationUnsupported(pair)
         @unknown default:
-            throw InterpreterError.translationUnsupported(language)
+            throw InterpreterError.translationUnsupported(pair)
         }
     }
 

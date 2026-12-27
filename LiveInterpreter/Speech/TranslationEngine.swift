@@ -2,8 +2,8 @@ import Foundation
 import Translation
 
 enum TranslationPair {
-    /// 译文固定为简体中文。
-    static let target = Locale.Language(identifier: "zh-Hans")
+    /// 正向译文固定为简体中文。
+    static let target = TranslationDirection.chineseTranslationLanguage
 
     static func source(_ language: SourceLanguage) -> Locale.Language {
         language.translationLanguage
@@ -11,15 +11,15 @@ enum TranslationPair {
 }
 
 enum TranslationEngineError: LocalizedError {
-    case notInstalled(SourceLanguage)
-    case unsupported(SourceLanguage)
+    case notInstalled(String)
+    case unsupported(String)
 
     var errorDescription: String? {
         switch self {
-        case .notInstalled(let language):
-            return "\(language.pairTitle) 语言包尚未安装，请先在「语言」页下载对应语言包。"
-        case .unsupported(let language):
-            return "当前系统不支持\(language.pairTitle)的翻译。"
+        case .notInstalled(let pair):
+            return "\(pair) 语言包尚未安装，请先在「语言」页下载对应语言包。"
+        case .unsupported(let pair):
+            return "当前系统不支持\(pair)的翻译。"
         }
     }
 }
@@ -30,11 +30,18 @@ enum TranslationEngineError: LocalizedError {
 final class TranslationEngine {
     private let session: TranslationSession
 
-    init(source: SourceLanguage) {
+    init(source: Locale.Language, target: Locale.Language) {
         session = TranslationSession(
-            installedSource: source.translationLanguage,
-            target: TranslationPair.target,
+            installedSource: source,
+            target: target,
             preferredStrategy: .lowLatency
+        )
+    }
+
+    convenience init(source: SourceLanguage, direction: TranslationDirection) {
+        self.init(
+            source: source.translationSourceLanguage(direction: direction),
+            target: source.translationTargetLanguage(direction: direction)
         )
     }
 
