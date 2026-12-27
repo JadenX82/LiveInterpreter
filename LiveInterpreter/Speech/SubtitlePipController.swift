@@ -27,6 +27,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 画中画成功启动后的回调：宿主（ImmersiveInterpreter）据此再弹共享面板，
     /// 避免共享面板/授权弹窗在画中画启动途中弹出、把 App 切到 inactive 而打断启动。
     var onDidStart: (() -> Void)?
+    /// 用户主动点击画中画左上角关闭按钮（非 App 内主动停止、也非「返回 App」）时的回调。
+    var onUserClosed: (() -> Void)?
 
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
     @Published var appearance: PipAppearance {
@@ -72,6 +74,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var isPaused = false
     /// 本次启动是否已收到 willStart 回调（看门狗据此判断系统是否真的受理了启动请求）。
     private var willStartNotified = false
+    /// 是否由 App 内主动调用 stop() 停止画中画（用于区分用户点浮窗关闭按钮）。
+    private var isProgrammaticStop = false
+    /// 是否由用户点「返回 App」触发停止（此时不提示「已停止」）。
+    private var didRestoreToApp = false
     /// 启动画中画前 window 上已有的直接子视图，用于识别系统随后插入的占位层。
     private var preStartWindowSubviews: Set<ObjectIdentifier> = []
 
@@ -100,6 +106,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
         lastErrorMessage = nil
         willStartNotified = false
+        isProgrammaticStop = false
+        didRestoreToApp = false
 
         // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
@@ -161,6 +169,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 停止画中画浮窗。
     func stop() {
         log("stop() 调用")
+        if pipController != nil { isProgrammaticStop = true }
         pendingSizeRefresh?.cancel()
         pendingSizeRefresh = nil
         pendingLiveRefresh?.cancel()
@@ -537,12 +546,21 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        log("didStopPictureInPicture：画中画已停止")
+        let programmatic = isProgrammaticStop
+        let restored = didRestoreToApp
+        isProgrammaticStop = false
+        didRestoreToApp = false
+        log("didStopPictureInPicture：画中画已停止（主动停止=\(programmatic)，返回 App=\(restored)）")
         isActive = false
         pipController = nil
         cleanupSourceView()
         displayLayer.flush()
         resetSubtitles()
+        // 既不是 App 内主动停止、也不是点「返回 App」：用户点了浮窗左上角关闭按钮。
+        if !programmatic && !restored {
+            log("检测到用户点击浮窗关闭按钮")
+            onUserClosed?()
+        }
     }
 
     func pictureInPictureController(
@@ -554,6 +572,8 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         onError?(error.localizedDescription)
         isActive = false
         pipController = nil
+        isProgrammaticStop = false
+        didRestoreToApp = false
         cleanupSourceView()
     }
 
@@ -572,6 +592,8 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
             return
         }
         // 用户点 PiP 的「返回 App」：把 displayLayer 重新挂回 key window（此时恢复可见，便于缩回动画）。
+        // 标记为「返回 App」，didStop 时不再提示「屏幕共享已停止」。
+        didRestoreToApp = true
         attachSourceView(preStartAlpha: 1)
         completionHandler(true)
     }
