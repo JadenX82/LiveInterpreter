@@ -1,16 +1,18 @@
-import AVFoundation
+import CoreVideo
 import Foundation
-import ReplayKit
 import Translation
-import UIKit
+import Vision
 
-/// 屏幕内容翻译控制器：编排「广播扩展采集屏幕 → OCR → 翻译 → 画中画浮窗」全链路。
+/// 屏幕内容翻译控制器：编排「ScreenCaptureKit 采集屏幕 → Vision OCR → 翻译 → 画中画浮窗」全链路。
 ///
 /// 时序（与同传一致，先画中画再弹系统面板，避免面板把 App 切到 inactive 打断画中画启动）：
-/// 1. `begin` 同步拉起画中画浮窗并启动回环 OCR 服务器；
-/// 2. 画中画成功启动后，弹出系统广播选择器（ReplayKit）；
-/// 3. 用户选择「即听同传」扩展后屏幕录制开始，扩展 OCR 出的文字经回环地址推回主 App；
-/// 4. 主 App 用 Translation framework 翻译后刷新浮窗。
+/// 1. `begin` 同步拉起画中画浮窗；
+/// 2. 画中画成功启动后，弹系统共享面板（SCContentSharingPicker）；
+/// 3. 用户选「整个屏幕」后开始采集视频帧，主 App 内直接 Vision OCR 出屏幕文字；
+/// 4. Translation framework 翻译后刷新浮窗。
+///
+/// iOS 27 已不再支持 ReplayKit 广播扩展，这里改用官方推荐的 ScreenCaptureKit 采集视频帧，
+/// OCR 跑在主 App 进程内，省去独立扩展与进程间通信。
 @MainActor
 final class ScreenContentController: NSObject, ObservableObject {
     enum Status: Equatable {
@@ -27,18 +29,23 @@ final class ScreenContentController: NSObject, ObservableObject {
     /// 画中画浮窗（渲染「原文 + 译文」）。
     let pip = SubtitlePipController()
 
-    private let server = ScreenOCRServer()
+    private let capture = ScreenVideoCapture()
+    private let ocrProcessor = ScreenOCRProcessor()
     private var translator: TranslationEngine?
     private var currentTranslation = ""
-    private var lastTranslatedText = ""
     private var translationTask: Task<Void, Never>?
     private var pipStartTimeoutTask: Task<Void, Never>?
     private var sourceLanguage: SourceLanguage = .english
 
     override init() {
         super.init()
-        server.sourceLanguageProvider = { "en" }
-        server.onText = { [weak self] text in
+
+        // 视频帧 → OCR（在采集队列上执行，OCR 处理器内部加锁保证线程安全）。
+        capture.onFrame = { [weak self] pixelBuffer in
+            self?.ocrProcessor.process(pixelBuffer)
+        }
+        // OCR 文本 → 主线程翻译 + 浮窗。
+        ocrProcessor.onText = { [weak self] text in
             Task { @MainActor [weak self] in
                 self?.handleOCRText(text)
             }
@@ -63,16 +70,11 @@ final class ScreenContentController: NSObject, ObservableObject {
     func begin(sourceLanguage: SourceLanguage) {
         guard !isBusy else { return }
         self.sourceLanguage = sourceLanguage
+        ocrProcessor.setLanguages(Self.visionLanguages(for: sourceLanguage))
         status = .preparing
         errorMessage = nil
         liveSource = ""
         currentTranslation = ""
-        lastTranslatedText = ""
-        translator = TranslationEngine(source: sourceLanguage)
-
-        // 回环服务器先起好，扩展广播一开始就能读到源语言（值捕获，避免跨线程访问）。
-        server.sourceLanguageProvider = { sourceLanguage.rawValue }
-        server.start()
 
         pip.onDidStart = { [weak self] in
             Task { @MainActor [weak self] in
@@ -80,7 +82,7 @@ final class ScreenContentController: NSObject, ObservableObject {
                 self.pipStartTimeoutTask?.cancel()
                 self.pipStartTimeoutTask = nil
                 guard self.status == .preparing else { return }
-                self.presentBroadcastPicker()
+                await self.prepareAndPresent()
             }
         }
 
@@ -89,7 +91,6 @@ final class ScreenContentController: NSObject, ObservableObject {
                 guard let self else { return }
                 self.pipStartTimeoutTask?.cancel()
                 self.pipStartTimeoutTask = nil
-                self.server.stop()
                 self.status = .failed(message)
                 self.errorMessage = "浮窗启动失败：\(message)"
             }
@@ -106,38 +107,40 @@ final class ScreenContentController: NSObject, ObservableObject {
         }
 
         if pip.isActive {
-            presentBroadcastPicker()
+            Task { [weak self] in
+                await self?.prepareAndPresent()
+            }
         } else {
             pip.start()
         }
     }
 
-    private func presentBroadcastPicker() {
-        RPBroadcastActivityViewController.load(
-            withPreferredExtension: ScreenOCRRelay.extensionBundleID
-        ) { [weak self] picker, error in
+    /// 画中画启动成功后：校验翻译语言包 → 建翻译引擎 → 弹系统共享面板选屏幕。
+    private func prepareAndPresent() async {
+        do {
+            try await ensureTranslationAvailable(for: sourceLanguage)
+            translator = TranslationEngine(source: sourceLanguage)
+        } catch {
+            errorMessage = error.localizedDescription
+            status = .failed(error.localizedDescription)
+            await cleanup()
+            return
+        }
+
+        capture.onStarted = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if let error {
-                    self.server.stop()
-                    self.status = .failed(error.localizedDescription)
-                    self.errorMessage = error.localizedDescription
-                    return
-                }
-                guard let picker else {
-                    self.server.stop()
-                    self.status = .failed("无法弹出屏幕共享选择器")
-                    return
-                }
-                picker.delegate = self
-                guard let top = Self.topViewController() else {
-                    self.server.stop()
-                    self.status = .failed("无法弹出屏幕共享选择器")
-                    return
-                }
-                top.present(picker, animated: true)
+                guard self.status == .preparing else { return }
+                self.status = .running
             }
         }
+        capture.onStopped = { [weak self] error in
+            Task { @MainActor [weak self] in
+                await self?.captureDidStop(error)
+            }
+        }
+
+        capture.presentPicker()
     }
 
     // MARK: - OCR → 翻译 → 浮窗
@@ -152,7 +155,7 @@ final class ScreenContentController: NSObject, ObservableObject {
         // 原文立即进浮窗，译文保持上一句，体现“跟手”。
         pip.update(source: trimmed, translation: currentTranslation)
 
-        // 屏幕没变化时扩展已去重；这里再取消旧的翻译任务，只保留最新一屏。
+        // 屏幕没变化时 OCR 处理器已去重；这里再取消旧的翻译任务，只保留最新一屏。
         translationTask?.cancel()
         translationTask = Task { [weak self] in
             await self?.translate(trimmed)
@@ -165,10 +168,20 @@ final class ScreenContentController: NSObject, ObservableObject {
             let translation = try await translator.translate(text)
             guard !translation.isEmpty, status == .running else { return }
             currentTranslation = translation
-            lastTranslatedText = text
             pip.update(source: liveSource, translation: translation)
         } catch {
             errorMessage = "翻译失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func captureDidStop(_ error: Error?) async {
+        guard status == .preparing || status == .running else { return }
+        await cleanup()
+        if let error {
+            errorMessage = error.localizedDescription
+            status = .failed(error.localizedDescription)
+        } else {
+            status = .idle
         }
     }
 
@@ -177,66 +190,131 @@ final class ScreenContentController: NSObject, ObservableObject {
     func stop() async {
         pipStartTimeoutTask?.cancel()
         pipStartTimeoutTask = nil
-        translationTask?.cancel()
-        translationTask = nil
-        server.stop()
-        translator = nil
-        liveSource = ""
-        currentTranslation = ""
-        lastTranslatedText = ""
-        pip.stop()
+        await cleanup()
         status = .idle
     }
 
-    // MARK: - 工具
+    private func cleanup() async {
+        translationTask?.cancel()
+        translationTask = nil
+        capture.onFrame = nil
+        capture.onStarted = nil
+        capture.onStopped = nil
+        await capture.stop()
+        translator = nil
+        liveSource = ""
+        currentTranslation = ""
+        ocrProcessor.reset()
+        pip.stop()
+    }
 
-    private static func topViewController() -> UIViewController? {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }),
-            let window = scene.windows.first(where: { $0.isKeyWindow }),
-            let root = window.rootViewController
-        else { return nil }
-        var top = root
-        while let presented = top.presentedViewController {
-            top = presented
+    // MARK: - 前置检查
+
+    private func ensureTranslationAvailable(for language: SourceLanguage) async throws {
+        let target = Locale.Language(identifier: "zh-Hans")
+        let status = await LanguageAvailability().status(from: language.translationLanguage, to: target)
+        switch status {
+        case .installed:
+            return
+        case .supported:
+            throw InterpreterError.translationNotInstalled(language)
+        case .unsupported:
+            throw InterpreterError.translationUnsupported(language)
+        @unknown default:
+            throw InterpreterError.translationUnsupported(language)
         }
-        return top
+    }
+
+    private static func visionLanguages(for language: SourceLanguage) -> [String] {
+        switch language {
+        case .japanese: return ["ja-JP"]
+        case .korean: return ["ko-KR"]
+        case .english: return ["en-US"]
+        }
     }
 }
 
-// MARK: - RPBroadcastActivityViewControllerDelegate
+/// 屏幕 OCR 处理器（非 actor，线程安全）：节流 + Vision 识别 + 去重。
+/// 在采集队列上被调用，内部用锁保护状态，识别出文本后通过 `onText` 抛给主线程。
+final class ScreenOCRProcessor {
+    /// OCR 节流间隔：屏幕帧率再高也没必要每帧识别。
+    private let ocrInterval: TimeInterval = 0.8
+    private let lock = NSLock()
 
-extension ScreenContentController: RPBroadcastActivityViewControllerDelegate {
-    func broadcastActivityViewController(
-        _ broadcastActivityViewController: RPBroadcastActivityViewController,
-        didFinishWith broadcastController: RPBroadcastController?,
-        error: Error?
-    ) {
-        if let error {
-            server.stop()
-            status = .failed(error.localizedDescription)
-            errorMessage = error.localizedDescription
+    private var lastOCRAt = Date.distantPast
+    private var recognitionLanguages: [String] = ["en-US"]
+    private var lastSentText = ""
+
+    var onText: ((String) -> Void)?
+
+    func setLanguages(_ languages: [String]) {
+        lock.lock()
+        recognitionLanguages = languages
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock()
+        lastSentText = ""
+        lock.unlock()
+    }
+
+    /// 处理一帧屏幕画面：节流后交给 Vision OCR（同步执行）。
+    func process(_ pixelBuffer: CVPixelBuffer) {
+        let now = Date()
+        lock.lock()
+        guard now.timeIntervalSince(lastOCRAt) >= ocrInterval else {
+            lock.unlock()
             return
         }
-        guard let broadcastController else {
-            // 用户取消选择：回到空闲。
-            server.stop()
-            Task { await self.pip.stop() }
-            status = .idle
-            return
+        lastOCRAt = now
+        let languages = recognitionLanguages
+        lock.unlock()
+
+        recognize(pixelBuffer, languages: languages)
+    }
+
+    private func recognize(_ pixelBuffer: CVPixelBuffer, languages: [String]) {
+        let request: VNRecognizeTextRequest = VNRecognizeTextRequest { [weak self] request, error in
+            guard error == nil, let self else { return }
+            self.handleResults(request)
         }
-        broadcastController.start { [weak self] error in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let error {
-                    self.server.stop()
-                    self.status = .failed(error.localizedDescription)
-                    self.errorMessage = error.localizedDescription
-                } else {
-                    self.status = .running
-                }
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = languages
+        request.usesLanguageCorrection = true
+
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            // 单帧识别失败（如尺寸异常）直接跳过，等下一帧。
+        }
+    }
+
+    private func handleResults(_ request: VNRequest) {
+        guard let observations = request.results as? [VNRecognizedTextObservation], !observations.isEmpty else { return }
+
+        // Vision 坐标系原点在左下，按 midY 降序即“从上到下”排列屏幕文字。
+        let lines = observations
+            .compactMap { obs -> (String, CGFloat)? in
+                guard let candidate = obs.topCandidates(1).first,
+                      !candidate.string.isEmpty
+                else { return nil }
+                return (candidate.string, obs.boundingBox.midY)
             }
+            .sorted { $0.1 > $1.1 }
+            .map { $0.0 }
+
+        guard !lines.isEmpty else { return }
+        let text = lines.joined(separator: "\n")
+
+        lock.lock()
+        let duplicate = text == lastSentText
+        lastSentText = text
+        lock.unlock()
+
+        if !duplicate {
+            onText?(text)
         }
     }
 }
