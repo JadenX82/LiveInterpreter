@@ -95,6 +95,13 @@ final class SubtitlePipRenderer {
         var lastNewestText: String = ""
         var lastNewestWasLive = false
         var lastEntryCount = 0
+        /// 字号平滑过渡状态：目标字号变化时缓动过去，避免整窗字号瞬间跳变。
+        var currentFontSize: CGFloat = 0
+        var fontSizeAnimationFrom: CGFloat = 0
+        var fontSizeAnimationTo: CGFloat = 0
+        var fontSizeAnimationStart: CFTimeInterval = 0
+        var fontSizeAnimationDuration: CFTimeInterval = 0
+        var isFontSizeAnimating = false
     }
 
     private var sourceScroll = ScrollChannel()
@@ -275,7 +282,8 @@ final class SubtitlePipRenderer {
 
             sourceScroll = sourceChannel
             translationScroll = translationChannel
-            if sourceChannel.isAnimating || translationChannel.isAnimating {
+            if sourceChannel.isAnimating || translationChannel.isAnimating
+                || sourceChannel.isFontSizeAnimating || translationChannel.isFontSizeAnimating {
                 isAnimating = true
             }
             hasRendered = true
@@ -301,68 +309,91 @@ final class SubtitlePipRenderer {
             return
         }
 
-        // 字号自适应：先确定最新一条的基准字号（若单独就放不下窗格，则逐步缩小直到能完整显示）；
-        // 历史句在该基准上按「越旧越小、越近越大」逐级递减字号。
-        var newestFontSize = baseFontSize
-        var heights: [CGFloat] = []
-        for _ in 0..<6 {
-            heights = entries.enumerated().map { index, entry in
-                let distance = entries.count - 1 - index
-                let size = fontSizeForDistance(distance, newestFontSize: newestFontSize)
-                return measureHeight(entry.text, fontSize: size, weight: weight, width: paneRect.width)
+        let count = entries.count
+
+        // 目标基准字号：只按「最新一条定稿字幕」自适应缩小（单独放不下窗格时逐级缩小直到完整显示）。
+        // 实时行不参与，避免逐字增长时整窗字号每帧跟着缩放；历史句再按距离逐级缩小。
+        var targetFontSize = baseFontSize
+        if let fitIndex = entries.lastIndex(where: { !$0.isLive }) {
+            for _ in 0..<6 {
+                let distance = count - 1 - fitIndex
+                let probeSize = fontSizeForDistance(distance, newestFontSize: targetFontSize)
+                let probeHeight = measureHeight(
+                    entries[fitIndex].text,
+                    fontSize: probeSize,
+                    weight: weight,
+                    width: paneRect.width
+                )
+                if probeHeight <= paneRect.height { break }
+                targetFontSize *= 0.90
             }
-            if let newestHeight = heights.last, newestHeight <= paneRect.height {
-                break
-            }
-            newestFontSize *= 0.90
         }
 
-        let count = entries.count
+        // 字号平滑过渡：目标字号变化时用 0.22s ease-out 缓动过去，不再瞬间跳字号。
+        if channel.currentFontSize <= 0 {
+            channel.currentFontSize = targetFontSize
+        }
+        if channel.isFontSizeAnimating {
+            if abs(channel.fontSizeAnimationTo - targetFontSize) > 0.25 {
+                channel.fontSizeAnimationFrom = channel.currentFontSize
+                channel.fontSizeAnimationTo = targetFontSize
+                channel.fontSizeAnimationStart = now
+            }
+        } else if abs(channel.currentFontSize - targetFontSize) > 0.25 {
+            channel.fontSizeAnimationFrom = channel.currentFontSize
+            channel.fontSizeAnimationTo = targetFontSize
+            channel.fontSizeAnimationStart = now
+            channel.fontSizeAnimationDuration = 0.22
+            channel.isFontSizeAnimating = true
+        }
+        if channel.isFontSizeAnimating {
+            let elapsed = now - channel.fontSizeAnimationStart
+            let progress: CGFloat = channel.fontSizeAnimationDuration > 0
+                ? CGFloat(min(1, max(0, elapsed / channel.fontSizeAnimationDuration)))
+                : 1
+            let inverse = 1 - progress
+            let eased = 1 - inverse * inverse * inverse
+            channel.currentFontSize = channel.fontSizeAnimationFrom
+                + (channel.fontSizeAnimationTo - channel.fontSizeAnimationFrom) * eased
+            if progress >= 1 {
+                channel.currentFontSize = channel.fontSizeAnimationTo
+                channel.isFontSizeAnimating = false
+            }
+        }
+
+        let newestFontSize = channel.currentFontSize
+        let heights = entries.enumerated().map { index, entry in
+            let distance = count - 1 - index
+            let size = fontSizeForDistance(distance, newestFontSize: newestFontSize)
+            return measureHeight(entry.text, fontSize: size, weight: weight, width: paneRect.width)
+        }
         let spacing = max(2, newestFontSize * spacingRatio)
         let contentHeight = heights.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
 
-        // 滚动动画状态机：
-        // offset 表示「内容比贴底状态额外上移了多少」，稳态为 0（最新一条贴底）。
-        // 内容变高时，先把整个新内容按上一帧的视觉位置显示（offset = 增长量），
-        // 再缓动回 0，视觉上就是旧句平滑上滚、新句从底部滑入。
+        // 滚动动画：
+        // - 只在「新句开始」时播一次滑入（末尾从定稿切换为新的实时行，或直接上来新定稿句）；
+        // - 实时行逐字增长/修订时直接贴底跟随，不重复启动动画，避免画面一跳一跳。
         let newestText = entries.last?.text ?? ""
         let newestIsLive = entries.last?.isLive ?? false
-
         if !hasRendered {
             channel.offset = 0
             channel.animationFrom = 0
             channel.animationTo = 0
             channel.isAnimating = false
         } else {
-            let growth = contentHeight - channel.lastContentHeight
-            let countChanged = count != channel.lastEntryCount
-            // 实时行在同一句内逐字变长：不算新句，不触发整条滑入，避免持续抖动。
-            let liveExtended = newestIsLive && channel.lastNewestWasLive
-                && newestText.hasPrefix(channel.lastNewestText)
-                && !countChanged
-            let newestChanged = newestText != channel.lastNewestText || countChanged
-            if newestChanged && !liveExtended {
-                // 新句进入 / 窗格末尾条目切换：即使总高度近似不变（窗格固定显示 4 条），
-                // 也按最新一条的高度从底部滑入，再缓动回贴底，保留平滑滚动观感。
-                let slide = min(channel.offset + (heights.last ?? 0) + spacing, max(0, contentHeight - 1))
+            let newLineStarted: Bool
+            if newestIsLive {
+                newLineStarted = !channel.lastNewestWasLive
+            } else {
+                newLineStarted = newestText != channel.lastNewestText
+            }
+            if newLineStarted, !channel.isAnimating, count > 1 {
+                let slide = min((heights.last ?? 0) + spacing, max(0, contentHeight - 1))
                 channel.animationFrom = slide
                 channel.animationTo = 0
                 channel.startTime = now
                 channel.duration = 0.24
                 channel.isAnimating = true
-            } else if growth > 0.5 {
-                let start = min(channel.offset + growth, max(0, contentHeight - 1))
-                channel.animationFrom = start
-                channel.animationTo = 0
-                channel.startTime = now
-                channel.duration = 0.24
-                channel.isAnimating = true
-            } else if growth < -0.5 {
-                // 内容变少（清空/替换为更短文本）：直接贴底，不做反向动画。
-                channel.offset = 0
-                channel.animationFrom = 0
-                channel.animationTo = 0
-                channel.isAnimating = false
             }
             if channel.isAnimating {
                 let elapsed = now - channel.startTime
