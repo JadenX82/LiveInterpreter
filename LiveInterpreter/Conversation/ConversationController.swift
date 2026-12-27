@@ -11,9 +11,9 @@ enum ConversationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .microphoneNotAuthorized:
-            return "未获得麦克风权限，请到系统设置里允许「耳译AI」使用麦克风。"
+            return "未获得麦克风权限，请到系统设置里允许「即听同传」使用麦克风。"
         case .speechNotAuthorized:
-            return "未获得语音识别权限，请到系统设置里允许「耳译AI」使用语音识别。"
+            return "未获得语音识别权限，请到系统设置里允许「即听同传」使用语音识别。"
         case .translationNotInstalled(let pair):
             return "\(pair) 语言包尚未安装，请先到「语言」页下载。"
         }

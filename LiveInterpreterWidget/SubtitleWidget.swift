@@ -285,7 +285,7 @@ private struct WidgetHeader: View {
             }
             .frame(width: 20, height: 20)
 
-            Text("耳译AI")
+            Text("即听同传")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(colors.secondary)
 
@@ -352,7 +352,7 @@ private struct EmptyStateView: View {
 
     private var message: String {
         switch snapshot.phase {
-        case .idle: return "在耳译AI 里点「开始同传」，最新译文会出现在这里。"
+        case .idle: return "在即听同传 里点「开始同传」，最新译文会出现在这里。"
         case .finished: return "字幕已清除，下次开始同传后会实时显示。"
         case .running, .paused: return "声音进来后，译文会按句刷新。"
         }

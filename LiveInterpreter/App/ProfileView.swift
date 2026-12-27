@@ -51,7 +51,7 @@ struct ProfileView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                     .shadow(color: Palette.indigo.opacity(0.22), radius: 10, x: 0, y: 5)
 
-                Text("耳译AI")
+                Text("即听同传")
                     .font(.title2.weight(.bold))
                 Text(AppInfo.tagline)
                     .font(.footnote)
@@ -169,7 +169,7 @@ struct ProfileView: View {
             NavigationLink {
                 AboutView()
             } label: {
-                Label("关于耳译AI", systemImage: "info.circle")
+                Label("关于即听同传", systemImage: "info.circle")
             }
         }
     }

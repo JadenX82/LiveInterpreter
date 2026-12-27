@@ -69,7 +69,7 @@ struct RootView: View {
                 .shadow(color: Palette.indigo.opacity(0.22), radius: 10, x: 0, y: 5)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("耳译AI")
+                Text("即听同传")
                     .font(.title2.weight(.bold))
                 Text("同传 · 对话 · 悬浮字幕")
                     .font(.footnote)
@@ -117,7 +117,7 @@ struct RootView: View {
                     InterpreterView(interpreter: interpreter, immersive: immersive)
                 } label: {
                     FeatureCard(
-                        title: "同传",
+                        title: "同传同译",
                         subtitle: "实时互译播报",
                         systemImage: "waveform",
                         colors: [Palette.blue, Palette.teal]
@@ -129,7 +129,7 @@ struct RootView: View {
                     ConversationView(conversation: conversation)
                 } label: {
                     FeatureCard(
-                        title: "对话",
+                        title: "对话翻译",
                         subtitle: "面对面互译",
                         systemImage: "person.2.fill",
                         colors: [Palette.teal, Palette.green]
@@ -141,7 +141,7 @@ struct RootView: View {
                     ImmersiveView(immersive: immersive, sourceLanguage: interpreter.sourceLanguage)
                 } label: {
                     FeatureCard(
-                        title: "浮窗",
+                        title: "沉浸式翻译",
                         subtitle: "悬浮双语字幕",
                         systemImage: "pip.enter",
                         colors: [Palette.indigo, Palette.purple]

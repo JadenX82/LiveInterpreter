@@ -45,7 +45,7 @@ targets:
     info:
       path: LiveInterpreter/Info.plist
       properties:
-        CFBundleDisplayName: 耳译AI
+        CFBundleDisplayName: 即听同传
         CFBundleIconName: AppIcon
         AppReleaseVersion: "0.3.0"
         UILaunchScreen: {}
@@ -84,7 +84,7 @@ targets:
     info:
       path: LiveInterpreterWidget/Info.plist
       properties:
-        CFBundleDisplayName: 耳译AI
+        CFBundleDisplayName: 即听同传
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoads: true

@@ -14,7 +14,7 @@ struct VoicePickerView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var preview = VoicePreviewPlayer()
 
-    private let sample = "这是耳译AI的试听示例，原声会被压低，译文按句播放。"
+    private let sample = "这是即听同传的试听示例，原声会被压低，译文按句播放。"
 
     private var isPreviewing: Bool {
         preview.speakingStyle != nil
