@@ -35,12 +35,12 @@ enum PipFontSize: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.6 倍显示。
+    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.62 倍显示。
     var translationScale: CGFloat {
         switch self {
-        case .small: return 0.074
-        case .medium: return 0.090
-        case .large: return 0.110
+        case .small: return 0.079
+        case .medium: return 0.095
+        case .large: return 0.114
         }
     }
 }
@@ -91,6 +91,10 @@ final class SubtitlePipRenderer {
         var isAnimating = false
         /// 上一帧内容总高度，用于检测新内容导致的增长量并平滑上滚。
         var lastContentHeight: CGFloat = 0
+        /// 上一帧最新一条的文本 / 是否为实时行 / 条目数：用于判断「新句进入」并触发滑入动画。
+        var lastNewestText: String = ""
+        var lastNewestWasLive = false
+        var lastEntryCount = 0
     }
 
     private var sourceScroll = ScrollChannel()
@@ -174,7 +178,7 @@ final class SubtitlePipRenderer {
             }
 
             let insetX = max(20, size.width * 0.040)
-            let insetY = max(14, size.height * 0.050)
+            let insetY = max(14, size.height * 0.036)
             let contentRect = CGRect(
                 x: insetX,
                 y: insetY,
@@ -199,16 +203,16 @@ final class SubtitlePipRenderer {
             isAnimating = false
 
             let baseTranslation = max(14, size.height * appearance.fontSize.translationScale)
-            let baseSource = max(12, baseTranslation * 0.60)
+            let baseSource = max(12, baseTranslation * 0.62)
 
             var sourceChannel = sourceScroll
             var translationChannel = translationScroll
 
             if appearance.showSource {
-                // 上下分栏：原文区约占 40%，译文区约占 60%，中间细线分隔。
-                let gap = max(12, size.height * 0.026)
+                // 上下分栏：原文区约占 39%，译文区约占 61%，中间细线分隔；两区各容纳约 4 条字幕。
+                let gap = max(12, size.height * 0.020)
                 let usableHeight = max(1, contentRect.height - gap)
-                let sourceHeight = (usableHeight * 0.40).rounded()
+                let sourceHeight = (usableHeight * 0.39).rounded()
                 let sourceRect = CGRect(
                     x: contentRect.minX,
                     y: contentRect.minY,
@@ -240,7 +244,7 @@ final class SubtitlePipRenderer {
                     baseFontSize: baseSource,
                     weight: .regular,
                     color: colors.secondaryText,
-                    spacingRatio: 0.46,
+                    spacingRatio: 0.42,
                     channel: &sourceChannel,
                     now: now
                 )
@@ -250,7 +254,7 @@ final class SubtitlePipRenderer {
                     baseFontSize: baseTranslation,
                     weight: .semibold,
                     color: colors.primaryText,
-                    spacingRatio: 0.40,
+                    spacingRatio: 0.36,
                     channel: &translationChannel,
                     now: now
                 )
@@ -263,7 +267,7 @@ final class SubtitlePipRenderer {
                     baseFontSize: baseTranslation,
                     weight: .semibold,
                     color: colors.primaryText,
-                    spacingRatio: 0.40,
+                    spacingRatio: 0.36,
                     channel: &translationChannel,
                     now: now
                 )
@@ -321,15 +325,32 @@ final class SubtitlePipRenderer {
         // offset 表示「内容比贴底状态额外上移了多少」，稳态为 0（最新一条贴底）。
         // 内容变高时，先把整个新内容按上一帧的视觉位置显示（offset = 增长量），
         // 再缓动回 0，视觉上就是旧句平滑上滚、新句从底部滑入。
+        let newestText = entries.last?.text ?? ""
+        let newestIsLive = entries.last?.isLive ?? false
+
         if !hasRendered {
             channel.offset = 0
             channel.animationFrom = 0
             channel.animationTo = 0
             channel.isAnimating = false
-            channel.lastContentHeight = contentHeight
         } else {
             let growth = contentHeight - channel.lastContentHeight
-            if growth > 0.5 {
+            let countChanged = count != channel.lastEntryCount
+            // 实时行在同一句内逐字变长：不算新句，不触发整条滑入，避免持续抖动。
+            let liveExtended = newestIsLive && channel.lastNewestWasLive
+                && newestText.hasPrefix(channel.lastNewestText)
+                && !countChanged
+            let newestChanged = newestText != channel.lastNewestText || countChanged
+            if newestChanged && !liveExtended {
+                // 新句进入 / 窗格末尾条目切换：即使总高度近似不变（窗格固定显示 4 条），
+                // 也按最新一条的高度从底部滑入，再缓动回贴底，保留平滑滚动观感。
+                let slide = min(channel.offset + (heights.last ?? 0) + spacing, max(0, contentHeight - 1))
+                channel.animationFrom = slide
+                channel.animationTo = 0
+                channel.startTime = now
+                channel.duration = 0.24
+                channel.isAnimating = true
+            } else if growth > 0.5 {
                 let start = min(channel.offset + growth, max(0, contentHeight - 1))
                 channel.animationFrom = start
                 channel.animationTo = 0
@@ -343,7 +364,6 @@ final class SubtitlePipRenderer {
                 channel.animationTo = 0
                 channel.isAnimating = false
             }
-            channel.lastContentHeight = contentHeight
             if channel.isAnimating {
                 let elapsed = now - channel.startTime
                 let progress: CGFloat = channel.duration > 0
@@ -361,6 +381,10 @@ final class SubtitlePipRenderer {
                 channel.offset = 0
             }
         }
+        channel.lastContentHeight = contentHeight
+        channel.lastNewestText = newestText
+        channel.lastNewestWasLive = newestIsLive
+        channel.lastEntryCount = count
 
         // 当前上下文处于 UIKit 绘制环境，直接使用 NSString.draw 即可。
         guard let context = UIGraphicsGetCurrentContext() else { return }
@@ -401,9 +425,10 @@ final class SubtitlePipRenderer {
         context.restoreGState()
     }
 
-    /// 历史句字号随「距最新一句的条数」递减：最新一句保持基准字号，越旧越小，最低约 0.56 倍。
+    /// 历史句字号随「距最新一句的条数」递减：最新一句保持基准字号，越旧越小，但幅度平缓
+    /// （每远一条约为上一档的 0.92 倍，最低 0.80 倍），避免历史句缩得过小。
     private func fontSizeForDistance(_ distance: Int, newestFontSize: CGFloat) -> CGFloat {
-        let scale = max(0.56, pow(0.86, CGFloat(distance)))
+        let scale = max(0.80, pow(0.92, CGFloat(distance)))
         return newestFontSize * scale
     }
 
@@ -421,9 +446,10 @@ final class SubtitlePipRenderer {
                 entries.append(PaneEntry(text: liveTrimmed, isLive: true))
             }
         }
-        // 历史最多保留几条由控制器决定；这里再兜底只参与最近 10 条，避免无谓测量。
-        if entries.count > 10 {
-            entries = Array(entries.suffix(10))
+        // 上下两个窗格各只显示最近 4 条字幕：更早的条目直接退出渲染，
+        // 新句从底部进入、旧句向上移出，保证每窗稳定约 4 行。
+        if entries.count > 4 {
+            entries = Array(entries.suffix(4))
         }
         return entries
     }
