@@ -11,23 +11,15 @@ struct ProfileView: View {
     @State private var alertTitle = ""
     @State private var alertMessage = ""
     @State private var isAlertPresented = false
-    @State private var showAbout = false
+    @State private var route: ProfileRoute?
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                listContent
-                if showAbout {
-                    AboutView {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            showAbout = false
-                        }
-                    }
-                    .transition(.opacity)
-                    .zIndex(1)
-                }
+        PushNavigation(route: $route) {
+            listContent
+        } detail: { _ in
+            AboutView {
+                route = nil
             }
-            .toolbar(showAbout ? .hidden : .visible, for: .navigationBar)
         }
     }
 
@@ -40,12 +32,11 @@ struct ProfileView: View {
             aboutSection
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("我的")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("完成") { dismiss() }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SheetHeader(title: "我的", trailingTitle: "完成") {
+                dismiss()
             }
+            .background(.bar)
         }
         .sheet(item: $availableUpdate) { release in
             UpdateSheet(release: release)
@@ -184,9 +175,7 @@ struct ProfileView: View {
     private var aboutSection: some View {
         Section("关于与帮助") {
             Button {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    showAbout = true
-                }
+                route = .about
             } label: {
                 HStack {
                     Label("关于即听同传", systemImage: "info.circle")
@@ -203,6 +192,10 @@ struct ProfileView: View {
 }
 
 // MARK: - 新版本弹窗
+
+private enum ProfileRoute: Hashable {
+    case about
+}
 
 private struct UpdateSheet: View {
     let release: ReleaseInfo

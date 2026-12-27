@@ -98,10 +98,10 @@ struct GlassCircleButton: View {
     }
 }
 
-// MARK: - 页面顶部栏（自建淡入转场用）
+// MARK: - 页面顶部栏（自建转场用）
 
 /// 自建页面顶部栏：居中的标题 + 左侧圆形返回按钮。
-/// 子页面不再走 NavigationStack 的推入转场，避免系统把上一页横向推走。
+/// 子页面不走 NavigationStack 的推入转场，避免系统转场把上一页横向推走。
 struct PageHeader: View {
     let title: String
     var showsBarBackground: Bool = false
@@ -125,6 +125,30 @@ struct PageHeader: View {
             HStack {
                 GlassCircleButton(systemImage: "chevron.left", accessibilityLabel: "返回", action: onBack)
                 Spacer(minLength: 0)
+            }
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 16)
+    }
+}
+
+/// Sheet 内自建顶部栏：居中标题 + 右侧文本按钮（如「完成」）。
+struct SheetHeader: View {
+    let title: String
+    var trailingTitle: String = "完成"
+    let onTrailing: () -> Void
+
+    var body: some View {
+        ZStack {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            HStack {
+                Spacer(minLength: 0)
+                Button(trailingTitle, action: onTrailing)
+                    .font(.system(size: 17, weight: .semibold))
             }
         }
         .frame(height: 44)

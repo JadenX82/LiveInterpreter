@@ -3,7 +3,7 @@ import SwiftUI
 /// 根视图（主屏）：无底部导航，顶部问候 + 右上角「语言 / 我的」+ 三张正方形功能卡片。
 /// 同传（Interpreter）、对话（ConversationController）、沉浸式音视频翻译（ImmersiveInterpreter）
 /// 三个实例都提升到这里，保证切页时各自状态不中断。
-/// 子页面用自定义 route + 淡入淡出切换，不启用 NavigationStack 的横向推入转场。
+/// 子页面用自定义 route + PushNavigation 实现横向推入转场与左边缘右滑返回。
 struct RootView: View {
     @StateObject private var interpreter = Interpreter()
     @StateObject private var conversation = ConversationController()
@@ -20,13 +20,10 @@ struct RootView: View {
     }
 
     var body: some View {
-        ZStack {
+        PushNavigation(route: $route) {
             home
-            if let route {
-                page(for: route)
-                    .transition(.opacity)
-                    .zIndex(1)
-            }
+        } detail: { item in
+            page(for: item)
         }
         .preferredColorScheme(currentTheme.colorScheme)
         .sheet(isPresented: $showLanguage) {
@@ -55,36 +52,22 @@ struct RootView: View {
         }
     }
 
-    // MARK: - 路由（淡入淡出）
-
-    private func open(_ route: AppRoute) {
-        withAnimation(.easeInOut(duration: 0.22)) {
-            self.route = route
-        }
-    }
-
-    private func close(_ route: AppRoute) {
-        withAnimation(.easeInOut(duration: 0.22)) {
-            if self.route == route {
-                self.route = nil
-            }
-        }
-    }
+    // MARK: - 路由（推入 / 返回由 PushNavigation 驱动动画）
 
     @ViewBuilder
-    private func page(for route: AppRoute) -> some View {
-        switch route {
+    private func page(for item: AppRoute) -> some View {
+        switch item {
         case .interpreter:
             InterpreterView(interpreter: interpreter, immersive: immersive) {
-                close(.interpreter)
+                route = nil
             }
         case .conversation:
             ConversationView(conversation: conversation) {
-                close(.conversation)
+                route = nil
             }
         case .immersive:
             ImmersiveView(immersive: immersive, sourceLanguage: interpreter.sourceLanguage) {
-                close(.immersive)
+                route = nil
             }
         }
     }
@@ -160,7 +143,7 @@ struct RootView: View {
 
             HStack(spacing: 12) {
                 Button {
-                    open(.interpreter)
+                    route = .interpreter
                 } label: {
                     FeatureCard(
                         title: "同传同译",
@@ -172,7 +155,7 @@ struct RootView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    open(.conversation)
+                    route = .conversation
                 } label: {
                     FeatureCard(
                         title: "对话翻译",
@@ -184,7 +167,7 @@ struct RootView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    open(.immersive)
+                    route = .immersive
                 } label: {
                     FeatureCard(
                         title: "沉浸式翻译",
