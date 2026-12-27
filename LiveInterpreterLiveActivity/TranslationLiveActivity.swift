@@ -15,7 +15,7 @@ struct TranslationLiveActivity: Widget {
                     HStack(spacing: 6) {
                         Image(systemName: context.attributes.feature.symbolName)
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(accentColor(isPaused: context.state.isPaused))
+                            .foregroundStyle(liveAccentColor(isPaused: context.state.isPaused))
                         Text(context.attributes.feature.title)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)
@@ -25,9 +25,9 @@ struct TranslationLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.trailing) {
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(accentColor(isPaused: context.state.isPaused))
+                            .fill(liveAccentColor(isPaused: context.state.isPaused))
                             .frame(width: 7, height: 7)
-                        Text(statusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
+                        Text(liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.9))
                     }
@@ -54,17 +54,17 @@ struct TranslationLiveActivity: Widget {
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                Image(systemName: compactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
+                Image(systemName: liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(accentColor(isPaused: context.state.isPaused))
+                    .foregroundStyle(liveAccentColor(isPaused: context.state.isPaused))
             } compactTrailing: {
-                Text(statusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
+                Text(liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
             } minimal: {
-                Image(systemName: compactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
-                    .foregroundStyle(accentColor(isPaused: context.state.isPaused))
+                Image(systemName: liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
+                    .foregroundStyle(liveAccentColor(isPaused: context.state.isPaused))
             }
         }
     }
@@ -111,9 +111,9 @@ private struct LockScreenView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(accentColor(isPaused: context.state.isPaused))
+                            .fill(liveAccentColor(isPaused: context.state.isPaused))
                             .frame(width: 7, height: 7)
-                        Text(statusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
+                        Text(liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)
                     }
@@ -181,14 +181,14 @@ private struct ControlButtons: View {
 
 // MARK: - 状态辅助
 
-private func statusText(feature: TranslationFeature, isPaused: Bool) -> String {
+private func liveStatusText(feature: TranslationFeature, isPaused: Bool) -> String {
     isPaused ? "已暂停" : feature.runningStatus
 }
 
-private func compactSymbol(name: String, isPaused: Bool) -> String {
+private func liveCompactSymbol(name: String, isPaused: Bool) -> String {
     isPaused ? "pause.fill" : name
 }
 
-private func accentColor(isPaused: Bool) -> Color {
+private func liveAccentColor(isPaused: Bool) -> Color {
     isPaused ? .orange : Color(red: 0.30, green: 0.90, blue: 0.78)
 }
