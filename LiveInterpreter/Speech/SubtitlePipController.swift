@@ -145,17 +145,18 @@ final class SubtitlePipController: NSObject, ObservableObject {
     }
 
     /// 把 sourceView（承载 displayLayer）挂到 key window 最底层，让它在视图层级中「上屏」。
-    /// 全屏 frame + 插到最底层：既满足系统对「源内容在屏幕上」的判定，又不遮挡 App 界面。
+    /// 关键：源视图必须「非全屏」——Apple 文档明确「源视图全屏 → 用户退后台时画中画自动启动」，
+    /// 若用全屏 frame，前台 startPictureInPicture() 会被系统挂起、延迟到退后台才触发（表现就是「必须退后台才弹窗」）。
+    /// 因此这里用字幕帧的渲染尺寸（16:9 小窗口）作 frame，插到最底层不遮挡 App 界面。
     private func attachSourceView() {
         guard let window = Self.keyWindow else {
             log("未找到 keyWindow，画中画可能无法启动")
             return
         }
-        sourceView.frame = window.bounds
-        sourceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        sourceView.frame = CGRect(origin: .zero, size: renderSize)
         sourceView.alpha = 1
         window.insertSubview(sourceView, at: 0)
-        log("displayLayer 宿主视图已挂到 keyWindow（frame=\(window.bounds)）")
+        log("displayLayer 宿主视图已挂到 keyWindow（frame=\(sourceView.frame)，非全屏）")
     }
 
     /// 从 window 中移除 sourceView。
