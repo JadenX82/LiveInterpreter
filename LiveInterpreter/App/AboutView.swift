@@ -35,7 +35,7 @@ struct AboutView: View {
                 Text("支持英语、日语、韩语 → 简体中文；采集、转写、翻译与朗读全部在本机完成。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Text("可以把「实时翻译字幕」小组件添加到桌面，随时查看最新原文与译文。")
+                Text("同传同译、对话翻译与沉浸式翻译进行时，灵动岛与锁屏会显示实时状态，并可直接暂停 / 继续 / 结束。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -43,11 +43,11 @@ struct AboutView: View {
             Section("设备与系统") {
                 Label("支持 iPhone，系统要求 \(AppInfo.minimumSystem) 及以上", systemImage: "iphone")
                     .font(.subheadline)
-                Label("桌面小组件支持小、中、大三种尺寸，浅色与深色模式自动适配", systemImage: "square.grid.2x2")
+                Label("灵动岛需要 iPhone 14 Pro 及以上；其他机型在锁屏实时活动显示状态", systemImage: "capsule")
                     .font(.subheadline)
                 Label("采集其他 App 音频需要允许「屏幕与音频录制」（系统弹窗）", systemImage: "rectangle.inset.filled.and.person.filled")
                     .font(.subheadline)
-                Label("视频可切到画中画播放：后台继续采集与翻译，桌面小组件同步刷新", systemImage: "pip")
+                Label("视频可切到画中画播放：后台继续采集与翻译，灵动岛同步显示状态", systemImage: "pip")
                     .font(.subheadline)
             }
 
@@ -76,7 +76,7 @@ struct AboutView: View {
             }
 
             Section("致谢") {
-                Text("基于 Apple 的 ScreenCaptureKit、Speech、Translation、AVSpeechSynthesizer 与 WidgetKit 构建；中文神经网络音色使用 sherpa-onnx 与社区 VITS 模型在本机离线合成；界面与图标为原创设计。")
+                Text("基于 Apple 的 ScreenCaptureKit、Speech、Translation、AVSpeechSynthesizer 与 ActivityKit 构建；中文神经网络音色使用 sherpa-onnx 与社区 VITS 模型在本机离线合成；界面与图标为原创设计。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

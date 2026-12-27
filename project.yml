@@ -54,47 +54,36 @@ targets:
         UIBackgroundModes:
           - audio
           - screen-capture
+        NSSupportsLiveActivities: true
         NSScreenCaptureUsageDescription: 用于采集正在播放的音频（视频、播客、音乐等），在本机实时生成双语字幕与译文语音，不保存也不上传原始音频。
         NSSpeechRecognitionUsageDescription: 用于在本机把英语、日语、韩语或中文语音转写成文字，音频不会离开设备。
         NSMicrophoneUsageDescription: 用于在对话模式中采集面对面的说话声，在本机实时互译并分声道播报，音频不会离开设备。
-    entitlements:
-      path: LiveInterpreter/LiveInterpreter.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.example.liveinterpreter
     dependencies:
-      - target: LiveInterpreterWidget
+      - target: LiveInterpreterLiveActivity
         embed: true
       # 端侧神经网络 TTS：sherpa-onnx（含静态链接的 onnxruntime，动态框架，随包嵌入）
       - framework: Vendor/SherpaOnnxC.xcframework
         embed: true
         codeSign: false
 
-  LiveInterpreterWidget:
+  LiveInterpreterLiveActivity:
     type: app-extension
     platform: iOS
     sources:
-      - path: LiveInterpreterWidget
+      - path: LiveInterpreterLiveActivity
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.liveinterpreter.widget
-        PRODUCT_NAME: LiveInterpreterWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.liveinterpreter.liveactivity
+        PRODUCT_NAME: LiveInterpreterLiveActivity
         TARGETED_DEVICE_FAMILY: "1"
     info:
-      path: LiveInterpreterWidget/Info.plist
+      path: LiveInterpreterLiveActivity/Info.plist
       properties:
         CFBundleDisplayName: 即听同传
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
-          NSAllowsArbitraryLoads: true
+        NSSupportsLiveActivities: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    entitlements:
-      path: LiveInterpreterWidget/LiveInterpreterWidget.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.example.liveinterpreter
 
 schemes:
   LiveInterpreter:

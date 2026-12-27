@@ -109,7 +109,7 @@ final class Interpreter: ObservableObject {
     private let player = SpeechPlayer()
     /// 后台静音保活：同传期间循环播放静音，防止切后台后译文播报无声、进程被挂起。
     private let keepAlive = AudioKeepAlive()
-    private let widgets = WidgetSnapshotPublisher()
+    private let liveActivity = LiveActivityController()
     let diagnostics = DiagnosticsStore()
 
     private var translator: TranslationEngine?
@@ -121,10 +121,6 @@ final class Interpreter: ObservableObject {
     /// 累积尚未翻译的 final 片段，合并被断句切碎的短句，提升翻译准确率。
     private var pendingFinalText = ""
     private var flushTask: Task<Void, Never>?
-    /// 心跳任务：每分钟刷新一次小组件的时间戳，避免长时间静音被误判为“已结束”。
-    private var heartbeatTask: Task<Void, Never>?
-    /// 本次同传是否已经写入过桌面小组件快照；用于只在真正开始后收尾。
-    private var widgetSessionActive = false
 
     var isBusy: Bool {
         switch status {
@@ -176,6 +172,17 @@ final class Interpreter: ObservableObject {
             self?.diagnostics.markDropped(id)
         }
 
+        // 灵动岛 / 锁屏按钮（LiveActivityIntent）触发的控制指令。
+        liveActivity.onCommand = { [weak self] command in
+            Task { @MainActor [weak self] in
+                guard let self, self.liveActivity.isActive else { return }
+                switch command {
+                case .pause: await self.pause()
+                case .resume: await self.resume()
+                case .stop: await self.stop()
+                }
+            }
+        }
     }
 
     // MARK: - 生命周期
@@ -248,13 +255,13 @@ final class Interpreter: ObservableObject {
         status = .paused
         liveSource = ""
         flushPendingFinal()
-        widgets.setPhase(.paused)
+        await liveActivity.setPaused(true)
     }
 
     func resume() async {
         guard status == .paused else { return }
         status = .listening
-        widgets.setPhase(.running)
+        await liveActivity.setPaused(false)
     }
 
     func stop() async {
@@ -269,31 +276,11 @@ final class Interpreter: ObservableObject {
         status = .listening
         // 采集真正开始后再启动后台保活，保证切后台后播报与采集都不被系统中断。
         keepAlive.start()
-        widgets.start(language: sourceLanguage.pairTitle(direction: direction))
-        widgetSessionActive = true
-        startHeartbeat()
-    }
-
-    private func startHeartbeat() {
-        heartbeatTask?.cancel()
-        heartbeatTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                guard !Task.isCancelled else { return }
-                await self?.heartbeat()
-            }
-        }
-    }
-
-    private func stopHeartbeat() {
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
-    }
-
-    /// 同传进行中或暂停时每分钟刷新一次时间戳；App 失联后时间戳停更，小组件据此回落为「已结束」。
-    private func heartbeat() async {
-        guard isBusy else { return }
-        widgets.touch()
+        // 灵动岛 / 锁屏显示当前状态（同传中 / 已暂停）。
+        await liveActivity.start(
+            feature: .simultaneous,
+            languagePair: sourceLanguage.pairTitle(direction: direction)
+        )
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -452,8 +439,6 @@ final class Interpreter: ObservableObject {
                 translatedAt: translatedAt
             )
 
-            // 按句更新桌面小组件。
-            widgets.append(source: sentence.text, translation: translation)
             player.speak(translation, id: traceID, language: targetSpeechLanguage)
         } catch {
             diagnostics.noteDrop()
@@ -464,7 +449,6 @@ final class Interpreter: ObservableObject {
     // MARK: - 控制
 
     private func cleanup() async {
-        stopHeartbeat()
         flushPendingFinal()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
@@ -487,10 +471,7 @@ final class Interpreter: ObservableObject {
         keepAlive.stop()
 
         liveSource = ""
-        if widgetSessionActive {
-            widgetSessionActive = false
-            widgets.setPhase(.finished)
-        }
+        await liveActivity.end()
     }
 
     // MARK: - 前置检查

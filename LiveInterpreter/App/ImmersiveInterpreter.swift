@@ -5,8 +5,8 @@ import Translation
 
 /// 沉浸式翻译浮窗：独立的「采集音源 → 转写 → 翻译 → 浮窗显示」功能。
 /// 采集视频、播客、直播等正在播放的声音（系统共享面板选来源），只采声音、不采画面；
-/// 与同声同传互斥（两者都占用系统音频采集），但不播报、不写小组件，
-/// 只把「原文 + 译文」悬浮到画中画。识别与翻译复用同一套系统 Speech + Translation 引擎，
+/// 与同声同传互斥（两者都占用系统音频采集），但不播报，
+/// 只把「原文 + 译文」悬浮到画中画，并在灵动岛 / 锁屏显示运行状态。识别与翻译复用同一套系统 Speech + Translation 引擎，
 /// 译文固定为简体中文。
 @MainActor
 final class ImmersiveInterpreter: ObservableObject {
@@ -24,6 +24,10 @@ final class ImmersiveInterpreter: ObservableObject {
 
     /// 画中画浮窗（渲染原文 + 译文）。
     let pip = SubtitlePipController()
+    /// 灵动岛 / 锁屏状态卡片（只显示状态，不显示字幕）。
+    private let liveActivity = LiveActivityController()
+    /// 本次会话的语言方向，供采集开始后在灵动岛显示。
+    private var activeLanguagePair = ""
 
     private let capture = SystemAudioCapture()
     /// 后台静音保活：只混音、不压低正在播放的原声；避免切到其他 App 后本 App 被挂起导致转写中断。
@@ -59,6 +63,14 @@ final class ImmersiveInterpreter: ObservableObject {
                 self?.errorMessage = "浮窗启动失败：\(message)"
             }
         }
+        // 灵动岛 / 锁屏按钮：结束本次沉浸式翻译。
+        liveActivity.onCommand = { [weak self] command in
+            guard command == .stop else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.liveActivity.isActive else { return }
+                await self.stop()
+            }
+        }
     }
 
     var isBusy: Bool {
@@ -79,6 +91,7 @@ final class ImmersiveInterpreter: ObservableObject {
         guard !isBusy else { return }
         status = .preparing
         errorMessage = nil
+        activeLanguagePair = sourceLanguage.pairTitle(direction: direction)
         liveSource = ""
         currentTranslation = ""
         didLogFirstVolatile = false
@@ -208,6 +221,7 @@ final class ImmersiveInterpreter: ObservableObject {
         keepAlive.start()
         let otherAfter = session.isOtherAudioPlaying
         pip.log("音源采集已开始（后台保活已启动，otherAudio=\(otherBefore)→\(otherAfter)）")
+        await liveActivity.start(feature: .immersive, languagePair: activeLanguagePair)
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -388,6 +402,7 @@ final class ImmersiveInterpreter: ObservableObject {
         liveSource = ""
         currentTranslation = ""
         pip.stop()
+        await liveActivity.end()
         // 停用本 App 的音频会话并通知其他 App：若此前因会话激活被打断，可尽快恢复播放。
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }

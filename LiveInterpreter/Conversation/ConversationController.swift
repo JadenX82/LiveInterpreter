@@ -59,6 +59,8 @@ final class ConversationController: ObservableObject {
 
     private let capture = MicrophoneCapture()
     private let speaker = ConversationSpeaker()
+    /// 灵动岛 / 锁屏状态卡片（只显示状态，不显示字幕）。
+    private let liveActivity = LiveActivityController()
     private var transcriber: ConversationTranscriber?
     private var translator: ConversationTranslator?
 
@@ -81,6 +83,15 @@ final class ConversationController: ObservableObject {
         let flag = self.suppressFlag
         self.speaker.onSpeakingChanged = { speaking in
             flag.set(speaking)
+        }
+
+        // 灵动岛 / 锁屏按钮：结束本次对话翻译。
+        liveActivity.onCommand = { [weak self] command in
+            guard command == .stop else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.liveActivity.isActive else { return }
+                await self.stop()
+            }
         }
     }
 
@@ -134,6 +145,10 @@ final class ConversationController: ObservableObject {
             try capture.start()
 
             status = .listening
+            await liveActivity.start(
+                feature: .conversation,
+                languagePair: "中文 ⇄ \(foreign.displayName)"
+            )
         } catch {
             errorMessage = error.localizedDescription
             status = .failed(error.localizedDescription)
@@ -158,6 +173,7 @@ final class ConversationController: ObservableObject {
 
         speaker.stop()
         speaker.deactivateSession()
+        await liveActivity.end()
 
         liveText = ""
         liveLanguage = nil
