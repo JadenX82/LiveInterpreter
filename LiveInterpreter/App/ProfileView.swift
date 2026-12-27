@@ -11,32 +11,49 @@ struct ProfileView: View {
     @State private var alertTitle = ""
     @State private var alertMessage = ""
     @State private var isAlertPresented = false
+    @State private var showAbout = false
 
     var body: some View {
         NavigationStack {
-            List {
-                brandSection
-                appearanceSection
-                deviceSection
-                updateSection
-                aboutSection
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle("我的")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+            ZStack {
+                listContent
+                if showAbout {
+                    AboutView {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            showAbout = false
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(1)
                 }
             }
-            .sheet(item: $availableUpdate) { release in
-                UpdateSheet(release: release)
+            .toolbar(showAbout ? .hidden : .visible, for: .navigationBar)
+        }
+    }
+
+    private var listContent: some View {
+        List {
+            brandSection
+            appearanceSection
+            deviceSection
+            updateSection
+            aboutSection
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("我的")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("完成") { dismiss() }
             }
-            .alert(alertTitle, isPresented: $isAlertPresented) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(alertMessage)
-            }
+        }
+        .sheet(item: $availableUpdate) { release in
+            UpdateSheet(release: release)
+        }
+        .alert(alertTitle, isPresented: $isAlertPresented) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(alertMessage)
         }
     }
 
@@ -166,11 +183,21 @@ struct ProfileView: View {
 
     private var aboutSection: some View {
         Section("关于与帮助") {
-            NavigationLink {
-                AboutView()
+            Button {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    showAbout = true
+                }
             } label: {
-                Label("关于即听同传", systemImage: "info.circle")
+                HStack {
+                    Label("关于即听同传", systemImage: "info.circle")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
     }
 }

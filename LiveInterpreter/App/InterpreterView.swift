@@ -6,6 +6,7 @@ import UIKit
 struct InterpreterView: View {
     @ObservedObject var interpreter: Interpreter
     @ObservedObject var immersive: ImmersiveInterpreter
+    let onBack: () -> Void
     @State private var showVoicePicker = false
 
     var body: some View {
@@ -26,9 +27,9 @@ struct InterpreterView: View {
                 .padding(.bottom, 28)
             }
         }
-        .navigationTitle("同传同译")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            PageHeader(title: "同传同译", onBack: onBack)
+        }
         .sheet(isPresented: $showVoicePicker) {
             VoicePickerView(
                 speechRate: $interpreter.speechRate,

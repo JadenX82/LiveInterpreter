@@ -2,6 +2,8 @@ import SwiftUI
 
 /// 「关于」详情页：应用信息、隐私说明、设备兼容性与链接。
 struct AboutView: View {
+    let onBack: () -> Void
+
     var body: some View {
         List {
             Section {
@@ -80,8 +82,9 @@ struct AboutView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("关于")
-        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            PageHeader(title: "关于", showsBarBackground: true, onBack: onBack)
+        }
     }
 
     private func linkRow(_ title: String, icon: String) -> some View {

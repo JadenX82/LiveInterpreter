@@ -5,6 +5,7 @@ import SwiftUI
 /// 中央大按钮开始 / 结束对话；译文中文走右耳、外语走左耳分声道播报。
 struct ConversationView: View {
     @ObservedObject var conversation: ConversationController
+    let onBack: () -> Void
 
     var body: some View {
         ZStack {
@@ -18,9 +19,9 @@ struct ConversationView: View {
                 conversationList
             }
         }
-        .navigationTitle("对话翻译")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            PageHeader(title: "对话翻译", onBack: onBack)
+        }
         .safeAreaInset(edge: .bottom) {
             controlBar
         }
@@ -276,5 +277,5 @@ struct ConversationView: View {
 }
 
 #Preview {
-    ConversationView(conversation: ConversationController())
+    ConversationView(conversation: ConversationController(), onBack: {})
 }

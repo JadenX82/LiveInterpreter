@@ -98,6 +98,40 @@ struct GlassCircleButton: View {
     }
 }
 
+// MARK: - 页面顶部栏（自建淡入转场用）
+
+/// 自建页面顶部栏：居中的标题 + 左侧圆形返回按钮。
+/// 子页面不再走 NavigationStack 的推入转场，避免系统把上一页横向推走。
+struct PageHeader: View {
+    let title: String
+    var showsBarBackground: Bool = false
+    let onBack: () -> Void
+
+    var body: some View {
+        if showsBarBackground {
+            content.background(.bar)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        ZStack {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            HStack {
+                GlassCircleButton(systemImage: "chevron.left", accessibilityLabel: "返回", action: onBack)
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 16)
+    }
+}
+
 // MARK: - 按钮样式
 
 struct PrimaryActionButtonStyle: ButtonStyle {

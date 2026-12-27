@@ -9,6 +9,7 @@ import Combine
 struct ImmersiveView: View {
     @ObservedObject var immersive: ImmersiveInterpreter
     let sourceLanguage: SourceLanguage
+    let onBack: () -> Void
 
     @State private var showGuide = false
     @State private var showDiagnostics = false
@@ -33,9 +34,9 @@ struct ImmersiveView: View {
                 guideOverlay
             }
         }
-        .navigationTitle("沉浸式翻译")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            PageHeader(title: "沉浸式翻译", onBack: onBack)
+        }
         .sheet(isPresented: $showDiagnostics) {
             PipDiagnosticsSheet(
                 log: immersive.pip.diagnosticLog,
