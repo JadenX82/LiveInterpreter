@@ -127,7 +127,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         let controller = AVPictureInPictureController(contentSource: contentSource)
         controller.delegate = self
         let hiddenAll = applyMinimalControls(to: controller)
-        log("已隐藏浮窗播放控件（requiresLinearPlayback=true，controlsStyle=\(hiddenAll ? "2" : "不可用")）")
+        log("已隐藏浮窗播放控件（requiresLinearPlayback=true，controlsStyle=\(hiddenAll ? "1" : "不可用")，保留关闭按钮）")
         pipController = controller
 
         // 先喂一帧，避免启动瞬间黑屏。
@@ -425,13 +425,14 @@ final class SubtitlePipController: NSObject, ObservableObject {
 
     /// 隐藏浮窗上的系统播放控件（快进/快退 10 秒、播放/暂停、直播角标与进度条）：
     /// - `requiresLinearPlayback = true` 是公开 API，禁止跳转/拖动进度；
-    /// - 播放/暂停与直播角标系统没有公开开关，运行时确认存在 `controlsStyle` 属性后再设为 2
-    ///   （隐藏全部控件，仅保留关闭/返回 App 按钮）；若未来系统移除该属性则安全跳过，不会崩溃。
+    /// - 播放/暂停与直播角标系统没有公开开关，运行时确认存在 `controlsStyle` 属性后设为 1。
+    ///   注意：不能用 2（隐藏全部控件）——那会把左上角「关闭」按钮也藏掉，用户点击浮窗任意位置
+    ///   会被系统当成「返回 App」，画中画会立刻停止；1 只隐藏播放控件与进度条，保留关闭按钮。
     @discardableResult
     private func applyMinimalControls(to controller: AVPictureInPictureController) -> Bool {
         controller.requiresLinearPlayback = true
         guard Self.supportsControlsStyle(on: controller) else { return false }
-        controller.setValue(NSNumber(value: 2), forKey: "controlsStyle")
+        controller.setValue(NSNumber(value: 1), forKey: "controlsStyle")
         return true
     }
 
@@ -510,12 +511,17 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         onDidStart?()
     }
 
+    func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        log("willStopPictureInPicture：画中画即将停止")
+    }
+
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         log("didStopPictureInPicture：画中画已停止")
         isActive = false
         pipController = nil
         cleanupSourceView()
         displayLayer.flush()
+        resetSubtitles()
     }
 
     func pictureInPictureController(
@@ -534,6 +540,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
+        log("restoreUserInterfaceForPictureInPictureStop：用户点浮窗的「返回 App」")
         // 用户点 PiP 的「返回 App」：把 displayLayer 重新挂回 key window（此时恢复可见，便于缩回动画）。
         attachSourceView(preStartAlpha: 1)
         completionHandler(true)
