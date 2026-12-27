@@ -70,13 +70,15 @@ struct ProfileView: View {
     // MARK: - 外观
 
     private var appearanceSection: some View {
-        Section("外观") {
+        Section {
             Picker("外观模式", selection: $appearanceRaw) {
                 ForEach(AppTheme.allCases) { theme in
                     Text(theme.title).tag(theme.rawValue)
                 }
             }
             .pickerStyle(.segmented)
+        } header: {
+            Text("外观")
         } footer: {
             Text("浅色 / 深色可随时切换，跟随系统则与系统外观保持一致。")
         }
