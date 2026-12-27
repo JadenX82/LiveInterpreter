@@ -121,7 +121,7 @@ final class ScreenOCRServer {
         } else if method == "POST", path == ScreenOCRRelay.ocrPath {
             let bodyString = raw.components(separatedBy: "\r\n\r\n").dropFirst().first ?? ""
             if let bodyData = bodyString.data(using: .utf8),
-               let payload = try? JSONDecoder().decode(ScreenOCRRelay.OCRLPayload.self, from: bodyData) {
+               let payload = try? JSONDecoder().decode(ScreenOCRRelay.OCRPayload.self, from: bodyData) {
                 let text = payload.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {
                     DispatchQueue.main.async { [weak self] in

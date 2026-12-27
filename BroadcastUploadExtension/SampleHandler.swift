@@ -60,13 +60,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // MARK: - OCR
 
     private func recognizeText(in pixelBuffer: CVPixelBuffer) {
-        let request = VNRecognizeTextRequest { [weak self] request, error in
-            guard error == nil, let self else { return }
-            self.handleResults(request)
-        }
+        let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = recognitionLanguages
         request.usesLanguageCorrection = true
+        request.completionHandler = { [weak self] request, error in
+            guard error == nil, let self else { return }
+            self.handleResults(request)
+        }
 
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
         do {
@@ -76,8 +77,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
-    private func handleResults(_ request: VNRecognizeTextRequest) {
-        guard let observations = request.results, !observations.isEmpty else { return }
+    private func handleResults(_ request: VNRequest) {
+        guard let observations = request.results as? [VNRecognizedTextObservation], !observations.isEmpty else { return }
 
         // Vision 坐标系原点在左下，按 midY 降序即“从上到下”排列屏幕文字。
         let lines = observations
@@ -103,7 +104,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         var request = URLRequest(url: ScreenOCRRelay.ocrURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(ScreenOCRRelay.OCRLPayload(text: text))
+        request.httpBody = try? JSONEncoder().encode(ScreenOCRRelay.OCRPayload(text: text))
         session.dataTask(with: request).resume()
     }
 
