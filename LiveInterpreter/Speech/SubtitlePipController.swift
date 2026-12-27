@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Combine
+import ObjectiveC
 import UIKit
 
 /// 沉浸式翻译浮窗：用画中画（PiP）把「原文 + 译文」悬浮在其他 App 之上。
@@ -125,6 +126,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         )
         let controller = AVPictureInPictureController(contentSource: contentSource)
         controller.delegate = self
+        let hiddenAll = applyMinimalControls(to: controller)
+        log("已隐藏浮窗播放控件（requiresLinearPlayback=true，controlsStyle=\(hiddenAll ? "2" : "不可用")）")
         pipController = controller
 
         // 先喂一帧，避免启动瞬间黑屏。
@@ -420,6 +423,28 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.removeFromSuperview()
     }
 
+    /// 隐藏浮窗上的系统播放控件（快进/快退 10 秒、播放/暂停、直播角标与进度条）：
+    /// - `requiresLinearPlayback = true` 是公开 API，禁止跳转/拖动进度；
+    /// - 播放/暂停与直播角标系统没有公开开关，运行时确认存在 `controlsStyle` 属性后再设为 2
+    ///   （隐藏全部控件，仅保留关闭/返回 App 按钮）；若未来系统移除该属性则安全跳过，不会崩溃。
+    @discardableResult
+    private func applyMinimalControls(to controller: AVPictureInPictureController) -> Bool {
+        controller.requiresLinearPlayback = true
+        guard Self.supportsControlsStyle(on: controller) else { return false }
+        controller.setValue(NSNumber(value: 2), forKey: "controlsStyle")
+        return true
+    }
+
+    private static func supportsControlsStyle(on controller: AVPictureInPictureController) -> Bool {
+        guard type(of: controller).accessInstanceVariablesDirectly else { return false }
+        var current: AnyClass? = type(of: controller)
+        while let cls = current {
+            if class_getInstanceVariable(cls, "_controlsStyle") != nil { return true }
+            current = class_getSuperclass(cls)
+        }
+        return false
+    }
+
     private static var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
@@ -468,6 +493,8 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         willStartNotified = true
         log("willStartPictureInPicture：系统已受理启动")
+        // 系统创建浮窗 UI 时可能重置控件样式，这里再应用一次，确保不出现快进/快退、播放/暂停、直播角标和进度条。
+        applyMinimalControls(to: controller)
         // 占位文案在 willStart 阶段就会叠加在源视图上：立即清理并短轮询，
         // 避免底部 16:9 起飞区域先闪出「此视频正以画中画播放」。
         schedulePlaceholderCleanup(delays: [0, 0.08, 0.2, 0.4])
@@ -475,6 +502,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         log("didStartPictureInPicture：画中画已启动")
+        applyMinimalControls(to: controller)
         lastErrorMessage = nil
         isActive = true
         refresh()
