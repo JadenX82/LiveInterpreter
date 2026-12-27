@@ -234,7 +234,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 关键改点：
     /// 1. 必须放在 window 顶层——之前用 `insertSubview(_, at: 0)` 会被 rootViewController 的
     ///    全屏视图完全盖住，系统判定「内容源不在屏幕上」，startPictureInPicture() 静默无响应；
-    /// 2. frame 取 16:9 小窗（132×74）落在屏幕左下角，不遮主要交互，同时完整可见；
+    /// 2. frame 取屏幕底部 16:9 区域（宽=屏宽、高=屏宽×9/16、贴底），
+    ///    系统画中画浮窗直接从底部这块区域起飞，不再在左下角先摆一个 132×74 小窗；
     /// 3. alpha = 1、isHidden = false、isUserInteractionEnabled = false。
     private func attachSourceView() {
         guard let window = Self.keyWindow else {
@@ -244,12 +245,13 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.alpha = 1
         sourceView.isHidden = false
         sourceView.isUserInteractionEnabled = false
-        let size = CGSize(width: 132, height: 74)
+        let width = window.bounds.width
+        let height = (width * 9 / 16).rounded()
         sourceView.frame = CGRect(
-            x: window.bounds.minX + 8,
-            y: window.bounds.maxY - size.height - 60,
-            width: size.width,
-            height: size.height
+            x: window.bounds.minX,
+            y: window.bounds.maxY - height,
+            width: width,
+            height: height
         )
         if sourceView.superview !== window {
             window.addSubview(sourceView)
@@ -258,7 +260,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.layoutIfNeeded()
         window.layoutIfNeeded()
         preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
-        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，window 顶层，alpha=1，16:9 小窗）")
+        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，屏幕底部 16:9，window 顶层，alpha=1）")
     }
 
     /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。
@@ -300,21 +302,25 @@ final class SubtitlePipController: NSObject, ObservableObject {
             .joined(separator: ",")
     }
 
-    /// 画中画启动后消除系统占位文案。
+    /// 画中画启动完成后的收尾清理。
     ///
-    /// 系统会在画中画启动成功后，于源视图所在位置叠加一行「此视频正以画中画播放。」的占位提示。
-    /// 此时源视图已完成使命（系统接管了图层渲染），因此：
-    /// 1. 源视图设为近乎全透明并移出屏幕可视区域（保留原尺寸，避免改变 displayLayer.bounds 影响渲染）；
-    /// 2. 隐藏系统随后插入的占位层（启动后 window 上新增的直接子视图 / 含相关文案的视图）。
+    /// 系统的「此视频正以画中画播放。」占位文案及底部 16:9 起飞源视图只在启动过渡期间出场，
+    /// 启动成功后系统已接管图层渲染，这里把源视图设为近乎透明并移出屏幕（保留原尺寸，
+    /// 避免改变 displayLayer.bounds 影响渲染），再清掉系统占位层。
     private func concealSourceViewAfterStart() {
+        let size = sourceView.bounds.size
         sourceView.alpha = 0.001
-        sourceView.frame = CGRect(x: -300, y: -150, width: 132, height: 74)
+        sourceView.frame = CGRect(x: -size.width, y: -size.height, width: size.width, height: size.height)
         for subview in sourceView.subviews {
             subview.isHidden = true
         }
         log("已隐藏源视图并移出屏幕，去除系统画中画占位文案")
-        // 系统占位层可能稍晚才插入，补扫几次兜底。
-        for delay in [0.05, 0.3, 0.9] {
+        schedulePlaceholderCleanup(delays: [0.05, 0.3, 0.9])
+    }
+
+    /// 过渡期间提前清理系统占位层（willStart 时系统已开始叠加占位文案，提前处理避免底部闪现）。
+    private func schedulePlaceholderCleanup(delays: [Double]) {
+        for delay in delays {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.pipController != nil else { return }
                 self.hideSystemPlaceholder()
@@ -326,6 +332,11 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private func hideSystemPlaceholder() {
         guard let window = sourceView.superview ?? Self.keyWindow else { return }
         var hidden = 0
+        // 源视图上若被系统叠了占位子视图，先隐藏它们。
+        for subview in sourceView.subviews where !subview.isHidden {
+            subview.isHidden = true
+            hidden += 1
+        }
         // 启动后 window 上新出现的直接子视图（非我们的源视图）基本就是系统占位层。
         for subview in window.subviews
         where subview !== sourceView && !preStartWindowSubviews.contains(ObjectIdentifier(subview)) {
@@ -410,6 +421,9 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         willStartNotified = true
         log("willStartPictureInPicture：系统已受理启动")
+        // 占位文案在 willStart 阶段就会叠加在源视图上：立即清理并短轮询，
+        // 避免底部 16:9 起飞区域先闪出「此视频正以画中画播放」。
+        schedulePlaceholderCleanup(delays: [0, 0.08, 0.2, 0.4])
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
