@@ -1,12 +1,13 @@
 import Foundation
 import Translation
 
+@MainActor
 enum TranslationPair {
     /// 正向译文固定为简体中文。
     static let target = TranslationDirection.chineseTranslationLanguage
 
     static func source(_ language: SourceLanguage) -> Locale.Language {
-        language.translationLanguage
+        language.resolvedTranslationLanguage
     }
 }
 
@@ -40,8 +41,8 @@ final class TranslationEngine {
 
     convenience init(source: SourceLanguage, direction: TranslationDirection) {
         self.init(
-            source: source.translationSourceLanguage(direction: direction),
-            target: source.translationTargetLanguage(direction: direction)
+            source: source.resolvedTranslationSourceLanguage(direction: direction),
+            target: source.resolvedTranslationTargetLanguage(direction: direction)
         )
     }
 

@@ -182,8 +182,8 @@ struct LanguageView: View {
         preparingLanguage = language
         let direction = interpreter.direction
         prepareConfiguration = TranslationSession.Configuration(
-            source: language.translationSourceLanguage(direction: direction),
-            target: language.translationTargetLanguage(direction: direction),
+            source: language.resolvedTranslationSourceLanguage(direction: direction),
+            target: language.resolvedTranslationTargetLanguage(direction: direction),
             preferredStrategy: .lowLatency
         )
     }
@@ -199,13 +199,14 @@ struct LanguageView: View {
 
     @MainActor
     private func refreshPackStates() async {
+        await TranslationLanguageCatalog.refresh()
         let availability = LanguageAvailability()
         let direction = interpreter.direction
         var result: [SourceLanguage: PackState] = [:]
         for language in SourceLanguage.allCases {
             let status = await availability.status(
-                from: language.translationSourceLanguage(direction: direction),
-                to: language.translationTargetLanguage(direction: direction)
+                from: language.resolvedTranslationSourceLanguage(direction: direction),
+                to: language.resolvedTranslationTargetLanguage(direction: direction)
             )
             // 已删除的语言包在 App 内始终按「已删除」展示（系统不支持的情况除外）。
             if LanguagePackStore.isRemoved(language), status != .unsupported {

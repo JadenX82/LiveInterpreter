@@ -491,9 +491,10 @@ final class Interpreter: ObservableObject {
 
     private func ensureTranslationAvailable(for language: SourceLanguage, direction: TranslationDirection) async throws {
         let pair = language.pairTitle(direction: direction)
+        await TranslationLanguageCatalog.refresh()
         let status = await LanguageAvailability().status(
-            from: language.translationSourceLanguage(direction: direction),
-            to: language.translationTargetLanguage(direction: direction)
+            from: language.resolvedTranslationSourceLanguage(direction: direction),
+            to: language.resolvedTranslationTargetLanguage(direction: direction)
         )
         switch status {
         case .installed:

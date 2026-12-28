@@ -88,13 +88,18 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Translation framework 使用的语言标识。
-    /// 粤语没有单独的翻译模型，系统以繁体中文（香港）`zh-Hant-HK` 提供对应语言包。
+    /// iOS 27 起 Apple Translation 提供独立粤语模型（「中文（粤语，繁体）」），
+    /// 首选 `yue-Hant-HK`；运行时由 `TranslationLanguageCatalog` 按系统
+    /// `supportedLanguages` 解析实际标识，解析不到时回退 `zh-Hant-HK`。
     var translationIdentifier: String {
         switch self {
-        case .cantonese: return "zh-Hant-HK"
+        case .cantonese: return "yue-Hant-HK"
         default: return rawValue
         }
     }
+
+    /// 系统没有独立粤语翻译模型时的回退标识：繁体中文（香港）。
+    static let cantoneseFallbackTranslationIdentifier = "zh-Hant-HK"
 
     var translationLanguage: Locale.Language {
         Locale.Language(identifier: translationIdentifier)
