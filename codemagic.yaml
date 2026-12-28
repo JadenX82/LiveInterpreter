@@ -17,39 +17,6 @@ workflows:
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
 
-      # 临时探测：打印 macOS 上 Translation 框架支持的翻译语言及粤语候选状态（确认 Apple 粤语模型标识）
-      - name: Probe translation languages (macOS)
-        script: |
-          cat > /tmp/probe_translation.swift <<'EOF'
-          import Foundation
-          import Translation
-
-          @main
-          struct Probe {
-              static func main() async {
-                  let availability = LanguageAvailability()
-                  let supported = await availability.supportedLanguages
-                  print("SUPPORTED_COUNT \(supported.count)")
-                  for language in supported {
-                      let id = language.minimalIdentifier
-                      let code = language.languageCode?.identifier ?? "-"
-                      let script = language.script?.identifier ?? "-"
-                      let region = language.region?.identifier ?? "-"
-                      print("SUPPORTED_LANG id=\(id) code=\(code) script=\(script) region=\(region)")
-                  }
-                  let zhHans = Locale.Language(identifier: "zh-Hans")
-                  for c in ["yue", "yue-Hant-HK", "yue-Hant", "yue-CN", "yue-HK", "zh-Hant-HK", "zh-HK"] {
-                      let l = Locale.Language(identifier: c)
-                      let forward = await availability.status(from: l, to: zhHans)
-                      let reverse = await availability.status(from: zhHans, to: l)
-                      print("STATUS \(c) -> zh-Hans = \(forward); zh-Hans -> \(c) = \(reverse)")
-                  }
-              }
-          }
-          EOF
-          swiftc -parse-as-library /tmp/probe_translation.swift -o /tmp/probe_translation -framework Translation
-          /tmp/probe_translation | tee probe.log
-
       - name: Install XcodeGen
         script: |
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
@@ -125,5 +92,4 @@ workflows:
     artifacts:
       - out/LiveInterpreter-unsigned.ipa
       - build-device.log
-      - probe.log
       - /tmp/xcodebuild_logs/*.log
