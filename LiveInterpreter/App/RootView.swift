@@ -35,8 +35,10 @@ struct RootView: View {
     @State private var pressLocation: CGPoint?
     /// 拖动开始时刻：驱动不规则抖动动画的相位。
     @State private var dragStartedAt = Date()
+    /// 本次拖动是否真的发生过换位：用于松手时区分「点按」（未换位且位移很小）与「拖动」。
+    @State private var dragDidReorder = false
 
-    private let longPressDuration: TimeInterval = 0.15
+    private let longPressDuration: TimeInterval = 0.10
     private let dragSlop: CGFloat = 12
 
     private var currentTheme: AppTheme {
@@ -259,7 +261,7 @@ struct RootView: View {
     }
 
     /// 模拟 iOS 主屏「编辑抖动」：约 0.32s 一个来回，左右摆幅并不对称（-2.0° → +1.7° → -1.3° → +2.0° → -2.0°），
-    /// 段内 smoothstep 缓动；起手 0.07s 内由 0° 渐入，避免突然跳一下。非拖动状态返回 0°。
+    /// 段内 smoothstep 缓动；起手 0.03s 内由 0° 渐入，避免突然跳一下。非拖动状态返回 0°。
     private func wiggleAngle(at date: Date) -> Double {
         guard dragKind != nil else { return 0 }
         let period = 0.32
@@ -271,7 +273,7 @@ struct RootView: View {
         let t = scaled - Double(index)
         let eased = t * t * (3 - 2 * t)
         let angle = keys[index] + (keys[index + 1] - keys[index]) * eased
-        let ramp = min(1, elapsed / 0.04)
+        let ramp = min(1, elapsed / 0.03)
         return angle * (ramp * ramp * (3 - 2 * ramp))
     }
 
@@ -295,9 +297,9 @@ struct RootView: View {
     }
 
     /// 棋盘手势：单个 DragGesture 同时判定点按与长按拖动，卡片由落点换算得到。
-    /// - 按下后 0.15s 内抬起且位移未超过阈值 → 点按打开；
-    /// - 按住满 0.15s 且未提前滑动 → 由计时任务自动抬起卡片并开始抖动，随后跟随手指拖动换位；
-    /// - 0.15s 内明显滑动 → 放弃，交给外层 ScrollView 滚动。
+    /// - 按下后 0.10s 内抬起且位移未超过阈值 → 点按打开；
+    /// - 按住满 0.10s 且未提前滑动 → 由计时任务自动抬起卡片并开始抖动，随后跟随手指拖动换位；
+    /// - 0.10s 内明显滑动 → 放弃，交给外层 ScrollView 滚动。
     private func boardGesture(cell: CGFloat, order: [FeatureKind]) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace))
             .onChanged { value in
@@ -370,8 +372,15 @@ struct RootView: View {
         let moved = distance(value.translation)
         let duration = pressBeganAt.map { Date().timeIntervalSince($0) } ?? 0
         if dragKind == kind {
-            InteractionLog.shared.log("drag release kind=\(kind.rawValue) moved=\(fmt(moved))")
-            endDrag()
+            if !dragDidReorder, moved <= dragSlop {
+                // 阈值调快后，稍慢的点按可能已触发抬起但并未移动、未换位：仍按点按打开页面。
+                InteractionLog.shared.log("tap detected kind=\(kind.rawValue) moved=\(fmt(moved)) duration=\(fmt(duration))s (after lift)")
+                endDrag()
+                openCard(kind)
+            } else {
+                InteractionLog.shared.log("drag release kind=\(kind.rawValue) moved=\(fmt(moved))")
+                endDrag()
+            }
         } else if dragKind == nil, !pressMoved {
             // 未进入拖动就松手即视为点按：不再受时长限制，避免长按阈值调快后慢一点的点按失效。
             InteractionLog.shared.log("tap detected kind=\(kind.rawValue) moved=\(fmt(moved)) duration=\(fmt(duration))s")
@@ -403,6 +412,7 @@ struct RootView: View {
         let origin = slotOrigin(index, cell: cell)
         InteractionLog.shared.log("drag begin kind=\(kind.rawValue) index=\(index) loc=\(fmt(point: location)) cell=\(fmt(cell))")
         dragStartedAt = Date()
+        dragDidReorder = false
         withAnimation(.snappy(duration: 0.2)) {
             dragKind = kind
             dragGrip = CGSize(width: location.x - origin.x, height: location.y - origin.y)
@@ -427,6 +437,7 @@ struct RootView: View {
         guard target != from else { return }
 
         InteractionLog.shared.log("drag reorder kind=\(kind.rawValue) \(from) → \(target)")
+        dragDidReorder = true
         withAnimation(.snappy(duration: 0.24)) {
             moveCard(kind, to: target)
         }
@@ -441,6 +452,7 @@ struct RootView: View {
             dragLocation = nil
         }
         dragGrip = .zero
+        dragDidReorder = false
         InteractionLog.shared.log("drag end order=\(featureOrderRaw)")
     }
 
