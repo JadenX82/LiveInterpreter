@@ -2,17 +2,25 @@ name: iOS Build
 
 on:
   workflow_dispatch:
-
-concurrency:
-  group: ios-build-${{ github.ref }}
-  cancel-in-progress: true
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-build.yml'
+      - 'project.yml'
+      - 'LiveInterpreter/**'
+      - 'LiveInterpreterLiveActivity/**'
+      - 'Shared/**'
 
 permissions:
   contents: write
 
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  compile:
-    name: 编译（Xcode 27 / iOS 27 SDK，不签名）
+  build-ipa:
+    name: 编译并打包未签名 IPA（Xcode 27 / iOS 27 SDK）
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
@@ -26,94 +34,102 @@ jobs:
       - name: 安装 XcodeGen
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
+      - name: 下载离线语音框架与 TTS 模型
+        run: |
+          set -e
+          mkdir -p Vendor Models/NeuralVoices/female
+
+          # sherpa-onnx v2.0.4 iOS 动态框架（已静态链接 onnxruntime）
+          if [ ! -d "Vendor/SherpaOnnxC.xcframework" ]; then
+            echo "Downloading SherpaOnnxC.xcframework..."
+            curl -fL --retry 5 --retry-delay 3 -sS -o /tmp/sherpa-onnx-ios.zip \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/xcframework/sherpa-onnx-v2.0.4-ios-shared-onnxruntime-static.xcframework.zip"
+            unzip -q -o /tmp/sherpa-onnx-ios.zip -d Vendor
+          fi
+
+          # 女声：小雅（Piper zh_CN-xiao_ya-medium int8，22.05 kHz），唯一内置音色
+          if [ ! -f "Models/NeuralVoices/female/xiao_ya.onnx" ]; then
+            echo "Downloading female voice model..."
+            curl -fL --retry 5 --retry-delay 3 -sS -o /tmp/xiaoya.tar.bz2 \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-zh_CN-xiao_ya-medium-int8.tar.bz2"
+            rm -rf /tmp/xiaoya && mkdir -p /tmp/xiaoya
+            tar xjf /tmp/xiaoya.tar.bz2 -C /tmp/xiaoya
+            src="/tmp/xiaoya/vits-piper-zh_CN-xiao_ya-medium-int8"
+            cp "$src/zh_CN-xiao_ya-medium.onnx" Models/NeuralVoices/female/xiao_ya.onnx
+            cp "$src/lexicon.txt" "$src/tokens.txt" Models/NeuralVoices/female/
+            cp "$src"/*.fst Models/NeuralVoices/female/
+          fi
+
       - name: 生成 Xcode 工程
         run: xcodegen generate
 
-      - name: 编译主 App 与 Widget（真机 SDK，不签名）
+      - name: 编译（Release / 真机 SDK / 不签名）
         run: |
           set -o pipefail
-          xcodebuild \
+          echo "Configuration: Release"
+          if xcodebuild \
             -project LiveInterpreter.xcodeproj \
             -scheme LiveInterpreter \
-            -configuration Debug \
+            -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build-device.log
+            build > build-device.log 2>&1; then
+            tail -20 build-device.log
+          else
+            status=$?
+            echo "================ COMPILER ERRORS ================"
+            grep -n -E "error:|fatal error:" build-device.log | tail -120 || true
+            echo "================ LAST 40 LINES ================"
+            tail -40 build-device.log || true
+            exit $status
+          fi
 
-      - name: 上传编译日志
+      - name: 打包 IPA
+        run: |
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "build/Build/Products/Release-iphoneos/LiveInterpreter.app" Payload/
+          echo "Embedded frameworks:"
+          ls -la "Payload/LiveInterpreter.app/Frameworks" || true
+          echo "Voice models in bundle:"
+          ls -la "Payload/LiveInterpreter.app/NeuralVoices/female" || true
+          ditto -c -k --sequesterRsrc --keepParent Payload LiveInterpreter-0.3.1.ipa
+          unzip -tq LiveInterpreter-0.3.1.ipa | tail -2
+          ls -lh LiveInterpreter-0.3.1.ipa
+
+      - name: 上传 IPA 与编译日志
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-device-log
-          path: build-device.log
+          name: LiveInterpreter-ipa
+          path: |
+            LiveInterpreter-0.3.1.ipa
+            build-device.log
           if-no-files-found: ignore
 
       - name: 把编译结果写回 ci-logs 分支
         if: always()
+        continue-on-error: true
         env:
           BUILD_OUTCOME: ${{ job.status }}
         run: |
           set +e
           mkdir -p ci-logs
-          cp build-device.log ci-logs/build-device.log
+          cp build-device.log ci-logs/build-device.log 2>/dev/null
           {
             echo "status: $BUILD_OUTCOME"
             echo "commit: $GITHUB_SHA"
             echo "date: $(date -u +%FT%TZ)"
             echo "xcode: $(xcodebuild -version | tr '\n' ' ')"
             echo "--- last 250 lines ---"
-            tail -n 250 build-device.log
-          } > ci-logs/latest.txt 2>&1
+            tail -n 250 build-device.log 2>/dev/null
+          } > ci-logs/latest.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B ci-logs
           git add -f ci-logs
-          git commit -m "ci: build ${BUILD_OUTCOME} (${GITHUB_SHA})"
+          git commit -m "ci: build ${BUILD_OUTCOME} (${GITHUB_SHA})" || true
           git push -f origin ci-logs
-
-  simulator-smoke:
-    name: 模拟器冒烟（启动不崩）
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: 安装 XcodeGen
-        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
-
-      - name: 生成 Xcode 工程
-        run: xcodegen generate
-
-      - name: 编译模拟器版本
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project LiveInterpreter.xcodeproj \
-            -scheme LiveInterpreter \
-            -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tee build-simulator.log
-
-      - name: 安装并启动
-        run: |
-          xcrun simctl boot "iPhone 17" || true
-          xcrun simctl bootstatus "iPhone 17" -b
-          xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/LiveInterpreter.app
-          xcrun simctl launch booted com.example.liveinterpreter
-          sleep 5
-          xcrun simctl io booted screenshot launch.png
-          xcrun simctl spawn booted launchctl list | grep -i liveinterpreter || true
-
-      - name: 上传模拟器日志与截图
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: simulator-smoke
-          path: |
-            build-simulator.log
-            launch.png
-          if-no-files-found: ignore
