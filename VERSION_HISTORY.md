@@ -1,6 +1,6 @@
 # 版本历史
 
-「耳译AI LiveInterpreter」的版本号变更记录。遵循语义化版本（SemVer）：`主版本.次版本.修订号`。
+「即听同传 LiveInterpreter」的版本号变更记录。遵循语义化版本（SemVer）：`主版本.次版本.修订号`。
 
 > **什么时候 bump**
 > - **测试阶段不 bump 版本号**，用固定文件名 `LiveInterpreter-test.ipa` 覆盖交付；只有确认要正式发布时才 bump。

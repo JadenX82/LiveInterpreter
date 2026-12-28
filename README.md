@@ -1,7 +1,7 @@
-# 耳译AI · LiveInterpreter
+# 即听同传 · LiveInterpreter
 
 <p align="center">
-  <img src="docs/app-icon.png" width="112" alt="耳译AI 图标">
+  <img src="docs/app-icon.png" width="112" alt="即听同传 图标">
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@
 
 **App 图标（浅色 / 深色 / 着色）**
 
-![耳译AI App 图标](docs/app-icon-preview.png)
+![即听同传 App 图标](docs/app-icon-preview.png)
 
 ## 查看翻译状态
 
@@ -53,7 +53,7 @@
 > - 免费 Apple ID：用 Windows 上的 Sideloadly 重签安装，证书 7 天过期需重签；实时活动（灵动岛 / 锁屏）由 `ActivityKit` 提供，不需要 App Group 等额外能力。
 > - 付费开发者账号（$99/年）：用 AltStore / Xcode 自签，或用 TestFlight 分发。
 
-**首次使用**：到「语言」页为需要的源语言下载语言包 → 回「首页」点「开始同传」→ 允许语音识别 → 在系统共享面板选「整个屏幕」→ 切到要听的 App。看视频时可将视频切到画中画，耳译AI 在后台继续同传；灵动岛与锁屏会显示当前翻译状态。
+**首次使用**：到「语言」页为需要的源语言下载语言包 → 回「首页」点「开始同传」→ 允许语音识别 → 在系统共享面板选「整个屏幕」→ 切到要听的 App。看视频时可将视频切到画中画，即听同传在后台继续同传；灵动岛与锁屏会显示当前翻译状态。
 
 ## 工作原理
 
