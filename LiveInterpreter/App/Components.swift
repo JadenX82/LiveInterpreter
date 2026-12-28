@@ -15,9 +15,9 @@ extension View {
     }
 }
 
-// MARK: - 正方形功能入口卡片
+// MARK: - 功能入口卡片（横向长方形）
 
-/// 主屏的正方形功能卡片：渐变底 + 液态玻璃光斑 + 图标 + 标题 + 副标题。
+/// 主屏的功能卡片（横向长方形）：渐变底 + 液态玻璃光斑 + 图标 + 标题 + 副标题。
 struct FeatureCard: View {
     let title: String
     let subtitle: String
@@ -34,10 +34,11 @@ struct FeatureCard: View {
                 )
 
             // 液态玻璃光斑（半透明圆形磨砂层，贴边会被圆角裁剪）。
+            // 大光斑改放在右下角，避开右上角箭头角标；小光斑仍在左下角。
             Circle()
                 .fill(Color.white.opacity(0.20))
                 .frame(width: 110, height: 110)
-                .offset(x: 66, y: -70)
+                .offset(x: 116, y: 92)
             Circle()
                 .fill(Color.white.opacity(0.10))
                 .frame(width: 70, height: 70)
@@ -74,12 +75,14 @@ struct FeatureCard: View {
                 Text(subtitle)
                     .font(.system(size: 10))
                     .foregroundStyle(.white.opacity(0.92))
+                    .padding(.top, 4)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 20)
         }
-        .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .shadow(color: colors.first?.opacity(0.34) ?? .clear, radius: 14, x: 0, y: 8)
     }

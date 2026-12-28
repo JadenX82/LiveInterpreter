@@ -155,6 +155,15 @@ struct RootView: View {
     // MARK: - 功能卡片（2×2，长按拖动换位）
 
     private let featureSpacing: CGFloat = 12
+    /// 卡片宽高比（宽 : 高），大于 1 形成横向长方形。
+    private let cardAspectRatio: CGFloat = 1.15
+    /// 棋盘宽高比：按 353pt 常见内容宽折算两行卡片 + 行间距后的整体高度，供 GeometryReader 拿到确定高度。
+    private var boardAspectRatio: CGFloat {
+        let referenceWidth: CGFloat = 353
+        let cellWidth = (referenceWidth - featureSpacing) / 2
+        let boardHeight = cellWidth / cardAspectRatio * 2 + featureSpacing
+        return referenceWidth / boardHeight
+    }
     private let featureBoardSpace = "featureBoard"
 
     private var featureGrid: some View {
@@ -197,7 +206,8 @@ struct RootView: View {
     /// 手势挂在整个棋盘上、按落点换算卡片（不依赖卡片 offset 后的命中区域，避免 hit-test 与视觉位置不一致）。
     private var featureBoard: some View {
         GeometryReader { geo in
-            let cell = max(0, (geo.size.width - featureSpacing) / 2)
+            let cellWidth = max(0, (geo.size.width - featureSpacing) / 2)
+            let cell = CGSize(width: cellWidth, height: cellWidth / cardAspectRatio)
             let order = featureOrder
 
             ZStack(alignment: .topLeading) {
@@ -208,7 +218,7 @@ struct RootView: View {
                             .rotationEffect(.degrees(wiggleAngle(at: timeline.date, for: kind)))
                     }
                     .animation(.easeOut(duration: 0.16), value: dragKind == kind)
-                    .frame(width: cell, height: cell)
+                    .frame(width: cell.width, height: cell.height)
                     .offset(cardOffset(kind, index: index, cell: cell))
                     .zIndex(dragKind == kind ? 10 : 0)
                     .scaleEffect(dragKind == kind ? 1.05 : 1)
@@ -233,7 +243,7 @@ struct RootView: View {
             .contentShape(Rectangle())
             .simultaneousGesture(boardGesture(cell: cell, order: order))
         }
-        .aspectRatio(1, contentMode: .fit)
+        .aspectRatio(boardAspectRatio, contentMode: .fit)
         .sensoryFeedback(.selection, trigger: featureOrder)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.7), trigger: dragKind) { _, newValue in
             newValue != nil
@@ -251,17 +261,16 @@ struct RootView: View {
             colors: kind.colors,
             showsArrow: kind.route != nil
         )
-        // 卡片视觉整体缩小 5%：只影响绘制尺寸，格子尺寸、拖动与抖动计算保持不变。
-        .scaleEffect(0.95)
     }
 
     /// 按落点换算出对应的卡片：取离落点最近的格子。越界坐标会被夹到棋盘内。
-    private func card(at point: CGPoint, cell: CGFloat, order: [FeatureKind]) -> FeatureKind {
+    private func card(at point: CGPoint, cell: CGSize, order: [FeatureKind]) -> FeatureKind {
         guard !order.isEmpty else { return .comingSoon }
-        let stride = cell + featureSpacing
-        let col = min(max(Int(((point.x - cell / 2) / stride).rounded()), 0), 1)
+        let strideX = cell.width + featureSpacing
+        let strideY = cell.height + featureSpacing
+        let col = min(max(Int(((point.x - cell.width / 2) / strideX).rounded()), 0), 1)
         let maxRow = max(0, (order.count - 1) / 2)
-        let row = min(max(Int(((point.y - cell / 2) / stride).rounded()), 0), maxRow)
+        let row = min(max(Int(((point.y - cell.height / 2) / strideY).rounded()), 0), maxRow)
         return order[min(row * 2 + col, order.count - 1)]
     }
 
@@ -289,22 +298,25 @@ struct RootView: View {
     }
 
     /// 卡片相对棋盘左上角的偏移：静止时在各自格子，拖动时直接跟随手指（保持抓取点不跳），并被限制在棋盘范围内。
-    private func cardOffset(_ kind: FeatureKind, index: Int, cell: CGFloat) -> CGSize {
+    private func cardOffset(_ kind: FeatureKind, index: Int, cell: CGSize) -> CGSize {
         if dragKind == kind, let location = dragLocation {
-            let maxOrigin = cell + featureSpacing
-            let x = min(max(location.x - dragGrip.width, 0), maxOrigin)
-            let y = min(max(location.y - dragGrip.height, 0), maxOrigin)
+            let maxX = cell.width + featureSpacing
+            let maxY = cell.height + featureSpacing
+            let x = min(max(location.x - dragGrip.width, 0), maxX)
+            let y = min(max(location.y - dragGrip.height, 0), maxY)
             return CGSize(width: x, height: y)
         }
         let origin = slotOrigin(index, cell: cell)
         return CGSize(width: origin.x, height: origin.y)
     }
 
-    private func slotOrigin(_ index: Int, cell: CGFloat) -> CGPoint {
+    private func slotOrigin(_ index: Int, cell: CGSize) -> CGPoint {
         let col = index % 2
         let row = index / 2
-        let stride = cell + featureSpacing
-        return CGPoint(x: CGFloat(col) * stride, y: CGFloat(row) * stride)
+        return CGPoint(
+            x: CGFloat(col) * (cell.width + featureSpacing),
+            y: CGFloat(row) * (cell.height + featureSpacing)
+        )
     }
 
     /// 棋盘手势：单个 DragGesture 同时判定点按与长按拖动，卡片由落点换算得到。
@@ -312,7 +324,7 @@ struct RootView: View {
     /// - 0.20s 内松手、位移未超过阈值且未换位 → 点按打开（含快速点按与略慢但仍在抬起初期的点按）；
     /// - 超过 0.20s 后松手（按住抖了一会儿）→ 只落回原位，不打开页面；
     /// - 0.10s 内明显滑动 → 放弃本次触摸，交给外层 ScrollView 滚动。
-    private func boardGesture(cell: CGFloat, order: [FeatureKind]) -> some Gesture {
+    private func boardGesture(cell: CGSize, order: [FeatureKind]) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace))
             .onChanged { value in
                 // 每次新手势开始时按落点锁定卡片；捕获的 order 只用于首次换算。
@@ -342,7 +354,7 @@ struct RootView: View {
             }
     }
 
-    private func handleTouchChanged(_ kind: FeatureKind, value: DragGesture.Value, cell: CGFloat) {
+    private func handleTouchChanged(_ kind: FeatureKind, value: DragGesture.Value, cell: CGSize) {
         if dragKind != nil {
             guard dragKind == kind else { return }
             updateDrag(kind, location: value.location, cell: cell)
@@ -370,7 +382,7 @@ struct RootView: View {
 
     /// 按住不动满 longPressDuration 后自动抬起卡片：之前的实现只在手指移动产生新回调时才检查时长，
     /// 导致「按住不动没反应，一动才抖」。
-    private func scheduleLongPress(kind: FeatureKind, cell: CGFloat) {
+    private func scheduleLongPress(kind: FeatureKind, cell: CGSize) {
         longPressTask?.cancel()
         longPressTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(longPressDuration * 1_000_000_000))
@@ -420,11 +432,11 @@ struct RootView: View {
         route = target
     }
 
-    private func beginDrag(_ kind: FeatureKind, at location: CGPoint, cell: CGFloat) {
+    private func beginDrag(_ kind: FeatureKind, at location: CGPoint, cell: CGSize) {
         let order = featureOrder
         guard let index = order.firstIndex(of: kind) else { return }
         let origin = slotOrigin(index, cell: cell)
-        InteractionLog.shared.log("drag begin kind=\(kind.rawValue) index=\(index) loc=\(fmt(point: location)) cell=\(fmt(cell))")
+        InteractionLog.shared.log("drag begin kind=\(kind.rawValue) index=\(index) loc=\(fmt(point: location)) cell=\(fmt(cell.width))x\(fmt(cell.height))")
         dragDidReorder = false
         withAnimation(.snappy(duration: 0.2)) {
             dragKind = kind
@@ -433,19 +445,20 @@ struct RootView: View {
         }
     }
 
-    private func updateDrag(_ kind: FeatureKind, location: CGPoint, cell: CGFloat) {
+    private func updateDrag(_ kind: FeatureKind, location: CGPoint, cell: CGSize) {
         // 跟手更新：不加动画，避免手指拖动出现延迟感。
         dragLocation = location
 
         // 卡片中心最接近哪个格子，就换到哪个位置。
         let order = featureOrder
         guard let from = order.firstIndex(of: kind) else { return }
-        let stride = cell + featureSpacing
-        let centerX = location.x - dragGrip.width + cell / 2
-        let centerY = location.y - dragGrip.height + cell / 2
-        let col = min(max(Int(((centerX - cell / 2) / stride).rounded()), 0), 1)
+        let strideX = cell.width + featureSpacing
+        let strideY = cell.height + featureSpacing
+        let centerX = location.x - dragGrip.width + cell.width / 2
+        let centerY = location.y - dragGrip.height + cell.height / 2
+        let col = min(max(Int(((centerX - cell.width / 2) / strideX).rounded()), 0), 1)
         let maxRow = max(0, (order.count - 1) / 2)
-        let row = min(max(Int(((centerY - cell / 2) / stride).rounded()), 0), maxRow)
+        let row = min(max(Int(((centerY - cell.height / 2) / strideY).rounded()), 0), maxRow)
         let target = min(row * 2 + col, order.count - 1)
         guard target != from else { return }
 
