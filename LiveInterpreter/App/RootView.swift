@@ -17,8 +17,11 @@ struct RootView: View {
 
     /// 功能卡片顺序（持久化，逗号分隔的 FeatureKind rawValue）。
     @AppStorage(FeatureOrderKey.storageKey) private var featureOrderRaw = FeatureKind.allCases.map(\.rawValue).joined(separator: ",")
-    /// 长按拖动时当前悬停的目标卡片，用于高亮提示。
-    @State private var dropTarget: FeatureKind?
+
+    /// 自定义长按拖动换位状态：正在拖动的卡片、手指在卡片内的抓取点、手指在棋盘坐标系中的位置。
+    @State private var dragKind: FeatureKind?
+    @State private var dragGrip: CGSize = .zero
+    @State private var dragLocation: CGPoint?
 
     private var currentTheme: AppTheme {
         AppTheme(rawValue: appearanceRaw) ?? .light
@@ -123,10 +126,8 @@ struct RootView: View {
 
     // MARK: - 功能卡片（2×2，长按拖动换位）
 
-    private let featureColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
+    private let featureSpacing: CGFloat = 12
+    private let featureBoardSpace = "featureBoard"
 
     private var featureGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -155,11 +156,7 @@ struct RootView: View {
                 }
             }
 
-            LazyVGrid(columns: featureColumns, spacing: 12) {
-                ForEach(featureOrder) { kind in
-                    featureCell(kind)
-                }
-            }
+            featureBoard
         }
     }
 
@@ -167,46 +164,48 @@ struct RootView: View {
         FeatureKind.decodeOrder(featureOrderRaw)
     }
 
-    @ViewBuilder
-    private func featureCell(_ kind: FeatureKind) -> some View {
-        Group {
-            if let target = kind.route {
-                Button {
-                    route = target
-                } label: {
+    /// 2×2 棋盘：所有卡片顶左对齐后用 offset 定位，拖动时由手指位置直接驱动，不经过系统拖拽会话，
+    /// 避免系统拖拽预览带来的白底圆角/描边方框，也让跟手和换位动画更顺滑。
+    private var featureBoard: some View {
+        GeometryReader { geo in
+            let cell = max(0, (geo.size.width - featureSpacing) / 2)
+            let order = featureOrder
+
+            ZStack(alignment: .topLeading) {
+                ForEach(order) { kind in
+                    let index = order.firstIndex(of: kind) ?? 0
                     card(kind)
+                        .frame(width: cell, height: cell)
+                        .offset(cardOffset(kind, index: index, cell: cell))
+                        .zIndex(dragKind == kind ? 10 : 0)
+                        .scaleEffect(dragKind == kind ? 1.05 : 1)
+                        .shadow(
+                            color: Color.black.opacity(dragKind == kind ? 0.22 : 0),
+                            radius: dragKind == kind ? 22 : 0,
+                            x: 0,
+                            y: dragKind == kind ? 14 : 0
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                        .onTapGesture {
+                            guard dragKind == nil, let target = kind.route else { return }
+                            route = target
+                        }
+                        .gesture(reorderGesture(for: kind, cell: cell))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(kind.title)，\(kind.subtitle)")
+                        .accessibilityAddTraits(kind.route != nil ? [.isButton] : [])
+                        .accessibilityHint(kind.route != nil ? "点按进入，长按拖动可换位置" : "长按拖动可换位置")
+                        .animation(.snappy(duration: 0.22), value: dragKind)
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("长按拖动可换位置")
-            } else {
-                card(kind)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(kind.title)，\(kind.subtitle)")
             }
+            .coordinateSpace(name: featureBoardSpace)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
-        .draggable(kind.rawValue)
-        .dropDestination(for: String.self) { items, _ in
-            guard let raw = items.first, let dragged = FeatureKind(rawValue: raw) else { return false }
-            withAnimation(.snappy(duration: 0.28)) {
-                dropTarget = nil
-                moveCard(dragged, onto: kind)
-            }
-            return true
-        } isTargeted: { isTargeted in
-            if isTargeted {
-                dropTarget = kind
-            } else if dropTarget == kind {
-                dropTarget = nil
-            }
+        .aspectRatio(1, contentMode: .fit)
+        .sensoryFeedback(.selection, trigger: featureOrder)
+        .sensoryFeedback(.impact(weight: .medium, intensity: 0.7), trigger: dragKind) { _, newValue in
+            newValue != nil
         }
-        .scaleEffect(dropTarget == kind ? 1.04 : 1)
-        .overlay {
-            if dropTarget == kind {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.95), lineWidth: 3)
-            }
-        }
-        .animation(.snappy(duration: 0.18), value: dropTarget)
     }
 
     private func card(_ kind: FeatureKind) -> some View {
@@ -219,12 +218,89 @@ struct RootView: View {
         )
     }
 
-    /// 长按拖动后把卡片移到目标卡片的位置；只调整顺序，不提供删除。
-    private func moveCard(_ dragged: FeatureKind, onto target: FeatureKind) {
-        guard dragged != target else { return }
+    /// 卡片相对棋盘左上角的偏移：静止时在各自格子，拖动时直接跟随手指（保持抓取点不跳），并被限制在棋盘范围内。
+    private func cardOffset(_ kind: FeatureKind, index: Int, cell: CGFloat) -> CGSize {
+        if dragKind == kind, let location = dragLocation {
+            let maxOrigin = cell + featureSpacing
+            let x = min(max(location.x - dragGrip.width, 0), maxOrigin)
+            let y = min(max(location.y - dragGrip.height, 0), maxOrigin)
+            return CGSize(width: x, height: y)
+        }
+        let origin = slotOrigin(index, cell: cell)
+        return CGSize(width: origin.x, height: origin.y)
+    }
+
+    private func slotOrigin(_ index: Int, cell: CGFloat) -> CGPoint {
+        let col = index % 2
+        let row = index / 2
+        let stride = cell + featureSpacing
+        return CGPoint(x: CGFloat(col) * stride, y: CGFloat(row) * stride)
+    }
+
+    /// 长按（0.22s）后进入拖动；拖动期间事件直接驱动位置，不会弹出系统拖拽预览。
+    private func reorderGesture(for kind: FeatureKind, cell: CGFloat) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.22, maximumDistance: 20)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace)))
+            .onChanged { value in
+                if case .second(true, let drag) = value, let drag {
+                    handleDragChanged(kind, location: drag.location, cell: cell)
+                }
+            }
+            .onEnded { _ in
+                endDrag()
+            }
+    }
+
+    private func handleDragChanged(_ kind: FeatureKind, location: CGPoint, cell: CGFloat) {
+        guard dragKind == nil || dragKind == kind else { return }
+
+        if dragKind == nil {
+            let order = featureOrder
+            guard let index = order.firstIndex(of: kind) else { return }
+            let origin = slotOrigin(index, cell: cell)
+            withAnimation(.snappy(duration: 0.2)) {
+                dragKind = kind
+                dragGrip = CGSize(width: location.x - origin.x, height: location.y - origin.y)
+                dragLocation = location
+            }
+            return
+        }
+
+        // 跟手更新：不加动画，避免手指拖动出现延迟感。
+        dragLocation = location
+
+        // 卡片中心最接近哪个格子，就换到哪个位置。
+        let order = featureOrder
+        guard let from = order.firstIndex(of: kind) else { return }
+        let stride = cell + featureSpacing
+        let centerX = location.x - dragGrip.width + cell / 2
+        let centerY = location.y - dragGrip.height + cell / 2
+        let col = min(max(Int(((centerX - cell / 2) / stride).rounded()), 0), 1)
+        let maxRow = max(0, (order.count - 1) / 2)
+        let row = min(max(Int(((centerY - cell / 2) / stride).rounded()), 0), maxRow)
+        let target = min(row * 2 + col, order.count - 1)
+        guard target != from else { return }
+
+        withAnimation(.snappy(duration: 0.24)) {
+            moveCard(kind, to: target)
+        }
+    }
+
+    private func endDrag() {
+        guard dragKind != nil else { return }
+        withAnimation(.snappy(duration: 0.26)) {
+            dragKind = nil
+            dragLocation = nil
+        }
+        dragGrip = .zero
+    }
+
+    /// 把卡片移动到指定下标并持久化；只调整顺序，不提供删除。
+    private func moveCard(_ kind: FeatureKind, to targetIndex: Int) {
         var order = featureOrder
-        guard let from = order.firstIndex(of: dragged), let to = order.firstIndex(of: target) else { return }
-        order.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        guard let from = order.firstIndex(of: kind), from != targetIndex, order.indices.contains(targetIndex) else { return }
+        order.remove(at: from)
+        order.insert(kind, at: min(targetIndex, order.count))
         featureOrderRaw = order.map(\.rawValue).joined(separator: ",")
     }
 
