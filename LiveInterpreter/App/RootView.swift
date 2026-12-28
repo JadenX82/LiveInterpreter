@@ -23,6 +23,13 @@ struct RootView: View {
     @State private var dragGrip: CGSize = .zero
     @State private var dragLocation: CGPoint?
 
+    /// 手势按压状态：按下时刻与是否已因滑动超出阈值而放弃点按 / 长按。
+    @State private var pressBeganAt: Date?
+    @State private var pressMoved = false
+
+    private let longPressDuration: TimeInterval = 0.22
+    private let dragSlop: CGFloat = 12
+
     private var currentTheme: AppTheme {
         AppTheme(rawValue: appearanceRaw) ?? .light
     }
@@ -57,6 +64,7 @@ struct RootView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 32)
             }
+            .scrollDisabled(dragKind != nil)
         }
     }
 
@@ -186,15 +194,14 @@ struct RootView: View {
                             y: dragKind == kind ? 14 : 0
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        .onTapGesture {
-                            guard dragKind == nil, let target = kind.route else { return }
-                            route = target
-                        }
-                        .gesture(reorderGesture(for: kind, cell: cell))
+                        .simultaneousGesture(cardGesture(for: kind, cell: cell))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(kind.title)，\(kind.subtitle)")
                         .accessibilityAddTraits(kind.route != nil ? [.isButton] : [])
                         .accessibilityHint(kind.route != nil ? "点按进入，长按拖动可换位置" : "长按拖动可换位置")
+                        .accessibilityAction {
+                            openCard(kind)
+                        }
                         .animation(.snappy(duration: 0.22), value: dragKind)
                 }
             }
@@ -205,6 +212,9 @@ struct RootView: View {
         .sensoryFeedback(.selection, trigger: featureOrder)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.7), trigger: dragKind) { _, newValue in
             newValue != nil
+        }
+        .onAppear {
+            InteractionLog.shared.log("board appear order=\(featureOrderRaw) app=\(AppInfo.versionDisplay)")
         }
     }
 
@@ -237,35 +247,86 @@ struct RootView: View {
         return CGPoint(x: CGFloat(col) * stride, y: CGFloat(row) * stride)
     }
 
-    /// 长按（0.22s）后进入拖动；拖动期间事件直接驱动位置，不会弹出系统拖拽预览。
-    private func reorderGesture(for kind: FeatureKind, cell: CGFloat) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.22, maximumDistance: 20)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace)))
+    /// 卡片手势：单个 DragGesture 同时判定点按与长按拖动，不再叠加系统点击手势。
+    /// - 按下后 0.22s 内抬起且位移未超过阈值 → 点按打开；
+    /// - 按住超过 0.22s 且未提前滑动 → 抬起卡片并跟随手指拖动换位；
+    /// - 0.22s 内明显滑动 → 放弃，交给外层 ScrollView 滚动。
+    private func cardGesture(for kind: FeatureKind, cell: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace))
             .onChanged { value in
-                if case .second(true, let drag) = value, let drag {
-                    handleDragChanged(kind, location: drag.location, cell: cell)
-                }
+                handleTouchChanged(kind, value: value, cell: cell)
             }
-            .onEnded { _ in
-                endDrag()
+            .onEnded { value in
+                handleTouchEnded(kind, value: value)
             }
     }
 
-    private func handleDragChanged(_ kind: FeatureKind, location: CGPoint, cell: CGFloat) {
-        guard dragKind == nil || dragKind == kind else { return }
-
+    private func handleTouchChanged(_ kind: FeatureKind, value: DragGesture.Value, cell: CGFloat) {
+        let now = Date()
         if dragKind == nil {
-            let order = featureOrder
-            guard let index = order.firstIndex(of: kind) else { return }
-            let origin = slotOrigin(index, cell: cell)
-            withAnimation(.snappy(duration: 0.2)) {
-                dragKind = kind
-                dragGrip = CGSize(width: location.x - origin.x, height: location.y - origin.y)
-                dragLocation = location
+            if pressBeganAt == nil {
+                pressBeganAt = now
+                pressMoved = false
+                InteractionLog.shared.log("press down kind=\(kind.rawValue) at=\(fmt(point: value.startLocation))")
             }
+            guard let began = pressBeganAt else { return }
+            if distance(value.translation) > dragSlop {
+                if !pressMoved {
+                    pressMoved = true
+                    InteractionLog.shared.log("press cancel kind=\(kind.rawValue) moved=\(fmt(distance(value.translation))) (>\(Int(dragSlop))) → let scroll")
+                }
+                return
+            }
+            guard now.timeIntervalSince(began) >= longPressDuration else { return }
+            beginDrag(kind, at: value.location, cell: cell)
             return
         }
+        guard dragKind == kind else { return }
+        updateDrag(kind, location: value.location, cell: cell)
+    }
 
+    private func handleTouchEnded(_ kind: FeatureKind, value: DragGesture.Value) {
+        let moved = distance(value.translation)
+        let duration = pressBeganAt.map { Date().timeIntervalSince($0) } ?? 0
+        if dragKind == kind {
+            InteractionLog.shared.log("drag release kind=\(kind.rawValue) moved=\(fmt(moved))")
+            endDrag()
+        } else if dragKind == nil, !pressMoved, duration < longPressDuration {
+            InteractionLog.shared.log("tap detected kind=\(kind.rawValue) moved=\(fmt(moved)) duration=\(fmt(duration))s")
+            openCard(kind)
+        } else if dragKind == nil {
+            if pressMoved {
+                InteractionLog.shared.log("press end after scroll kind=\(kind.rawValue)")
+            } else {
+                InteractionLog.shared.log("press end no action kind=\(kind.rawValue) moved=\(fmt(moved)) duration=\(fmt(duration))s")
+            }
+        }
+        pressBeganAt = nil
+        pressMoved = false
+    }
+
+    private func openCard(_ kind: FeatureKind) {
+        guard dragKind == nil, let target = kind.route else {
+            InteractionLog.shared.log("open ignored kind=\(kind.rawValue) dragKind=\(dragKind?.rawValue ?? "nil") hasRoute=\(kind.route != nil)")
+            return
+        }
+        InteractionLog.shared.log("open page kind=\(kind.rawValue) → \(target)")
+        route = target
+    }
+
+    private func beginDrag(_ kind: FeatureKind, at location: CGPoint, cell: CGFloat) {
+        let order = featureOrder
+        guard let index = order.firstIndex(of: kind) else { return }
+        let origin = slotOrigin(index, cell: cell)
+        InteractionLog.shared.log("drag begin kind=\(kind.rawValue) index=\(index) loc=\(fmt(point: location)) cell=\(fmt(cell))")
+        withAnimation(.snappy(duration: 0.2)) {
+            dragKind = kind
+            dragGrip = CGSize(width: location.x - origin.x, height: location.y - origin.y)
+            dragLocation = location
+        }
+    }
+
+    private func updateDrag(_ kind: FeatureKind, location: CGPoint, cell: CGFloat) {
         // 跟手更新：不加动画，避免手指拖动出现延迟感。
         dragLocation = location
 
@@ -281,6 +342,7 @@ struct RootView: View {
         let target = min(row * 2 + col, order.count - 1)
         guard target != from else { return }
 
+        InteractionLog.shared.log("drag reorder kind=\(kind.rawValue) \(from) → \(target)")
         withAnimation(.snappy(duration: 0.24)) {
             moveCard(kind, to: target)
         }
@@ -293,6 +355,23 @@ struct RootView: View {
             dragLocation = nil
         }
         dragGrip = .zero
+        InteractionLog.shared.log("drag end order=\(featureOrderRaw)")
+    }
+
+    private func distance(_ translation: CGSize) -> CGFloat {
+        sqrt(translation.width * translation.width + translation.height * translation.height)
+    }
+
+    private func fmt(point: CGPoint) -> String {
+        String(format: "(%.0f,%.0f)", point.x, point.y)
+    }
+
+    private func fmt(_ value: CGFloat) -> String {
+        String(format: "%.1f", Double(value))
+    }
+
+    private func fmt(_ value: TimeInterval) -> String {
+        String(format: "%.2f", value)
     }
 
     /// 把卡片移动到指定下标并持久化；只调整顺序，不提供删除。

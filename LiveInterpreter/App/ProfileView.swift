@@ -12,6 +12,7 @@ struct ProfileView: View {
     @State private var alertMessage = ""
     @State private var isAlertPresented = false
     @State private var route: ProfileRoute?
+    @State private var showInteractionLog = false
 
     var body: some View {
         PushNavigation(route: $route) {
@@ -30,6 +31,7 @@ struct ProfileView: View {
             deviceSection
             updateSection
             aboutSection
+            diagnosticsSection
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -45,6 +47,9 @@ struct ProfileView: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(alertMessage)
+        }
+        .sheet(isPresented: $showInteractionLog) {
+            InteractionLogSheet()
         }
     }
 
@@ -187,6 +192,30 @@ struct ProfileView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - 诊断
+
+    private var diagnosticsSection: some View {
+        Section {
+            Button {
+                showInteractionLog = true
+            } label: {
+                HStack {
+                    Label("卡片交互诊断日志", systemImage: "ladybug")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("诊断")
+        } footer: {
+            Text("记录首页卡片的点按、长按与拖动换位事件，便于排查卡片无法打开等问题。")
         }
     }
 }
