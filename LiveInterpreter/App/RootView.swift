@@ -36,7 +36,7 @@ struct RootView: View {
     /// 拖动开始时刻：驱动不规则抖动动画的相位。
     @State private var dragStartedAt = Date()
 
-    private let longPressDuration: TimeInterval = 0.22
+    private let longPressDuration: TimeInterval = 0.15
     private let dragSlop: CGFloat = 12
 
     private var currentTheme: AppTheme {
@@ -271,7 +271,7 @@ struct RootView: View {
         let t = scaled - Double(index)
         let eased = t * t * (3 - 2 * t)
         let angle = keys[index] + (keys[index + 1] - keys[index]) * eased
-        let ramp = min(1, elapsed / 0.07)
+        let ramp = min(1, elapsed / 0.04)
         return angle * (ramp * ramp * (3 - 2 * ramp))
     }
 
@@ -295,9 +295,9 @@ struct RootView: View {
     }
 
     /// 棋盘手势：单个 DragGesture 同时判定点按与长按拖动，卡片由落点换算得到。
-    /// - 按下后 0.22s 内抬起且位移未超过阈值 → 点按打开；
-    /// - 按住满 0.22s 且未提前滑动 → 由计时任务自动抬起卡片并开始抖动，随后跟随手指拖动换位；
-    /// - 0.22s 内明显滑动 → 放弃，交给外层 ScrollView 滚动。
+    /// - 按下后 0.15s 内抬起且位移未超过阈值 → 点按打开；
+    /// - 按住满 0.15s 且未提前滑动 → 由计时任务自动抬起卡片并开始抖动，随后跟随手指拖动换位；
+    /// - 0.15s 内明显滑动 → 放弃，交给外层 ScrollView 滚动。
     private func boardGesture(cell: CGFloat, order: [FeatureKind]) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace))
             .onChanged { value in
@@ -352,7 +352,7 @@ struct RootView: View {
         }
     }
 
-    /// 按住不动满 0.22s 后自动抬起卡片：之前的实现只在手指移动产生新回调时才检查时长，
+    /// 按住不动满 longPressDuration 后自动抬起卡片：之前的实现只在手指移动产生新回调时才检查时长，
     /// 导致「按住不动没反应，一动才抖」。
     private func scheduleLongPress(kind: FeatureKind, cell: CGFloat) {
         longPressTask?.cancel()
@@ -372,7 +372,8 @@ struct RootView: View {
         if dragKind == kind {
             InteractionLog.shared.log("drag release kind=\(kind.rawValue) moved=\(fmt(moved))")
             endDrag()
-        } else if dragKind == nil, !pressMoved, duration < longPressDuration {
+        } else if dragKind == nil, !pressMoved {
+            // 未进入拖动就松手即视为点按：不再受时长限制，避免长按阈值调快后慢一点的点按失效。
             InteractionLog.shared.log("tap detected kind=\(kind.rawValue) moved=\(fmt(moved)) duration=\(fmt(duration))s")
             openCard(kind)
         } else if dragKind == nil {

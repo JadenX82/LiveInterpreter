@@ -152,42 +152,52 @@ struct InterpreterView: View {
 
     // MARK: - 音色卡片
 
+    /// 音色卡片：仅右侧「更换」可点击，整行不再响应触摸，避免返回手势起手落在卡片上时误触音色设置。
     private var voiceCard: some View {
-        Button {
-            showVoicePicker = true
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(Palette.teal.opacity(0.14))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: interpreter.voiceStyle.symbol)
-                        .font(.headline)
-                        .foregroundStyle(Palette.teal)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("播报音色")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(voiceSummary)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                }
-
-                Spacer()
-
-                Text("更换")
-                    .font(.footnote.weight(.medium))
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Palette.teal.opacity(0.14))
+                    .frame(width: 44, height: 44)
+                Image(systemName: interpreter.voiceStyle.symbol)
+                    .font(.headline)
                     .foregroundStyle(Palette.teal)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
             }
-            .padding(16)
-            .cardSurface()
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("播报音色")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(voiceSummary)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                showVoicePicker = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text("更换")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Palette.teal)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 12)
+                .padding(.leading, 14)
+                .padding(.trailing, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更换播报音色")
         }
-        .buttonStyle(.plain)
+        .padding(.leading, 16)
+        .padding(.vertical, 16)
+        .padding(.trailing, 12)
+        .cardSurface()
     }
 
     // MARK: - 字幕卡片
