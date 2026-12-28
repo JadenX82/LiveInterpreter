@@ -197,6 +197,7 @@ struct RootView: View {
                         .offset(cardOffset(kind, index: index, cell: cell))
                         .zIndex(dragKind == kind ? 10 : 0)
                         .scaleEffect(dragKind == kind ? 1.05 : 1)
+                        .modifier(CardWiggle(isWiggling: dragKind == kind))
                         .shadow(
                             color: Color.black.opacity(dragKind == kind ? 0.22 : 0),
                             radius: dragKind == kind ? 22 : 0,
@@ -211,7 +212,6 @@ struct RootView: View {
                         .accessibilityAction {
                             openCard(kind)
                         }
-                        .animation(.snappy(duration: 0.22), value: dragKind)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -564,4 +564,32 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
 /// 首页功能卡片顺序的持久化键。
 private enum FeatureOrderKey {
     static let storageKey = "home.featureOrder"
+}
+
+/// 长按拖动触发后的持续抖动：卡片绕中心快速小幅左右摆动，松手落位后平滑回正。
+private struct CardWiggle: ViewModifier {
+    let isWiggling: Bool
+
+    @State private var angle: Double = 0
+
+    /// 摆动幅度（度）与单程时长（秒），一个来回约 0.18s。
+    private let amplitude: Double = 1.8
+    private let halfPeriod: Double = 0.09
+
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(angle))
+            .onChange(of: isWiggling, initial: true) { _, active in
+                if active {
+                    angle = -amplitude
+                    withAnimation(.easeInOut(duration: halfPeriod).repeatForever(autoreverses: true)) {
+                        angle = amplitude
+                    }
+                } else {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        angle = 0
+                    }
+                }
+            }
+    }
 }

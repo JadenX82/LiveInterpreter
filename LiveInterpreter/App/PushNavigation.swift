@@ -84,6 +84,9 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
                             .allowsHitTesting(false)
                         }
                         .offset(x: width * (1 - progress))
+                        // 转场进行中（滑入 / 滑出 / 边缘拖拽）不接收触摸：
+                        // 返回时页面仍在向右滑出，若此时点首页卡片，触摸会落在滑出的页面上（比如误触「播报音色」）。
+                        .allowsHitTesting(progress >= 0.999)
                         .zIndex(1)
                 }
             }
