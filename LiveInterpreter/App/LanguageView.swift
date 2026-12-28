@@ -176,6 +176,7 @@ struct LanguageView: View {
 
     // MARK: - 操作
 
+    @MainActor
     private func prepare(_ language: SourceLanguage) {
         guard !interpreter.isBusy, preparingLanguage == nil else { return }
         message = nil
