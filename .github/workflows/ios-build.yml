@@ -133,3 +133,5 @@ jobs:
           git add -f ci-logs
           git commit -m "ci: build ${BUILD_OUTCOME} (${GITHUB_SHA})" || true
           git push -f origin ci-logs
+
+# retry: 2026-12-28T02:19:54Z
