@@ -251,6 +251,8 @@ struct RootView: View {
             colors: kind.colors,
             showsArrow: kind.route != nil
         )
+        // 卡片视觉整体缩小 5%：只影响绘制尺寸，格子尺寸、拖动与抖动计算保持不变。
+        .scaleEffect(0.95)
     }
 
     /// 按落点换算出对应的卡片：取离落点最近的格子。越界坐标会被夹到棋盘内。

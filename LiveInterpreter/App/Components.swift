@@ -55,14 +55,19 @@ struct FeatureCard: View {
                     .frame(width: 38, height: 38)
                     Spacer(minLength: 0)
                     if showsArrow {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.9))
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(0.24))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.95))
+                        }
+                        .frame(width: 26, height: 26)
                     }
                 }
                 Spacer(minLength: 0)
                 Text(title)
-                    .font(.subheadline.weight(.bold))
+                    .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
