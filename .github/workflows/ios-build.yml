@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build-ipa:
     name: 编译并打包未签名 IPA（Xcode 27 / iOS 27 SDK）
-    runs-on: xcode-27
+    runs-on: xcode-27-xlarge
     steps:
       - uses: actions/checkout@v7
 
