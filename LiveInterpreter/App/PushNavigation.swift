@@ -84,9 +84,11 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
                             .allowsHitTesting(false)
                         }
                         .offset(x: width * (1 - progress))
-                        // 转场进行中（滑入 / 滑出 / 边缘拖拽）不接收触摸：
-                        // 返回时页面仍在向右滑出，若此时点首页卡片，触摸会落在滑出的页面上（比如误触「播报音色」）。
-                        .allowsHitTesting(progress >= 0.999)
+                        // 仅在完全展示、且不在边缘右滑返回时才接收触摸：
+                        // 1) 返回滑出 / 推入过程中屏蔽触摸，避免点首页卡片误触滑出页面上的按钮；
+                        // 2) 左边缘右滑返回时同步禁用内容交互，否则起手落在全宽按钮（如「播报音色」）上会同时在松手时触发按钮点击。
+                        .allowsHitTesting(progress >= 0.999 && !isDraggingBack)
+                        .disabled(!(progress >= 0.999 && !isDraggingBack))
                         .zIndex(1)
                 }
             }

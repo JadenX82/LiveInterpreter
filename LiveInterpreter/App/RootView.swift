@@ -29,6 +29,12 @@ struct RootView: View {
     @State private var pressMoved = false
     /// 本次触摸锁定的卡片：按下时由落点换算一次，之后拖动换位改变顺序也不再重新换算。
     @State private var pressKind: FeatureKind?
+    /// 长按计时任务：按住到时长自动抬起卡片并开始抖动，不等手指移动触发下一次手势回调。
+    @State private var longPressTask: Task<Void, Never>?
+    /// 按下期间手指在棋盘中的最新位置（长按触发时用来确定抓取点）。
+    @State private var pressLocation: CGPoint?
+    /// 拖动开始时刻：驱动不规则抖动动画的相位。
+    @State private var dragStartedAt = Date()
 
     private let longPressDuration: TimeInterval = 0.22
     private let dragSlop: CGFloat = 12
@@ -192,13 +198,16 @@ struct RootView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(order) { kind in
                     let index = order.firstIndex(of: kind) ?? 0
-                    card(kind)
-                        .frame(width: cell, height: cell)
-                        .offset(cardOffset(kind, index: index, cell: cell))
-                        .zIndex(dragKind == kind ? 10 : 0)
-                        .scaleEffect(dragKind == kind ? 1.05 : 1)
-                        .modifier(CardWiggle(isWiggling: dragKind == kind))
-                        .shadow(
+                    TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: dragKind != kind)) { timeline in
+                        card(kind)
+                            .rotationEffect(.degrees(wiggleAngle(at: timeline.date)))
+                    }
+                    .animation(.easeOut(duration: 0.16), value: dragKind == kind)
+                    .frame(width: cell, height: cell)
+                    .offset(cardOffset(kind, index: index, cell: cell))
+                    .zIndex(dragKind == kind ? 10 : 0)
+                    .scaleEffect(dragKind == kind ? 1.05 : 1)
+                    .shadow(
                             color: Color.black.opacity(dragKind == kind ? 0.22 : 0),
                             radius: dragKind == kind ? 22 : 0,
                             x: 0,
@@ -249,6 +258,23 @@ struct RootView: View {
         return order[min(row * 2 + col, order.count - 1)]
     }
 
+    /// 模拟 iOS 主屏「编辑抖动」：约 0.32s 一个来回，左右摆幅并不对称（-2.0° → +1.7° → -1.3° → +2.0° → -2.0°），
+    /// 段内 smoothstep 缓动；起手 0.07s 内由 0° 渐入，避免突然跳一下。非拖动状态返回 0°。
+    private func wiggleAngle(at date: Date) -> Double {
+        guard dragKind != nil else { return 0 }
+        let period = 0.32
+        let keys: [Double] = [-2.0, 1.7, -1.3, 2.0, -2.0]
+        let elapsed = max(0, date.timeIntervalSince(dragStartedAt))
+        let phase = (elapsed.truncatingRemainder(dividingBy: period)) / period
+        let scaled = phase * Double(keys.count - 1)
+        let index = min(Int(scaled), keys.count - 2)
+        let t = scaled - Double(index)
+        let eased = t * t * (3 - 2 * t)
+        let angle = keys[index] + (keys[index + 1] - keys[index]) * eased
+        let ramp = min(1, elapsed / 0.07)
+        return angle * (ramp * ramp * (3 - 2 * ramp))
+    }
+
     /// 卡片相对棋盘左上角的偏移：静止时在各自格子，拖动时直接跟随手指（保持抓取点不跳），并被限制在棋盘范围内。
     private func cardOffset(_ kind: FeatureKind, index: Int, cell: CGFloat) -> CGSize {
         if dragKind == kind, let location = dragLocation {
@@ -270,7 +296,7 @@ struct RootView: View {
 
     /// 棋盘手势：单个 DragGesture 同时判定点按与长按拖动，卡片由落点换算得到。
     /// - 按下后 0.22s 内抬起且位移未超过阈值 → 点按打开；
-    /// - 按住超过 0.22s 且未提前滑动 → 抬起卡片并跟随手指拖动换位；
+    /// - 按住满 0.22s 且未提前滑动 → 由计时任务自动抬起卡片并开始抖动，随后跟随手指拖动换位；
     /// - 0.22s 内明显滑动 → 放弃，交给外层 ScrollView 滚动。
     private func boardGesture(cell: CGFloat, order: [FeatureKind]) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace))
@@ -289,9 +315,12 @@ struct RootView: View {
                 handleTouchChanged(kind, value: value, cell: cell)
             }
             .onEnded { value in
+                longPressTask?.cancel()
+                longPressTask = nil
                 guard let kind = pressKind else {
                     pressBeganAt = nil
                     pressMoved = false
+                    pressLocation = nil
                     return
                 }
                 handleTouchEnded(kind, value: value)
@@ -300,30 +329,44 @@ struct RootView: View {
     }
 
     private func handleTouchChanged(_ kind: FeatureKind, value: DragGesture.Value, cell: CGFloat) {
-        let now = Date()
-        if dragKind == nil {
-            if pressBeganAt == nil {
-                pressBeganAt = now
-                pressMoved = false
-                InteractionLog.shared.log("press down kind=\(kind.rawValue) at=\(fmt(point: value.startLocation))")
-            }
-            guard let began = pressBeganAt else { return }
-            if distance(value.translation) > dragSlop {
-                if !pressMoved {
-                    pressMoved = true
-                    InteractionLog.shared.log("press cancel kind=\(kind.rawValue) moved=\(fmt(distance(value.translation))) (>\(Int(dragSlop))) → let scroll")
-                }
-                return
-            }
-            guard now.timeIntervalSince(began) >= longPressDuration else { return }
-            beginDrag(kind, at: value.location, cell: cell)
+        if dragKind != nil {
+            guard dragKind == kind else { return }
+            updateDrag(kind, location: value.location, cell: cell)
             return
         }
-        guard dragKind == kind else { return }
-        updateDrag(kind, location: value.location, cell: cell)
+        if pressBeganAt == nil {
+            pressBeganAt = Date()
+            pressMoved = false
+            pressLocation = value.startLocation
+            InteractionLog.shared.log("press down kind=\(kind.rawValue) at=\(fmt(point: value.startLocation))")
+            scheduleLongPress(kind: kind, cell: cell)
+        }
+        pressLocation = value.location
+        if distance(value.translation) > dragSlop {
+            if !pressMoved {
+                pressMoved = true
+                longPressTask?.cancel()
+                longPressTask = nil
+                InteractionLog.shared.log("press cancel kind=\(kind.rawValue) moved=\(fmt(distance(value.translation))) (>\(Int(dragSlop))) → let scroll")
+            }
+        }
+    }
+
+    /// 按住不动满 0.22s 后自动抬起卡片：之前的实现只在手指移动产生新回调时才检查时长，
+    /// 导致「按住不动没反应，一动才抖」。
+    private func scheduleLongPress(kind: FeatureKind, cell: CGFloat) {
+        longPressTask?.cancel()
+        longPressTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(longPressDuration * 1_000_000_000))
+            guard !Task.isCancelled, dragKind == nil, !pressMoved, pressKind == kind,
+                  pressBeganAt != nil, let location = pressLocation else { return }
+            beginDrag(kind, at: location, cell: cell)
+        }
     }
 
     private func handleTouchEnded(_ kind: FeatureKind, value: DragGesture.Value) {
+        longPressTask?.cancel()
+        longPressTask = nil
         let moved = distance(value.translation)
         let duration = pressBeganAt.map { Date().timeIntervalSince($0) } ?? 0
         if dragKind == kind {
@@ -341,6 +384,7 @@ struct RootView: View {
         }
         pressBeganAt = nil
         pressMoved = false
+        pressLocation = nil
     }
 
     private func openCard(_ kind: FeatureKind) {
@@ -357,6 +401,7 @@ struct RootView: View {
         guard let index = order.firstIndex(of: kind) else { return }
         let origin = slotOrigin(index, cell: cell)
         InteractionLog.shared.log("drag begin kind=\(kind.rawValue) index=\(index) loc=\(fmt(point: location)) cell=\(fmt(cell))")
+        dragStartedAt = Date()
         withAnimation(.snappy(duration: 0.2)) {
             dragKind = kind
             dragGrip = CGSize(width: location.x - origin.x, height: location.y - origin.y)
@@ -387,6 +432,8 @@ struct RootView: View {
     }
 
     private func endDrag() {
+        longPressTask?.cancel()
+        longPressTask = nil
         guard dragKind != nil else { return }
         withAnimation(.snappy(duration: 0.26)) {
             dragKind = nil
@@ -564,32 +611,4 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
 /// 首页功能卡片顺序的持久化键。
 private enum FeatureOrderKey {
     static let storageKey = "home.featureOrder"
-}
-
-/// 长按拖动触发后的持续抖动：卡片绕中心快速小幅左右摆动，松手落位后平滑回正。
-private struct CardWiggle: ViewModifier {
-    let isWiggling: Bool
-
-    @State private var angle: Double = 0
-
-    /// 摆动幅度（度）与单程时长（秒），一个来回约 0.18s。
-    private let amplitude: Double = 1.8
-    private let halfPeriod: Double = 0.09
-
-    func body(content: Content) -> some View {
-        content
-            .rotationEffect(.degrees(angle))
-            .onChange(of: isWiggling, initial: true) { _, active in
-                if active {
-                    angle = -amplitude
-                    withAnimation(.easeInOut(duration: halfPeriod).repeatForever(autoreverses: true)) {
-                        angle = amplitude
-                    }
-                } else {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        angle = 0
-                    }
-                }
-            }
-    }
 }
