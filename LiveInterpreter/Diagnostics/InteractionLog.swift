@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 /// 首页卡片交互诊断日志：记录点按、长按、拖动换位等事件，落盘到 UserDefaults，
-/// 供「我的 → 卡片交互诊断」查看、复制，排查卡片点按无反应等问题。
+/// 供首页底部的「卡片交互诊断日志」入口查看、复制，排查卡片点按无反应等问题。
 final class InteractionLog: ObservableObject {
     static let shared = InteractionLog()
 

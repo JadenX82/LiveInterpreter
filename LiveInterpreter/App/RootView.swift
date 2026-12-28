@@ -13,6 +13,7 @@ struct RootView: View {
 
     @State private var showLanguage = false
     @State private var showProfile = false
+    @State private var showInteractionLog = false
     @State private var route: AppRoute?
 
     /// 功能卡片顺序（持久化，逗号分隔的 FeatureKind rawValue）。
@@ -47,6 +48,9 @@ struct RootView: View {
         .sheet(isPresented: $showProfile) {
             ProfileView(interpreter: interpreter)
         }
+        .sheet(isPresented: $showInteractionLog) {
+            InteractionLogSheet()
+        }
     }
 
     // MARK: - 首页
@@ -58,7 +62,10 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     header
                     featureGrid
-                    tipCard
+                    VStack(alignment: .leading, spacing: 12) {
+                        tipCard
+                        diagnosticsLink
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
@@ -174,6 +181,7 @@ struct RootView: View {
 
     /// 2×2 棋盘：所有卡片顶左对齐后用 offset 定位，拖动时由手指位置直接驱动，不经过系统拖拽会话，
     /// 避免系统拖拽预览带来的白底圆角/描边方框，也让跟手和换位动画更顺滑。
+    /// 手势挂在整个棋盘上、按落点换算卡片（不依赖卡片 offset 后的命中区域，避免 hit-test 与视觉位置不一致）。
     private var featureBoard: some View {
         GeometryReader { geo in
             let cell = max(0, (geo.size.width - featureSpacing) / 2)
@@ -193,8 +201,7 @@ struct RootView: View {
                             x: 0,
                             y: dragKind == kind ? 14 : 0
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        .simultaneousGesture(cardGesture(for: kind, cell: cell))
+                        .allowsHitTesting(false)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(kind.title)，\(kind.subtitle)")
                         .accessibilityAddTraits(kind.route != nil ? [.isButton] : [])
@@ -205,8 +212,10 @@ struct RootView: View {
                         .animation(.snappy(duration: 0.22), value: dragKind)
                 }
             }
-            .coordinateSpace(name: featureBoardSpace)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .coordinateSpace(name: featureBoardSpace)
+            .contentShape(Rectangle())
+            .simultaneousGesture(boardGesture(cell: cell, order: order))
         }
         .aspectRatio(1, contentMode: .fit)
         .sensoryFeedback(.selection, trigger: featureOrder)
@@ -228,6 +237,16 @@ struct RootView: View {
         )
     }
 
+    /// 按落点换算出对应的卡片：取离落点最近的格子。越界坐标会被夹到棋盘内。
+    private func card(at point: CGPoint, cell: CGFloat, order: [FeatureKind]) -> FeatureKind {
+        guard !order.isEmpty else { return .comingSoon }
+        let stride = cell + featureSpacing
+        let col = min(max(Int(((point.x - cell / 2) / stride).rounded()), 0), 1)
+        let maxRow = max(0, (order.count - 1) / 2)
+        let row = min(max(Int(((point.y - cell / 2) / stride).rounded()), 0), maxRow)
+        return order[min(row * 2 + col, order.count - 1)]
+    }
+
     /// 卡片相对棋盘左上角的偏移：静止时在各自格子，拖动时直接跟随手指（保持抓取点不跳），并被限制在棋盘范围内。
     private func cardOffset(_ kind: FeatureKind, index: Int, cell: CGFloat) -> CGSize {
         if dragKind == kind, let location = dragLocation {
@@ -247,16 +266,18 @@ struct RootView: View {
         return CGPoint(x: CGFloat(col) * stride, y: CGFloat(row) * stride)
     }
 
-    /// 卡片手势：单个 DragGesture 同时判定点按与长按拖动，不再叠加系统点击手势。
+    /// 棋盘手势：单个 DragGesture 同时判定点按与长按拖动，卡片由落点换算得到。
     /// - 按下后 0.22s 内抬起且位移未超过阈值 → 点按打开；
     /// - 按住超过 0.22s 且未提前滑动 → 抬起卡片并跟随手指拖动换位；
     /// - 0.22s 内明显滑动 → 放弃，交给外层 ScrollView 滚动。
-    private func cardGesture(for kind: FeatureKind, cell: CGFloat) -> some Gesture {
+    private func boardGesture(cell: CGFloat, order: [FeatureKind]) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace))
             .onChanged { value in
+                let kind = card(at: value.startLocation, cell: cell, order: order)
                 handleTouchChanged(kind, value: value, cell: cell)
             }
             .onEnded { value in
+                let kind = card(at: value.startLocation, cell: cell, order: order)
                 handleTouchEnded(kind, value: value)
             }
     }
@@ -404,6 +425,36 @@ struct RootView: View {
             Palette.blue.opacity(0.06),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
+    }
+
+    /// 首页底部：卡片交互诊断日志入口（查看 / 复制 / 清空）。
+    private var diagnosticsLink: some View {
+        Button {
+            showInteractionLog = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "ladybug")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.blue)
+                Text("卡片交互诊断日志")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                Palette.blue.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("卡片交互诊断日志")
     }
 }
 
