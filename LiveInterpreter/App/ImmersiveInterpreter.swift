@@ -151,7 +151,7 @@ final class ImmersiveInterpreter: ObservableObject {
             try await ensureTranslationAvailable(for: sourceLanguage, direction: direction)
 
             let transcription = try await TranscriptionEngine.make(
-                speechLocaleIdentifier: sourceLanguage.sourceSpeechLocaleIdentifier(direction: direction),
+                speechLocaleIdentifiers: sourceLanguage.sourceSpeechLocaleIdentifierCandidates(direction: direction),
                 displayName: sourceLanguage.sourceDisplayName(direction: direction),
                 fastResults: true
             )

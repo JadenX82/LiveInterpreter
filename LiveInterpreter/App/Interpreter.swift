@@ -60,7 +60,7 @@ final class Interpreter: ObservableObject {
     @Published private(set) var liveSource = ""
     @Published var errorMessage: String?
 
-    /// 所选外语：英语 / 日语 / 韩语。切换后持久化。
+    /// 所选外语：英语 / 日语 / 韩语 / 粤语。切换后持久化。
     @Published var sourceLanguage: SourceLanguage {
         didSet {
             guard sourceLanguage != oldValue else { return }
@@ -201,7 +201,7 @@ final class Interpreter: ObservableObject {
 
             // 按当前方向建转写与翻译引擎：正向 外语→中文，反向 中文→所选外语。
             let transcription = try await TranscriptionEngine.make(
-                speechLocaleIdentifier: language.sourceSpeechLocaleIdentifier(direction: currentDirection),
+                speechLocaleIdentifiers: language.sourceSpeechLocaleIdentifierCandidates(direction: currentDirection),
                 displayName: language.sourceDisplayName(direction: currentDirection)
             )
             transcription.onResult = { [weak self] text, isFinal in

@@ -29,11 +29,12 @@ enum TranslationDirection: String, CaseIterable, Identifiable, Sendable {
     static let chineseTranslationLanguage = Locale.Language(identifier: chineseTranslationIdentifier)
 }
 
-/// 支持的外语（正向为源语言，反向为译文语言）。
+/// 支持的外语（含粤语；正向为源语言，反向为译文语言）。
 enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
     case english = "en"
     case japanese = "ja"
     case korean = "ko"
+    case cantonese = "yue"
 
     var id: String { rawValue }
 
@@ -42,6 +43,7 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
         case .english: return "英语"
         case .japanese: return "日语"
         case .korean: return "韩语"
+        case .cantonese: return "粤语"
         }
     }
 
@@ -51,20 +53,48 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
         case .english: return "English"
         case .japanese: return "日本語"
         case .korean: return "한국어"
+        case .cantonese: return "廣東話"
         }
     }
 
     /// SpeechTranscriber 使用的区域标识。
+    /// 粤语在系统语音模型里以 `yue-CN` 提供（而非 `yue-Hant-HK`）。
     var speechLocaleIdentifier: String {
         switch self {
         case .english: return "en-US"
         case .japanese: return "ja-JP"
         case .korean: return "ko-KR"
+        case .cantonese: return "yue-CN"
+        }
+    }
+
+    /// 语音识别的区域标识候选（首选在前，兼容备选在后）。
+    /// 粤语在不同系统版本上的区域写法可能不同，逐个让 `SpeechTranscriber` 做等效解析。
+    var speechLocaleIdentifierCandidates: [String] {
+        switch self {
+        case .cantonese:
+            return ["yue-CN", "yue-Hant-HK", "yue-Hant-CN", "yue-HK", "yue", "zh-HK"]
+        default:
+            return [speechLocaleIdentifier]
+        }
+    }
+
+    /// 系统 TTS 音色使用的标识。粤语语音用 `zh-HK`（粤语系统音色），其余同语音识别区域。
+    var speechSynthesisLocaleIdentifier: String {
+        switch self {
+        case .cantonese: return "zh-HK"
+        default: return speechLocaleIdentifier
         }
     }
 
     /// Translation framework 使用的语言标识。
-    var translationIdentifier: String { rawValue }
+    /// 粤语没有单独的翻译模型，系统以繁体中文（香港）`zh-Hant-HK` 提供对应语言包。
+    var translationIdentifier: String {
+        switch self {
+        case .cantonese: return "zh-Hant-HK"
+        default: return rawValue
+        }
+    }
 
     var translationLanguage: Locale.Language {
         Locale.Language(identifier: translationIdentifier)
@@ -101,9 +131,15 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 
     func sourceSpeechLocaleIdentifier(direction: TranslationDirection) -> String {
+        sourceSpeechLocaleIdentifierCandidates(direction: direction).first
+            ?? TranslationDirection.chineseSpeechLocaleIdentifier
+    }
+
+    /// 说话语言的语音识别区域标识候选（首选在前）。
+    func sourceSpeechLocaleIdentifierCandidates(direction: TranslationDirection) -> [String] {
         switch direction {
-        case .foreignToChinese: return speechLocaleIdentifier
-        case .chineseToForeign: return TranslationDirection.chineseSpeechLocaleIdentifier
+        case .foreignToChinese: return speechLocaleIdentifierCandidates
+        case .chineseToForeign: return [TranslationDirection.chineseSpeechLocaleIdentifier]
         }
     }
 
@@ -147,8 +183,13 @@ enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
     case english = "en"
     case japanese = "ja"
     case korean = "ko"
+    case cantonese = "yue"
 
     var id: String { rawValue }
+
+    /// 对话模式使用的中 / 英 / 日 / 韩选项。
+    /// 对话模式的自动语言检测无法区分粤语与中文，因此粤语仅用于同传同译与沉浸式翻译。
+    static let conversationCases: [LanguageChoice] = [.chinese, .english, .japanese, .korean]
 
     var displayName: String {
         switch self {
@@ -156,6 +197,7 @@ enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .english: return SourceLanguage.english.displayName
         case .japanese: return SourceLanguage.japanese.displayName
         case .korean: return SourceLanguage.korean.displayName
+        case .cantonese: return SourceLanguage.cantonese.displayName
         }
     }
 
@@ -165,6 +207,7 @@ enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .english: return SourceLanguage.english.nativeName
         case .japanese: return SourceLanguage.japanese.nativeName
         case .korean: return SourceLanguage.korean.nativeName
+        case .cantonese: return SourceLanguage.cantonese.nativeName
         }
     }
 
@@ -175,6 +218,7 @@ enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .english: return .english
         case .japanese: return .japanese
         case .korean: return .korean
+        case .cantonese: return .cantonese
         }
     }
 
@@ -184,6 +228,7 @@ enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .english: self = .english
         case .japanese: self = .japanese
         case .korean: self = .korean
+        case .cantonese: self = .cantonese
         }
     }
 }

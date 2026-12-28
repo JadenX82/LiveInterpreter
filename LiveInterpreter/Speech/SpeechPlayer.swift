@@ -20,7 +20,7 @@ enum SpeechLanguage: Equatable, Sendable {
 ///
 /// 中文译文优先用端侧神经网络音色（`NeuralVoiceEngine`，原生 AI 女声）离线合成，
 /// 再用 AVAudioPlayer 播出；英文内容、模型缺失或合成失败时回退到系统 `AVSpeechSynthesizer`。
-/// 反向翻译（中文 → 外语）时按目标外语选择系统 TTS 音色（英 / 日 / 韩）。
+/// 反向翻译（中文 → 外语）时按目标外语选择系统 TTS 音色（英 / 日 / 韩 / 粤）。
 @MainActor
 final class SpeechPlayer: NSObject {
     private struct Pending {
@@ -239,9 +239,9 @@ final class SpeechPlayer: NSObject {
                 // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
                 utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
                     ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
-            case .japanese, .korean:
-                // 日 / 韩译文用系统对应语言的离线语音，音高保持原样。
-                utterance.voice = AVSpeechSynthesisVoice(language: foreign.speechLocaleIdentifier)
+            case .japanese, .korean, .cantonese:
+                // 日 / 韩 / 粤译文用系统对应语言的离线语音，音高保持原样。
+                utterance.voice = AVSpeechSynthesisVoice(language: foreign.speechSynthesisLocaleIdentifier)
             }
             utterance.pitchMultiplier = 1.0
         }

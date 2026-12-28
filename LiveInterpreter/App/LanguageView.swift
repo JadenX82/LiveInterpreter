@@ -1,7 +1,7 @@
 import SwiftUI
 import Translation
 
-/// 「语言」Tab：源语言选择 + 各语言包状态、下载与删除。
+/// 「语言」Tab：各语言包状态、下载与删除。
 /// 列表由 `SourceLanguage.allCases` 驱动，后续新增语言只需在枚举里加 case。
 struct LanguageView: View {
     @ObservedObject var interpreter: Interpreter
@@ -26,8 +26,6 @@ struct LanguageView: View {
     var body: some View {
         NavigationStack {
             List {
-                directionSection
-                sourceSection
                 packSection
                 if let message {
                     messageSection(message)
@@ -69,97 +67,12 @@ struct LanguageView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: { language in
-                Text("将删除「\(language.pairTitle(direction: interpreter.direction))」语言包；删除后在本页显示为未下载，需要时可重新下载。")
+                Text("将删除「\(language.pairTitle(direction: interpreter.direction))」语言包，需要时可重新下载。")
             }
             .task {
                 await refreshPackStates()
             }
-            .onChange(of: interpreter.sourceLanguage) { _, _ in
-                message = nil
-            }
-            .onChange(of: interpreter.direction) { _, _ in
-                message = nil
-                Task { await refreshPackStates() }
-            }
         }
-    }
-
-    // MARK: - 翻译方向
-
-    private var directionSection: some View {
-        Section {
-            Picker("翻译方向", selection: directionBinding) {
-                ForEach(TranslationDirection.allCases) { direction in
-                    Text(direction.title).tag(direction)
-                }
-            }
-            .pickerStyle(.segmented)
-            .disabled(interpreter.isBusy || preparingLanguage != nil)
-        } header: {
-            Text("翻译方向")
-        } footer: {
-            Text("正向：所选外语 → 中文；反向：中文 → 所选外语（译文为所选外语）。同传同译与沉浸式翻译共用此设置，也可在功能页方向栏的下拉菜单里直接选择；对话翻译在对话页方向栏单独选择。")
-        }
-    }
-
-    private var directionBinding: Binding<TranslationDirection> {
-        Binding(
-            get: { interpreter.direction },
-            set: { newValue in
-                guard !interpreter.isBusy, preparingLanguage == nil, interpreter.direction != newValue else { return }
-                interpreter.direction = newValue
-            }
-        )
-    }
-
-    // MARK: - 外语选择
-
-    private var sourceSection: some View {
-        Section {
-            ForEach(SourceLanguage.allCases) { language in
-                Button {
-                    select(language)
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(language.displayName)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Text(language.nativeName)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        if interpreter.sourceLanguage == language {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(Palette.teal)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(interpreter.isBusy)
-                .opacity(opacity(for: language))
-            }
-        } header: {
-            Text("外语")
-        } footer: {
-            Text(sourceFooter)
-        }
-    }
-
-    /// 语言项的显示透明度：同传进行中时，未选中的项变灰。
-    private func opacity(for language: SourceLanguage) -> Double {
-        if interpreter.isBusy && interpreter.sourceLanguage != language { return 0.45 }
-        return 1
-    }
-
-    private var sourceFooter: String {
-        if interpreter.isBusy {
-            return "同传进行中，暂停或结束后才能切换语言与方向。"
-        }
-        return "选择与中文互译的外语；当前方向：\(interpreter.direction.title)。"
     }
 
     // MARK: - 语言包
@@ -183,8 +96,8 @@ struct LanguageView: View {
             Text("语言包")
         } footer: {
             Text(interpreter.isBusy
-                 ? "同传进行中，暂停或结束后才能准备或删除语言包。"
-                 : "翻译全部在本机完成；语言包是系统本机翻译模型，下载后可离线使用。已下载的语言包可随时删除，删除后需要时可重新下载。首次识别某语言时，系统还会自动下载对应的语音模型。")
+                 ? "同传进行中，暂停或结束后才能管理语言包。"
+                 : "语言包为系统本机翻译模型，下载后可离线使用；已下载的可随时删除。")
         }
     }
 
@@ -257,17 +170,11 @@ struct LanguageView: View {
                     .foregroundStyle(.secondary)
             }
         } footer: {
-            Text("后续版本会加入更多国家的语言包；新增后会直接出现在上面的列表里，选择与下载方式不变。")
+            Text("后续版本会支持更多语言。")
         }
     }
 
     // MARK: - 操作
-
-    private func select(_ language: SourceLanguage) {
-        guard !interpreter.isBusy, interpreter.sourceLanguage != language else { return }
-        message = nil
-        interpreter.sourceLanguage = language
-    }
 
     private func prepare(_ language: SourceLanguage) {
         guard !interpreter.isBusy, preparingLanguage == nil else { return }

@@ -57,16 +57,25 @@ final class TranscriptionEngine {
 
     /// 解析出设备支持的指定语音识别语言资源，再创建引擎。
     /// - Parameters:
-    ///   - speechLocaleIdentifier: 例如 "en-US" / "ja-JP" / "ko-KR" / "zh-CN"。
+    ///   - speechLocaleIdentifiers: 语音区域标识候选（按优先级排列），
+    ///     例如 ["en-US"]、["ja-JP"]、["yue-CN", "yue-Hant-HK", ...]。
+    ///     取第一个被设备支持的；都不支持才报错。
     ///   - displayName: 报错时展示的语言名，例如「中文」「英语」。
     ///   - fastResults: 是否启用低延迟模式（实时字幕推荐开启）。
     static func make(
-        speechLocaleIdentifier: String,
+        speechLocaleIdentifiers: [String],
         displayName: String,
         fastResults: Bool = false
     ) async throws -> TranscriptionEngine {
-        let requested = Locale(identifier: speechLocaleIdentifier)
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
+        var resolved: Locale?
+        for identifier in speechLocaleIdentifiers {
+            let requested = Locale(identifier: identifier)
+            if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
+                resolved = locale
+                break
+            }
+        }
+        guard let locale = resolved else {
             throw TranscriptionError.unsupportedLocale(displayName)
         }
         return TranscriptionEngine(locale: locale, fastResults: fastResults)

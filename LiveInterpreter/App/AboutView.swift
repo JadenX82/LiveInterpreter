@@ -32,7 +32,7 @@ struct AboutView: View {
                 Text("戴耳机，点「开始同传」，在系统面板里选「整个屏幕」，切到你想听的 App，译文会用中文念进耳朵里，原声自动压低。")
                     .font(.subheadline)
                     .foregroundStyle(.primary)
-                Text("支持英语、日语、韩语 → 简体中文；采集、转写、翻译与朗读全部在本机完成。")
+                Text("支持英语、日语、韩语、粤语 → 简体中文；采集、转写、翻译与朗读全部在本机完成。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text("同传同译、对话翻译与沉浸式翻译进行时，灵动岛与锁屏会显示实时状态，并可直接暂停 / 继续 / 结束。")

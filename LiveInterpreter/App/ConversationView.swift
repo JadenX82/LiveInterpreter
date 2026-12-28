@@ -39,7 +39,7 @@ struct ConversationView: View {
     private var languageBar: some View {
         HStack(spacing: 12) {
             Menu {
-                ForEach(LanguageChoice.allCases) { choice in
+                ForEach(LanguageChoice.conversationCases) { choice in
                     Button {
                         conversation.selectMyLanguage(choice)
                     } label: {
@@ -69,7 +69,7 @@ struct ConversationView: View {
                 .foregroundStyle(.secondary)
 
             Menu {
-                ForEach(LanguageChoice.allCases) { choice in
+                ForEach(LanguageChoice.conversationCases) { choice in
                     Button {
                         conversation.selectOtherLanguage(choice)
                     } label: {
