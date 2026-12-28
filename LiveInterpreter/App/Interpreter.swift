@@ -113,6 +113,8 @@ final class Interpreter: ObservableObject {
     let diagnostics = DiagnosticsStore()
 
     private var translator: TranslationEngine?
+    /// 预翻译用的第二个翻译会话：在实时原文（volatile）阶段提前翻译，定稿命中时直接复用，缩短播报延迟。
+    private var speculativeTranslator: TranslationEngine?
     private var engine: TranscriptionEngine?
     /// 本次同传的译文播报语言（开始时按方向固定，播报时透传给 SpeechPlayer）。
     private var targetSpeechLanguage: SpeechLanguage = .chinese
@@ -121,6 +123,11 @@ final class Interpreter: ObservableObject {
     /// 累积尚未翻译的 final 片段，合并被断句切碎的短句，提升翻译准确率。
     private var pendingFinalText = ""
     private var flushTask: Task<Void, Never>?
+    /// volatile 预翻译状态：串行任务只翻译最新实时原文，缓存按归一化原文匹配。
+    private var speculativeTask: Task<Void, Never>?
+    private var speculativeSource = ""
+    private var speculativeTranslation: String?
+    private var speculativeTranslationKey = ""
 
     var isBusy: Bool {
         switch status {
@@ -192,6 +199,7 @@ final class Interpreter: ObservableObject {
         status = .preparing
         errorMessage = nil
         liveSource = ""
+        resetSpeculativeTranslation()
 
         let language = sourceLanguage
         let currentDirection = direction
@@ -200,9 +208,11 @@ final class Interpreter: ObservableObject {
             try await ensureTranslationAvailable(for: language, direction: currentDirection)
 
             // 按当前方向建转写与翻译引擎：正向 外语→中文，反向 中文→所选外语。
+            // fastResults：低延迟模式，实时原文与定稿更早吐出，缩短播报等待（沉浸式同款）。
             let transcription = try await TranscriptionEngine.make(
                 speechLocaleIdentifiers: language.sourceSpeechLocaleIdentifierCandidates(direction: currentDirection),
-                displayName: language.sourceDisplayName(direction: currentDirection)
+                displayName: language.sourceDisplayName(direction: currentDirection),
+                fastResults: true
             )
             transcription.onResult = { [weak self] text, isFinal in
                 Task { @MainActor [weak self] in
@@ -212,6 +222,7 @@ final class Interpreter: ObservableObject {
             try await transcription.prepare()
             engine = transcription
             translator = TranslationEngine(source: language, direction: currentDirection)
+            speculativeTranslator = TranslationEngine(source: language, direction: currentDirection)
             targetSpeechLanguage = SpeechLanguage(direction: currentDirection, foreign: language)
 
             // 已定稿的句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
@@ -255,6 +266,7 @@ final class Interpreter: ObservableObject {
         status = .paused
         liveSource = ""
         flushPendingFinal()
+        resetSpeculativeTranslation()
         await liveActivity.setPaused(true)
     }
 
@@ -311,17 +323,19 @@ final class Interpreter: ObservableObject {
         liveSource = text
         if isFinal {
             enqueueFinal(text)
+        } else {
+            scheduleSpeculativeTranslation(for: text)
         }
     }
 
     /// 合并窗口：等待相邻 final 片段合并的时长（毫秒）。
     /// 系统端点检测有时把一句完整的话切成多个 final 片段，这个窗口让它们重新拼回完整句，
-    /// 减少“碎句”导致的翻译割裂。比旧值（350ms）更长，能兜住正常语速下的句中停顿。
-    private static let mergeWindowMilliseconds: UInt64 = 650
+    /// 减少“碎句”导致的翻译割裂；配合 volatile 预翻译把合并等待与翻译耗时重叠，窗口从 650ms 收紧到 420ms。
+    private static let mergeWindowMilliseconds: UInt64 = 420
 
     /// 触发立即 flush 的句长阈值（中英感知的“字 / 词”数），达到后即使没有句末标点也不再等，
     /// 避免句子无限累积、播报越拖越晚。
-    private static let flushLengthThreshold = 20
+    private static let flushLengthThreshold = 16
 
     /// 把 final 文本并入待翻译缓冲：句末标点或足够长的句子立即翻译，短碎句等一个合并窗口。
     /// 合并后句子更完整、上下文更足，翻译准确率更高、播报更连贯。
@@ -362,6 +376,74 @@ final class Interpreter: ObservableObject {
         flushTask?.cancel()
         flushTask = nil
         pendingFinalText = ""
+    }
+
+    // MARK: - volatile 预翻译（压缩定稿后的等待）
+
+    /// 收到未定稿的实时原文后，在第二个翻译会话里提前翻译当前文本并缓存。
+    /// 翻译内容始终来自定稿原文：定稿文本与缓存一致（忽略大小写 / 末尾标点）时直接复用预翻译结果，
+    /// 未命中再走正式翻译，因此不改变发给翻译引擎的文本，也不影响准确率。
+    private func scheduleSpeculativeTranslation(for text: String) {
+        let key = Self.speculationKey(text)
+        guard Self.perceivedLength(key) >= 4, key != speculativeTranslationKey else { return }
+        speculativeSource = text
+        guard speculativeTask == nil else { return }
+
+        speculativeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.status == .listening, let translator = self.speculativeTranslator else { break }
+                let source = self.speculativeSource
+                let key = Self.speculationKey(source)
+                guard !key.isEmpty, key != self.speculativeTranslationKey else { break }
+                do {
+                    let translation = try await translator.translate(source)
+                    guard !translation.isEmpty else { break }
+                    self.speculativeTranslation = translation
+                    self.speculativeTranslationKey = key
+                } catch {
+                    break
+                }
+                // 翻译期间若又来了新的实时原文，继续追平；否则本轮结束。
+                if self.speculativeSource == source { break }
+            }
+            self?.speculativeTask = nil
+        }
+    }
+
+    /// 优先复用 volatile 阶段的预翻译结果（含仍在进行的预翻译任务），未命中再走正式翻译。
+    private func translationFor(_ text: String, using translator: TranslationEngine) async throws -> String {
+        let key = Self.speculationKey(text)
+        if !key.isEmpty {
+            if speculativeTranslationKey == key, let cached = speculativeTranslation {
+                return cached
+            }
+            if speculativeTask != nil, Self.speculationKey(speculativeSource) == key {
+                await speculativeTask?.value
+                if speculativeTranslationKey == key, let cached = speculativeTranslation {
+                    return cached
+                }
+            }
+        }
+        return try await translator.translate(text)
+    }
+
+    /// 预翻译缓存匹配键：去掉首尾空白与末尾标点、转小写，兼容定稿与实时原文在末尾标点 / 大小写上的差异。
+    private static func speculationKey(_ text: String) -> String {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trailing: Set<Character> = [".", ",", "!", "?", ";", ":", "。", "，", "！", "？", "；", "：", "、", "…"]
+        while let last = trimmed.last, trailing.contains(last) || last.isWhitespace {
+            trimmed.removeLast()
+        }
+        return trimmed.lowercased()
+    }
+
+    /// 丢弃在途与已缓存的预翻译（暂停、结束或重新开始时调用）。
+    private func resetSpeculativeTranslation() {
+        speculativeTask?.cancel()
+        speculativeTask = nil
+        speculativeSource = ""
+        speculativeTranslation = nil
+        speculativeTranslationKey = ""
     }
 
     /// 是否以句末标点结尾（中文 / 英文 / 日文 / 韩文通用）。
@@ -420,7 +502,7 @@ final class Interpreter: ObservableObject {
             return
         }
         do {
-            let translation = try await translator.translate(sentence.text)
+            let translation = try await translationFor(sentence.text, using: translator)
             guard !translation.isEmpty, status == .listening else {
                 diagnostics.noteDrop()
                 return
@@ -450,6 +532,7 @@ final class Interpreter: ObservableObject {
 
     private func cleanup() async {
         flushPendingFinal()
+        resetSpeculativeTranslation()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
         capture.onStarted = nil
@@ -465,6 +548,7 @@ final class Interpreter: ObservableObject {
         await engine?.finish()
         engine = nil
         translator = nil
+        speculativeTranslator = nil
 
         player.stop()
         player.deactivateSession()

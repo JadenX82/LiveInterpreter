@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 // MARK: - 卡片表面（液态玻璃）
@@ -85,6 +86,63 @@ struct FeatureCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .shadow(color: colors.first?.opacity(0.34) ?? .clear, radius: 14, x: 0, y: 8)
+    }
+}
+
+// MARK: - 逐字字幕
+
+/// 字幕逐字显现：先用完整文本占位，再从左侧逐字露出；占位尺寸不变，打字过程中换行与卡片高度不跳动。
+/// 仅最新一条（`animated == true`）播放逐字动画，其余直接整段显示。
+struct TypewriterText: View {
+    let text: String
+    let font: Font
+    let color: Color
+    var animated: Bool = true
+
+    /// 每个字的基准间隔（秒）；长句按 `maxDuration` 自动加速，避免字幕明显落后于语音。
+    private let characterInterval: TimeInterval = 0.04
+    private let maxDuration: TimeInterval = 1.2
+
+    @State private var revealedCount = 0
+
+    private struct TaskKey: Equatable {
+        let text: String
+        let animated: Bool
+    }
+
+    var body: some View {
+        let characters = Array(text)
+        let shown = String(characters.prefix(min(max(revealedCount, 0), characters.count)))
+
+        Text(text)
+            .font(font)
+            .foregroundStyle(color)
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                Text(shown)
+                    .font(font)
+                    .foregroundStyle(color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .task(id: TaskKey(text: text, animated: animated)) {
+                let total = characters.count
+                guard animated, total > 0 else {
+                    revealedCount = total
+                    return
+                }
+                revealedCount = 0
+                let interval = min(characterInterval, maxDuration / Double(total))
+                let step = UInt64(interval * 1_000_000_000)
+                for index in 1...total {
+                    if Task.isCancelled { return }
+                    try? await Task.sleep(nanoseconds: step)
+                    if Task.isCancelled { return }
+                    revealedCount = index
+                }
+            }
     }
 }
 

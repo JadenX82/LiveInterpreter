@@ -48,7 +48,12 @@ final class TranscriptionEngine {
             )
         }
         self.transcriber = created
-        self.analyzer = SpeechAnalyzer(modules: [created], options: nil)
+        // .userInitiated：识别任务以用户发起优先级调度，减少排队带来的结果延迟；
+        // .lingering：会话结束后短期内保留已加载的模型，下次开始同传更快进入状态。
+        self.analyzer = SpeechAnalyzer(
+            modules: [created],
+            options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .lingering)
+        )
 
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.inputStream = stream

@@ -146,7 +146,8 @@ final class NeuralVoiceEngine {
         config.model.vits.noise_scale = 0.667
         config.model.vits.noise_scale_w = 0.8
         config.model.vits.length_scale = 1.0
-        config.model.num_threads = 2
+        // 合成线程数随设备核心数提升（2 → 最多 4 线程），缩短整句合成耗时，让播报更早出声。
+        config.model.num_threads = Int32(min(4, max(2, ProcessInfo.processInfo.activeProcessorCount)))
         config.model.debug = 0
         config.model.provider = cString("cpu")
         config.rule_fsts = ruleFSTs.isEmpty ? nil : cString(ruleFSTs)

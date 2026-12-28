@@ -249,9 +249,12 @@ struct InterpreterView: View {
                         Text(line.source)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(line.translation)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(.primary)
+                        TypewriterText(
+                            text: line.translation,
+                            font: .body.weight(.medium),
+                            color: .primary,
+                            animated: line.id == recentLines.first?.id
+                        )
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 2)
