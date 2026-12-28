@@ -20,8 +20,14 @@ concurrency:
 
 jobs:
   build-ipa:
-    name: 编译并打包未签名 IPA（Xcode 27 / iOS 27 SDK）
+    name: 编译并打包未签名 IPA（Xcode 27 / iOS 27 SDK）· 槽位 ${{ matrix.slot }}
     runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        slot: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
 
@@ -104,14 +110,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: LiveInterpreter-ipa
+          name: LiveInterpreter-ipa-${{ matrix.slot }}
           path: |
             LiveInterpreter-0.3.1.ipa
             build-device.log
           if-no-files-found: ignore
 
       - name: 把编译结果写回 ci-logs 分支
-        if: always()
+        if: always() && matrix.slot == 1
         continue-on-error: true
         env:
           BUILD_OUTCOME: ${{ job.status }}
@@ -134,4 +140,3 @@ jobs:
           git commit -m "ci: build ${BUILD_OUTCOME} (${GITHUB_SHA})" || true
           git push -f origin ci-logs
 
-# retry: 2026-12-28T02:19:54Z
