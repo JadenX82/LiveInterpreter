@@ -23,6 +23,8 @@ struct FeatureCard: View {
     let subtitle: String
     let systemImage: String
     let colors: [Color]
+    /// 是否显示右上角箭头；「即将上线」等占位卡片不显示。
+    var showsArrow: Bool = true
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -52,9 +54,11 @@ struct FeatureCard: View {
                     }
                     .frame(width: 38, height: 38)
                     Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.9))
+                    if showsArrow {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
                 }
                 Spacer(minLength: 0)
                 Text(title)
