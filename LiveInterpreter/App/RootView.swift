@@ -27,6 +27,8 @@ struct RootView: View {
     /// 手势按压状态：按下时刻与是否已因滑动超出阈值而放弃点按 / 长按。
     @State private var pressBeganAt: Date?
     @State private var pressMoved = false
+    /// 本次触摸锁定的卡片：按下时由落点换算一次，之后拖动换位改变顺序也不再重新换算。
+    @State private var pressKind: FeatureKind?
 
     private let longPressDuration: TimeInterval = 0.22
     private let dragSlop: CGFloat = 12
@@ -273,12 +275,27 @@ struct RootView: View {
     private func boardGesture(cell: CGFloat, order: [FeatureKind]) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(featureBoardSpace))
             .onChanged { value in
-                let kind = card(at: value.startLocation, cell: cell, order: order)
+                // 每次新手势开始时按落点锁定卡片；捕获的 order 只用于首次换算。
+                if pressKind == nil {
+                    if dragKind != nil {
+                        InteractionLog.shared.log("drag reset stale kind=\(dragKind?.rawValue ?? "nil")")
+                        dragKind = nil
+                        dragLocation = nil
+                        dragGrip = .zero
+                    }
+                    pressKind = card(at: value.startLocation, cell: cell, order: order)
+                }
+                guard let kind = pressKind else { return }
                 handleTouchChanged(kind, value: value, cell: cell)
             }
             .onEnded { value in
-                let kind = card(at: value.startLocation, cell: cell, order: order)
+                guard let kind = pressKind else {
+                    pressBeganAt = nil
+                    pressMoved = false
+                    return
+                }
                 handleTouchEnded(kind, value: value)
+                pressKind = nil
             }
     }
 
