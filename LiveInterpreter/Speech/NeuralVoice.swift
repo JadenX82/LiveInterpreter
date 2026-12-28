@@ -168,7 +168,10 @@ final class NeuralVoiceEngine {
         config.sid = spec.speakerID
         config.silence_scale = 0.2
 
-        guard let textPointer = strdup(text) else { throw SynthesisError.generationFailed }
+        // 仅对送入神经语音的文本做多音字校准：把词典会读错的常见词换成同音字，
+        // 字幕与翻译原文不受影响；系统语音回退时仍用原文（系统自带语境消歧）。
+        let spokenText = PolyphoneCorrector.correct(text)
+        guard let textPointer = strdup(spokenText) else { throw SynthesisError.generationFailed }
         defer { free(textPointer) }
 
         guard let audio = SherpaOnnxOfflineTtsGenerateWithConfig(tts, textPointer, &config, nil, nil) else {

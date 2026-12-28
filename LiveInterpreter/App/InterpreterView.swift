@@ -245,15 +245,21 @@ struct InterpreterView: View {
                 }
 
                 ForEach(recentLines) { line in
+                    let isLatest = line.id == recentLines.first?.id
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(line.source)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        TypewriterText(
+                            text: line.source,
+                            font: isLatest ? .subheadline.weight(.medium) : .caption,
+                            color: Color(uiColor: .secondaryLabel),
+                            animated: isLatest,
+                            duration: line.sourceDuration
+                        )
                         TypewriterText(
                             text: line.translation,
-                            font: .body.weight(.medium),
+                            font: isLatest ? .title3.weight(.semibold) : .body.weight(.medium),
                             color: .primary,
-                            animated: line.id == recentLines.first?.id
+                            animated: isLatest,
+                            duration: line.translationDuration
                         )
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

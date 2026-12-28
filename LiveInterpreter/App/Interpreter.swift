@@ -36,10 +36,20 @@ final class Interpreter: ObservableObject {
         let id = UUID()
         let source: String
         let translation: String
+        /// 原文 / 译文按当前语速估算的朗读时长（秒），用于逐字字幕与语音同步。
+        let sourceDuration: TimeInterval
+        let translationDuration: TimeInterval
 
-        init(source: String, translation: String) {
+        init(
+            source: String,
+            translation: String,
+            sourceDuration: TimeInterval,
+            translationDuration: TimeInterval
+        ) {
             self.source = source
             self.translation = translation
+            self.sourceDuration = sourceDuration
+            self.translationDuration = translationDuration
         }
     }
 
@@ -496,6 +506,46 @@ final class Interpreter: ObservableObject {
             || (0x61...0x7A).contains(value)      // a-z
     }
 
+    // MARK: - 字幕逐字显现时长
+
+    /// 按语言与语速估算一段文字的朗读时长，字幕按这个时长逐字显现，避免固定高速打字与语音脱节。
+    /// 中文 / 日文 / 韩文按字数，英文按词数；clamp 到合理区间，防止极短句闪没或长句拖太久。
+    private static func revealDuration(for text: String, language: SpeechLanguage, rate: Float) -> TimeInterval {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        let speed = max(0.5, Double(rate))
+        let cjkCount = trimmed.unicodeScalars.filter { isCJK($0) }.count
+        let duration: Double
+        switch language {
+        case .chinese:
+            let latinWords = trimmed.split(whereSeparator: { $0.isWhitespace }).filter { word in
+                word.unicodeScalars.contains { isLatinLetter($0) }
+            }.count
+            duration = Double(cjkCount) / (4.6 * speed) + Double(latinWords) / (2.6 * speed)
+        case .foreign(let foreign):
+            switch foreign {
+            case .english:
+                let words = trimmed.split(whereSeparator: { $0.isWhitespace }).count
+                duration = Double(words) / (2.6 * speed)
+            case .japanese, .korean, .cantonese:
+                duration = Double(max(cjkCount, 1)) / (4.2 * speed)
+            }
+        }
+        return min(max(duration, 0.35), 30)
+    }
+
+    private static func isCJK(_ scalar: UnicodeScalar) -> Bool {
+        let value = scalar.value
+        return (0x4E00...0x9FFF).contains(value)
+            || (0x3040...0x30FF).contains(value)
+            || (0xAC00...0xD7AF).contains(value)
+    }
+
+    private static func isLatinLetter(_ scalar: UnicodeScalar) -> Bool {
+        let value = scalar.value
+        return (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value)
+    }
+
     private func translateAndSpeak(_ sentence: PendingSentence) async {
         guard status == .listening, let translator else {
             diagnostics.noteDrop()
@@ -509,7 +559,24 @@ final class Interpreter: ObservableObject {
             }
 
             let translatedAt = Date()
-            lines.append(Line(source: sentence.text, translation: translation))
+            let sourceSpeech: SpeechLanguage
+            let targetRate: Float
+            switch targetSpeechLanguage {
+            case .chinese:
+                sourceSpeech = .foreign(sourceLanguage)
+                targetRate = speechRate.rate * voiceStyle.rate
+            case .foreign:
+                sourceSpeech = .chinese
+                targetRate = speechRate.rate
+            }
+            lines.append(
+                Line(
+                    source: sentence.text,
+                    translation: translation,
+                    sourceDuration: Self.revealDuration(for: sentence.text, language: sourceSpeech, rate: 1.0),
+                    translationDuration: Self.revealDuration(for: translation, language: targetSpeechLanguage, rate: targetRate)
+                )
+            )
             if lines.count > 60 {
                 lines.removeFirst(lines.count - 60)
             }

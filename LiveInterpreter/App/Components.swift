@@ -93,21 +93,21 @@ struct FeatureCard: View {
 
 /// 字幕逐字显现：先用完整文本占位，再从左侧逐字露出；占位尺寸不变，打字过程中换行与卡片高度不跳动。
 /// 仅最新一条（`animated == true`）播放逐字动画，其余直接整段显示。
+/// 总时长由调用方按当前播报语速估算传入，标点处停顿更久，中英文使用同一套从左到右的显现方式。
 struct TypewriterText: View {
     let text: String
     let font: Font
     let color: Color
     var animated: Bool = true
-
-    /// 每个字的基准间隔（秒）；长句按 `maxDuration` 自动加速，避免字幕明显落后于语音。
-    private let characterInterval: TimeInterval = 0.04
-    private let maxDuration: TimeInterval = 1.2
+    /// 完整显现所需秒数；<= 0 时直接显示全文。
+    var duration: TimeInterval = 0
 
     @State private var revealedCount = 0
 
     private struct TaskKey: Equatable {
         let text: String
         let animated: Bool
+        let duration: TimeInterval
     }
 
     var body: some View {
@@ -127,22 +127,38 @@ struct TypewriterText: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(text)
-            .task(id: TaskKey(text: text, animated: animated)) {
+            .task(id: TaskKey(text: text, animated: animated, duration: duration)) {
                 let total = characters.count
-                guard animated, total > 0 else {
+                guard animated, total > 0, duration > 0 else {
                     revealedCount = total
                     return
                 }
-                revealedCount = 0
-                let interval = min(characterInterval, maxDuration / Double(total))
-                let step = UInt64(interval * 1_000_000_000)
-                for index in 1...total {
+                let weights = Self.weights(for: characters)
+                let totalWeight = weights.reduce(0, +)
+                guard totalWeight > 0 else {
+                    revealedCount = total
+                    return
+                }
+                revealedCount = 1
+                for index in 1..<total {
                     if Task.isCancelled { return }
-                    try? await Task.sleep(nanoseconds: step)
+                    let delay = duration * weights[index - 1] / totalWeight
+                    try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
                     if Task.isCancelled { return }
-                    revealedCount = index
+                    revealedCount = index + 1
                 }
             }
+    }
+
+    /// 标点 / 空格按停顿分配更多或更少时间，使逐字节奏接近朗读节奏。
+    private static func weights(for characters: [Character]) -> [Double] {
+        characters.map { character in
+            if character.isWhitespace { return 0.25 }
+            if "，,、；;：:".contains(character) { return 2.2 }
+            if "。！？.!?…".contains(character) { return 3.2 }
+            if "“”\"'（）()《》".contains(character) { return 0.1 }
+            return 1.0
+        }
     }
 }
 
