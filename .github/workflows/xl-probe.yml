@@ -1,0 +1,11 @@
+name: XL Probe
+on:
+  push:
+    paths:
+      - '.github/workflows/xl-probe.yml'
+jobs:
+  xl:
+    runs-on: xcode-27-xlarge
+    timeout-minutes: 3
+    steps:
+      - run: xcodebuild -version
