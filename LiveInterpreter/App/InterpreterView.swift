@@ -225,7 +225,7 @@ struct InterpreterView: View {
                     Image(systemName: "waveform")
                         .font(.title2)
                         .foregroundStyle(.tertiary)
-                    Text("等待声音…")
+                    Text(emptySubtitleHint)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -275,6 +275,11 @@ struct InterpreterView: View {
         Array(interpreter.lines.suffix(8).reversed())
     }
 
+    /// 字幕区空态提示：等待用户确认共享屏幕时，把引导放到实时字幕页里。
+    private var emptySubtitleHint: String {
+        interpreter.status == .preparing ? "请开始共享屏幕，等待声音" : "等待声音…"
+    }
+
     // MARK: - 其他
 
     private func errorBanner(_ message: String) -> some View {
@@ -301,7 +306,7 @@ struct InterpreterView: View {
         case .idle:
             return "准备就绪"
         case .preparing:
-            return "等待选择共享屏幕"
+            return "准备中"
         case .listening:
             return "同传进行中"
         case .paused:
@@ -329,7 +334,7 @@ struct InterpreterView: View {
         case .idle:
             return "\(sourceDescription) · 耳机里听原声，译文按句插入并压低原声"
         case .preparing:
-            return "在系统面板里选「整个屏幕」，才会带上其他 App 的音频"
+            return sourceDescription
         case .listening:
             return "\(sourceDescription) · 可切到其他 App 或画中画看视频，灵动岛与锁屏会同步显示状态"
         case .paused:
