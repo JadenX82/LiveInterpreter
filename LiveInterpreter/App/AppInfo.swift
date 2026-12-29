@@ -1,16 +1,16 @@
 import Foundation
 import UIKit
 
-/// App 元信息：版本来自 Info.plist 的 `AppReleaseVersion`（工程里的 CFBundleShortVersionString 仍保持 1.0）。
+/// App 元信息：版本来自工程配置写入的 `CFBundleShortVersionString` / `CFBundleVersion`。
 enum AppInfo {
     static let repoURL = URL(string: "https://github.com/JadenX82/LiveInterpreter")!
     static let releasesURL = URL(string: "https://github.com/JadenX82/LiveInterpreter/releases")!
     static let issuesURL = URL(string: "https://github.com/JadenX82/LiveInterpreter/issues")!
     static let latestReleaseAPI = URL(string: "https://api.github.com/repos/JadenX82/LiveInterpreter/releases/latest")!
 
-    /// 发布版本号（如 0.0.3），由 XcodeGen 写入 Info.plist。
+    /// 发布版本号（如 0.3.1），由工程 MARKETING_VERSION 写入 Info.plist。
     static var releaseVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "AppReleaseVersion") as? String ?? "0.0.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     }
 
     /// 构建号（CFBundleVersion）。
@@ -18,7 +18,7 @@ enum AppInfo {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
 
-    /// 对外展示的版本，例如 `V0.0.3 (Build 1)`。
+    /// 对外展示的版本，例如 `V0.3.1 (Build 2)`。
     static var versionDisplay: String {
         "V\(releaseVersion) (Build \(buildNumber))"
     }
