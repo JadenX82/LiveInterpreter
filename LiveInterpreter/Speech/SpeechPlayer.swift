@@ -239,8 +239,12 @@ final class SpeechPlayer: NSObject {
                 // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
                 utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
                     ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
-            case .japanese, .korean, .cantonese:
-                // 日 / 韩 / 粤译文用系统对应语言的离线语音，音高保持原样。
+            case .cantonese:
+                // 粤语译文用系统粤语（zh-HK / yue）离线语音，兼容不同系统版本的语音标识。
+                utterance.voice = VoiceCatalog.cantoneseVoice()
+                    ?? AVSpeechSynthesisVoice(language: foreign.speechSynthesisLocaleIdentifier)
+            case .japanese, .korean:
+                // 日 / 韩译文用系统对应语言的离线语音，音高保持原样。
                 utterance.voice = AVSpeechSynthesisVoice(language: foreign.speechSynthesisLocaleIdentifier)
             }
             utterance.pitchMultiplier = 1.0

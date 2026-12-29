@@ -80,6 +80,36 @@ final class TranscriptionEngine {
                 break
             }
         }
+        // 兜底：直接在系统支持列表里按标识 / 语言代码匹配，
+        // 兼容粤语在不同系统版本上的写法差异（yue-CN / yue-Hant-HK / yue-HK / zh-yue 等）。
+        if resolved == nil {
+            let supported = await SpeechTranscriber.supportedLocales
+            for identifier in speechLocaleIdentifiers {
+                let normalized = identifier.replacingOccurrences(of: "_", with: "-").lowercased()
+                if let match = supported.first(where: { locale in
+                    locale.identifier(.bcp47).lowercased() == normalized
+                        || locale.language.minimalIdentifier.lowercased() == normalized
+                }) {
+                    resolved = match
+                    break
+                }
+            }
+            if resolved == nil {
+                for identifier in speechLocaleIdentifiers {
+                    let language = Locale.Language(identifier: identifier)
+                    let code = (language.languageCode?.identifier ?? "").lowercased()
+                    // 中文只在明确地区精确匹配，避免把粤语候选误配到普通话模型。
+                    guard !code.isEmpty, code != "zh" else { continue }
+                    if let match = supported.first(where: { locale in
+                        let supportedCode = (locale.language.languageCode?.identifier ?? "").lowercased()
+                        return supportedCode == code
+                    }) {
+                        resolved = match
+                        break
+                    }
+                }
+            }
+        }
         guard let locale = resolved else {
             throw TranscriptionError.unsupportedLocale(displayName)
         }

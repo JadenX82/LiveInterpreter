@@ -73,7 +73,7 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
     var speechLocaleIdentifierCandidates: [String] {
         switch self {
         case .cantonese:
-            return ["yue-CN", "yue-Hant-HK", "yue-Hant-CN", "yue-HK", "yue", "zh-HK"]
+            return ["yue-CN", "yue-Hant-HK", "yue-Hant-CN", "yue-Hans-CN", "yue-HK", "yue", "zh-yue", "zh-HK"]
         default:
             return [speechLocaleIdentifier]
         }
@@ -98,8 +98,9 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 系统没有独立粤语翻译模型时的回退标识：繁体中文（香港）。
-    static let cantoneseFallbackTranslationIdentifier = "zh-Hant-HK"
+    /// 系统没有独立粤语翻译模型时的回退标识：优先尝试 Apple 粤语模型的标准标识。
+    /// （运行时会由 `TranslationLanguageCatalog` 按系统支持列表与可用性探测解析实际标识。）
+    static let cantoneseFallbackTranslationIdentifier = "yue-Hant-HK"
 
     var translationLanguage: Locale.Language {
         Locale.Language(identifier: translationIdentifier)

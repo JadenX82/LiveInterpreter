@@ -10,35 +10,89 @@ import Translation
 /// 列表里没有粤语时回退到繁体中文（香港）`zh-Hant-HK`，保持可用。
 @MainActor
 enum TranslationLanguageCatalog {
-    private static var didRefresh = false
     private static var resolvedCantonese: Locale.Language?
 
-    /// 查询一次系统支持的翻译语言并解析粤语模型（结果缓存）。
+    /// 查询系统支持的翻译语言并解析粤语模型（解析成功后缓存；失败时下次再试）。
+    ///
+    /// 不同系统版本 / 地区返回的粤语标识写法不一致（`yue-Hant-HK`、`yue-Hant`、`yue`、
+    /// 旧式 `zh-yue`，甚至个别版本把它标成 `zh-Hant-HK`），这里不靠写死的标识，
+    /// 而是：
+    /// 1. 优先从 `LanguageAvailability().supportedLanguages` 里按语言代码 / 标识含 `yue` 挑出粤语模型；
+    /// 2. 列表里没有时，再用常见粤语标识逐个探测与简体中文的双向可用性；
+    /// 3. 只要系统提供独立的粤语模型就优先用它（而非回退到香港繁体中文）。
     static func refresh() async {
-        guard !didRefresh else { return }
-        didRefresh = true
-        let supported = await LanguageAvailability().supportedLanguages
-        resolvedCantonese = pickCantonese(in: supported)
+        guard resolvedCantonese == nil else { return }
+        let availability = LanguageAvailability()
+        let chinese = TranslationDirection.chineseTranslationLanguage
+        let supported = await availability.supportedLanguages
+
+        let supportedCantonese = supported.filter(isCantonese).sorted(by: preferCantonese)
+        let probes = [
+            "yue-Hant-HK", "yue-Hant", "yue", "yue-HK", "yue-CN", "yue-Hans-CN",
+            "zh-yue", "zh-HK", "zh-Hant-HK"
+        ].map { Locale.Language(identifier: $0) }
+
+        var ordered: [Locale.Language] = []
+        var seen = Set<String>()
+        for language in supportedCantonese + probes {
+            let key = language.minimalIdentifier.lowercased()
+            if seen.insert(key).inserted { ordered.append(language) }
+        }
+
+        var best: (language: Locale.Language, score: Int)?
+        for language in ordered {
+            let toChinese = await availability.status(from: language, to: chinese)
+            let fromChinese = await availability.status(from: chinese, to: language)
+            var score = 0
+            if toChinese != .unsupported { score += 2 }
+            if fromChinese != .unsupported { score += 1 }
+            // 真正可用的粤语模型（yue）优先于 zh-Hant-HK 之类的回退写法。
+            if score > 0, isStrongCantonese(language) { score += 10 }
+            if score > (best?.score ?? 0) {
+                best = (language, score)
+            }
+            if score >= 13 { break }
+        }
+        resolvedCantonese = best?.language ?? ordered.first
     }
 
-    /// 解析后的粤语翻译语言：系统支持独立粤语模型时为其语言对象，否则回退 `zh-Hant-HK`。
+    /// 解析后的粤语翻译语言：系统提供独立粤语模型时为其语言对象，否则回退到香港繁体中文。
     static var cantonese: Locale.Language {
         if let resolvedCantonese { return resolvedCantonese }
         return Locale.Language(identifier: SourceLanguage.cantoneseFallbackTranslationIdentifier)
     }
 
-    private static func pickCantonese(in languages: [Locale.Language]) -> Locale.Language? {
-        let candidates = languages.filter {
-            ($0.languageCode?.identifier ?? "").lowercased() == "yue"
+    /// 是否为系统返回的粤语语言对象（兼容 `yue` / `zh-yue` / 被标成 `zh-Hant-HK` 的写法）。
+    private static func isCantonese(_ language: Locale.Language) -> Bool {
+        if isStrongCantonese(language) { return true }
+        let code = (language.languageCode?.identifier ?? "").lowercased()
+        let script = (language.script?.identifier ?? "").lowercased()
+        let region = (language.region?.identifier ?? "").uppercased()
+        return code == "zh" && script == "hant" && region == "HK"
+    }
+
+    /// 明确以 `yue`（粤语）为语言代码的模型。
+    private static func isStrongCantonese(_ language: Locale.Language) -> Bool {
+        let identifier = language.maximalIdentifier.lowercased()
+        let minimal = language.minimalIdentifier.lowercased()
+        let code = (language.languageCode?.identifier ?? "").lowercased()
+        let region = (language.region?.identifier ?? "").uppercased()
+        return code == "yue"
+            || identifier.contains("yue")
+            || minimal.hasPrefix("yue")
+            || region == "YUE"
+    }
+
+    /// 粤语候选排序：繁体 + 香港优先，其次繁体，再次其他变体。
+    private static func preferCantonese(_ lhs: Locale.Language, _ rhs: Locale.Language) -> Bool {
+        func rank(_ language: Locale.Language) -> Int {
+            let script = (language.script?.identifier ?? "").lowercased()
+            let region = (language.region?.identifier ?? "").uppercased()
+            if script == "hant" && region == "HK" { return 0 }
+            if script == "hant" { return 1 }
+            return 2
         }
-        guard !candidates.isEmpty else { return nil }
-        // 优先繁体 + 香港（「中文（粤语，繁体）」），其次任意粤语变体。
-        return candidates.first {
-            ($0.script?.identifier ?? "").lowercased() == "hant"
-                && ($0.region?.identifier ?? "").uppercased() == "HK"
-        } ?? candidates.first {
-            ($0.script?.identifier ?? "").lowercased() == "hant"
-        } ?? candidates.first
+        return rank(lhs) < rank(rhs)
     }
 }
 
