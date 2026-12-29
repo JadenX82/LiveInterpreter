@@ -20,7 +20,12 @@ final class SystemAudioCapture: NSObject {
     var prepareAttempt: ((Int) -> Void)?
 
     private var stream: SCStream?
-    private var pickerObserver: PickerObserver?
+    /// 全局唯一的面板观察者与「当前等待/接收共享选择的采集实例」。
+    /// 不能用每个实例各自注册观察者：SCContentSharingPicker 会把选择回调发给所有观察者，
+    /// 同传和沉浸式两个采集器都会注册，用户确认一次就会同时启动两条 SCStream，
+    /// 系统只允许一条，另一条直接失败（-3802）且残留占用共享会话。
+    fileprivate static var sharedObserver: PickerObserver?
+    fileprivate static var activePresenter: SystemAudioCapture?
     private let audioQueue = DispatchQueue(label: "com.example.liveinterpreter.audio", qos: .userInitiated)
     /// 每次 stop / 重新选择都会自增，用来识别“启动途中被取消”的采集流。
     private var startGeneration = 0
@@ -36,10 +41,16 @@ final class SystemAudioCapture: NSObject {
     /// 弹出系统共享面板（屏幕 + 音频）。用户确认后才会真正开始采集。
     func presentPicker() {
         let picker = SCContentSharingPicker.shared
-        if pickerObserver == nil {
-            let observer = PickerObserver(owner: self)
-            pickerObserver = observer
+        if Self.sharedObserver == nil {
+            let observer = PickerObserver()
+            Self.sharedObserver = observer
             picker.add(observer)
+        }
+        let previous = Self.activePresenter
+        Self.activePresenter = self
+        if let previous, previous !== self {
+            // 上一次会话的面板还悬着（例如用户没确认也没取消就切去另一个功能）：先收掉它。
+            Task { await previous.stop() }
         }
         picker.isActive = true
         picker.present()
@@ -47,6 +58,7 @@ final class SystemAudioCapture: NSObject {
 
     func stop() async {
         startGeneration &+= 1
+        if Self.activePresenter === self { Self.activePresenter = nil }
         recoveryTask?.cancel()
         recoveryTask = nil
         lastFilter = nil
@@ -69,6 +81,7 @@ final class SystemAudioCapture: NSObject {
     // MARK: - 私有
 
     fileprivate func pickerDidUpdate(_ filter: SCContentFilter) {
+        if Self.activePresenter === self { Self.activePresenter = nil }
         recoveryTask?.cancel()
         recoveryTask = nil
         Task { [weak self] in
@@ -77,6 +90,7 @@ final class SystemAudioCapture: NSObject {
     }
 
     fileprivate func pickerDidCancel() {
+        if Self.activePresenter === self { Self.activePresenter = nil }
         // 已经有流在跑（或正在自动恢复）时，用户取消再次选择不影响当前采集。
         if stream == nil && recoveryTask == nil {
             onStopped?(nil)
@@ -84,6 +98,7 @@ final class SystemAudioCapture: NSObject {
     }
 
     fileprivate func pickerDidFail(_ error: any Error) {
+        if Self.activePresenter === self { Self.activePresenter = nil }
         onStopped?(error)
     }
 
@@ -304,22 +319,15 @@ extension SystemAudioCapture: SCStreamDelegate {
 // MARK: - 共享选择面板回调
 
 private final class PickerObserver: NSObject, SCContentSharingPickerObserver {
-    weak var owner: SystemAudioCapture?
-
-    init(owner: SystemAudioCapture) {
-        self.owner = owner
-        super.init()
-    }
-
     func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
-        owner?.pickerDidUpdate(filter)
+        SystemAudioCapture.activePresenter?.pickerDidUpdate(filter)
     }
 
     func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-        owner?.pickerDidCancel()
+        SystemAudioCapture.activePresenter?.pickerDidCancel()
     }
 
     func contentSharingPickerStartDidFailWithError(_ error: any Error) {
-        owner?.pickerDidFail(error)
+        SystemAudioCapture.activePresenter?.pickerDidFail(error)
     }
 }
