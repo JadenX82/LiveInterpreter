@@ -628,6 +628,8 @@ final class Interpreter: ObservableObject {
         keepAlive.stop()
 
         liveSource = ""
+        // 结束同传 / 屏幕共享停止后清空字幕，避免残留上一次的原文与译文。
+        lines.removeAll()
         await liveActivity.end()
     }
 

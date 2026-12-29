@@ -58,11 +58,17 @@ enum SpeechRatePreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 正常语速基准（X1.0）：神经女声按模型原生 1.0 倍合成时实测约 5 字/秒，略偏快；
-    /// 这里以 0.94 作为 X1.0 的基准（实测约 4.6～4.7 字/秒，比 0.86 时更利落），
-    /// X0.8 / X1.25 / X1.5 都基于它等比缩放。与原文说话语速无关。
-    /// 系统 TTS 的默认语速本身正常，不乘这个基准。
-    static let naturalNeuralSpeed: Float = 0.94
+    /// 神经女声各档实际合成倍率（实测目标语速：X0.8≈4.2～4.4、X1.0≈5.4、X1.25≈6.1、X1.5≈8.3 字/秒）。
+    /// 模型原生 speed 1.0 实测约 6 字/秒，按目标语速逐档折算，X1.25 档仅比 X1.0 略快。
+    /// 与原文说话语速无关；系统 TTS 使用默认语速自身倍率，不乘这里。
+    var neuralSpeed: Float {
+        switch self {
+        case .slow: return 0.69
+        case .normal: return 0.88
+        case .extraFast: return 0.99
+        case .veryFast: return 1.36
+        }
+    }
 
     static func resolveSaved(_ raw: String?) -> SpeechRatePreset {
         guard let raw else { return .normal }
@@ -265,7 +271,7 @@ final class VoicePreviewPlayer: NSObject, ObservableObject {
         }
 
         let token = neuralToken
-        let speed = max(0.5, min(2.0, rate.rate * style.rate * SpeechRatePreset.naturalNeuralSpeed))
+        let speed = max(0.5, min(2.0, rate.neuralSpeed * style.rate))
         NeuralVoiceEngine.shared.synthesize(text: sample, style: style, speed: speed) { [weak self] result in
             guard let self, self.neuralToken == token, self.speakingStyle == style else { return }
             switch result {

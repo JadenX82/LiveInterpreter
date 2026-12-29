@@ -197,7 +197,7 @@ final class SpeechPlayer: NSObject {
         neuralToken &+= 1
         let token = neuralToken
         let style = self.style
-        let speed = max(0.5, min(2.0, ratePreset.rate * style.rate * SpeechRatePreset.naturalNeuralSpeed))
+        let speed = max(0.5, min(2.0, ratePreset.neuralSpeed * style.rate))
         NeuralVoiceEngine.shared.synthesize(text: text, style: style, speed: speed) { [weak self] result in
             guard let self, self.neuralToken == token, self.isBusy else { return }
             switch result {
