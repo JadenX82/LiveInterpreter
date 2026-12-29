@@ -62,8 +62,8 @@ struct PipSubtitleLine: Equatable {
 /// 把字幕行列表渲染成画中画视频帧（CMSampleBuffer）。
 ///
 /// 版面为上下两个独立区域：上方原文、下方译文。每个区域是一个「从左上角开始、从左到右逐词出现、
-/// 到右边缘自动换行」的连续文本流：文字未满屏时始终顶部对齐；写满可见行数（原文 3 行、译文 4 行）后，
-/// 新文字继续追加在末尾，已有内容整体平滑上滚。
+/// 到右边缘自然换行」的文本流：每个词（中文每字）按宽度逐行排布，排满一行后该行内容即冻结，
+/// 后续新词只往新行追加，旧行永远不会重排；写满可见行数（原文 3 行、译文 4 行）后整行整体上滚。
 /// 仅由主线程（SubtitlePipController）调用。
 final class SubtitlePipRenderer {
 
@@ -76,22 +76,40 @@ final class SubtitlePipRenderer {
         let accent: UIColor
     }
 
-    /// 单个文本流窗格的动画 / 揭示状态。
+    /// 排版后的一行：`tokens` 用于逐词揭示裁切，`text` 为预先拼好的整行文本。
+    private struct FlowLine {
+        var tokens: [String]
+        var text: String
+    }
+
+    /// 排版参数签名：字号 / 栏宽 / 字重变化时 rebuilding 排版。
+    private struct LayoutSignature: Equatable {
+        var fontSize: CGFloat
+        var width: CGFloat
+        var weight: CGFloat
+    }
+
+    /// 单个文本流窗格的排版 / 揭示 / 滚动状态。
     private struct ScrollChannel {
-        /// 当前帧实际使用的滚动量（内容向上滚动的像素数）与滚动缓动参数。
+        /// 已定稿文本的固定排版：冻结的完整行 + 当前未排满的开放行（tokens）。
+        var frozenLines: [FlowLine] = []
+        var openTokens: [String] = []
+        /// 已并入排版的定稿句子（按行 id），用于增量追加与变更检测。
+        var consumedTexts: [Int: String] = [:]
+        var committedUnitCount = 0
+        var layoutSignature: LayoutSignature?
+        /// 揭示进度：整个流（已定稿 + 实时）末尾尚未揭示的 token 数（可含小数）。
+        var streamUnits = 0
+        var unrevealedUnits: CGFloat = 0
+        var revealLastTick: CFTimeInterval = 0
+        var revealIsRunning = false
+        /// 滚动：按整行行距滚动，`offset` 为内容向上滚动的像素数（以浮窗内容行坐标计）。
         var offset: CGFloat = 0
         var targetOffset: CGFloat = 0
         var scrollFrom: CGFloat = 0
         var scrollStart: CFTimeInterval = 0
         var scrollDuration: CFTimeInterval = 0
         var isAnimating = false
-        /// 上一帧完整文本与揭示进度。
-        var flowText = ""
-        var totalUnits = 0
-        /// 尚未揭示的词数（可含小数）：新文字追加时累加，随时间按节拍递减到 0。
-        var unrevealedUnits: CGFloat = 0
-        var revealLastTick: CFTimeInterval = 0
-        var revealIsRunning = false
     }
 
     /// 逐词漏出的基准间隔（每个词 / 中文字符）。
@@ -99,8 +117,8 @@ final class SubtitlePipRenderer {
     /// 一批新文字的总揭示时长上限与最短单步间隔：长句自动加快，避免一句要等两三秒才露完。
     private static let revealMaxDuration: CFTimeInterval = 1.1
     private static let revealMinUnitInterval: CFTimeInterval = 0.035
-    /// 内容超出可见行数时，上滚缓动时长。
-    private static let scrollAnimationDuration: CFTimeInterval = 0.22
+    /// 新行出现时整行上滚的缓动时长。
+    private static let scrollAnimationDuration: CFTimeInterval = 0.28
     /// 译文字幕框显示行数、原文字幕框显示行数。
     private static let translationVisibleLines = 4
     private static let sourceVisibleLines = 3
@@ -111,10 +129,10 @@ final class SubtitlePipRenderer {
     private var translationScroll = ScrollChannel()
     private var hasRendered = false
 
-    /// 最近一次渲染后是否还有未完成的动画（逐词揭示或上滚），控制器据此决定是否继续请求下一帧。
+    /// 最近一次渲染后是否还有未完成的动画（逐词揭示或整行上滚），控制器据此决定是否继续请求下一帧。
     private(set) var isAnimating = false
 
-    /// 清空滚动状态（重新开始 / 停止画中画时调用）。
+    /// 清空排版与滚动状态（重新开始 / 停止画中画时调用）。
     func resetScroll() {
         sourceScroll = ScrollChannel()
         translationScroll = ScrollChannel()
@@ -196,11 +214,14 @@ final class SubtitlePipRenderer {
                 height: size.height - insetY * 2
             )
 
-            let sourceText = flowText(history: lines, live: liveSource) { $0.source }
-            let translationText = flowText(history: lines, live: liveTranslation) { $0.translation }
-
             // 空态：还没听到音频内容时的引导文案。
-            guard !sourceText.isEmpty || !translationText.isEmpty else {
+            let hasHistoryText = lines.contains { line in
+                !line.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !line.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            let hasLiveText = !liveSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !liveTranslation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard hasHistoryText || hasLiveText else {
                 sourceScroll = ScrollChannel()
                 translationScroll = ScrollChannel()
                 hasRendered = false
@@ -249,7 +270,9 @@ final class SubtitlePipRenderer {
                 )
 
                 drawPane(
-                    text: sourceText,
+                    history: lines,
+                    live: liveSource,
+                    pick: { $0.source },
                     in: sourceRect,
                     baseFontSize: baseSource,
                     weight: .regular,
@@ -259,7 +282,9 @@ final class SubtitlePipRenderer {
                     now: now
                 )
                 drawPane(
-                    text: translationText,
+                    history: lines,
+                    live: liveTranslation,
+                    pick: { $0.translation },
                     in: translationRect,
                     baseFontSize: baseTranslation,
                     weight: .semibold,
@@ -272,7 +297,9 @@ final class SubtitlePipRenderer {
                 // 不显示原文：译文占满整个内容区。
                 sourceChannel = ScrollChannel()
                 drawPane(
-                    text: translationText,
+                    history: lines,
+                    live: liveTranslation,
+                    pick: { $0.translation },
                     in: contentRect,
                     baseFontSize: baseTranslation,
                     weight: .semibold,
@@ -293,12 +320,15 @@ final class SubtitlePipRenderer {
         }
     }
 
-    // MARK: - 连续文本流窗格
+    // MARK: - 固定行文本流窗格
 
-    /// 在 `paneRect` 内绘制一个连续文本流窗格：文字从左上角开始左对齐排布、到右边缘自动换行，
-    /// 逐词从左到右露出；写满 `visibleLines` 行后整体平滑上滚，只显示最新的若干整行。
+    /// 在 `paneRect` 内绘制一个固定行文本流窗格：
+    /// 新词只追加到当前行末尾，放不下就换行并冻结上一行（旧行永不重排）；
+    /// 写满 `visibleLines` 行后，每多一行就整体平滑上滚一个行距，只保留最新若干整行。
     private func drawPane(
-        text: String,
+        history: [PipSubtitleLine],
+        live: String,
+        pick: (PipSubtitleLine) -> String,
         in paneRect: CGRect,
         baseFontSize: CGFloat,
         weight: UIFont.Weight,
@@ -307,7 +337,7 @@ final class SubtitlePipRenderer {
         channel: inout ScrollChannel,
         now: CFTimeInterval
     ) {
-        guard paneRect.height > 1, paneRect.width > 1, !text.isEmpty else {
+        guard paneRect.height > 1, paneRect.width > 1 else {
             channel = ScrollChannel()
             return
         }
@@ -318,108 +348,156 @@ final class SubtitlePipRenderer {
             maxLines: visibleLines,
             paneHeight: paneRect.height
         )
+        let font = UIFont.systemFont(ofSize: fontSize, weight: weight)
+        let spacing = max(1, fontSize * 0.12)
+        let lineHeight = font.lineHeight
+        let pitch = lineHeight + spacing
         let attrs = textAttributes(size: fontSize, weight: weight, color: color)
-        let nsText = text as NSString
-        let unitEnds = Self.revealUnitEnds(in: text)
-        let totalUnits = unitEnds.count
 
-        // ---- 揭示进度（按词 / 字计数，从文本末尾往前统计）----
-        // 用「尚未揭示的词数」而不是「已揭示词数」，这样历史句被控制器裁掉开头时，
-        // 已显示内容与进度都不会错位。
-        let trimmedPrefix = totalUnits < channel.totalUnits
-        if channel.flowText != text {
+        // ---- 排版参数变化：按当前历史重建 ----
+        let signature = LayoutSignature(fontSize: fontSize, width: paneRect.width, weight: weight.rawValue)
+        let rebuilt = channel.layoutSignature != nil && channel.layoutSignature != signature
+        if rebuilt {
+            rebuildLayout(
+                &channel,
+                history: history,
+                pick: pick,
+                signature: signature,
+                attrs: attrs,
+                width: paneRect.width
+            )
+        } else if channel.layoutSignature == nil {
+            channel.layoutSignature = signature
+        }
+
+        // ---- 把新定稿的句子增量并入固定排版（旧行保持冻结）----
+        syncCommitted(&channel, history: history, pick: pick, attrs: attrs, width: paneRect.width)
+
+        // ---- 实时文本（未定稿）接在开放行末尾，作为临时尾行 ----
+        var tailText = live.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lastCommitted = history.last.map {
+            pick($0).trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? ""
+        if !tailText.isEmpty, !lastCommitted.isEmpty {
+            if Self.isEcho(tailText, of: lastCommitted) {
+                tailText = ""
+            } else if tailText.lowercased().hasPrefix(lastCommitted.lowercased()) {
+                tailText = String(tailText.dropFirst(lastCommitted.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let liveTokens = Self.segmentTokens(tailText)
+
+        // ---- 揭示进度（按 token 计数，尚未揭示的 token 都在流末尾）----
+        let streamUnits = channel.committedUnitCount + liveTokens.count
+        if streamUnits != channel.streamUnits {
+            let previous = channel.streamUnits
             let wasIdle = channel.unrevealedUnits <= 0
-            if channel.totalUnits == 0, totalUnits > 0 {
-                // 首次出现文字：立即露出第一个词。
-                channel.unrevealedUnits = CGFloat(totalUnits - 1)
-                channel.revealLastTick = now
-            } else if totalUnits > channel.totalUnits {
-                channel.unrevealedUnits += CGFloat(totalUnits - channel.totalUnits)
-            } else if totalUnits == 0 {
-                channel.unrevealedUnits = 0
+            if streamUnits > previous {
+                if previous == 0 {
+                    // 首次出现文字：立即露出第一个词。
+                    channel.unrevealedUnits = CGFloat(max(0, streamUnits - 1))
+                } else {
+                    channel.unrevealedUnits += CGFloat(streamUnits - previous)
+                }
             } else {
-                channel.unrevealedUnits = min(channel.unrevealedUnits, CGFloat(totalUnits))
+                channel.unrevealedUnits = min(channel.unrevealedUnits, CGFloat(streamUnits))
             }
-            if wasIdle, channel.unrevealedUnits > 0 {
+            channel.streamUnits = streamUnits
+            if wasIdle || previous == 0 {
                 channel.revealLastTick = now
             }
-            channel.flowText = text
-            channel.totalUnits = totalUnits
         }
         if channel.revealLastTick == 0 { channel.revealLastTick = now }
         if channel.unrevealedUnits > 0 {
             let delta = max(0, now - channel.revealLastTick)
             let remaining = max(1, Int(ceil(channel.unrevealedUnits)))
             let interval = Self.revealInterval(forUnitCount: remaining)
-            channel.unrevealedUnits = max(0, channel.unrevealedUnits - delta / interval)
+            channel.unrevealedUnits = max(0, channel.unrevealedUnits - CGFloat(delta / interval))
         }
         channel.revealLastTick = now
         channel.revealIsRunning = channel.unrevealedUnits > 0
 
-        // ---- 当前帧已揭示到第几个字符 ----
-        let shownUnits: Int
-        if channel.unrevealedUnits <= 0 || totalUnits == 0 {
-            shownUnits = totalUnits
-        } else {
-            shownUnits = max(0, totalUnits - Int(ceil(channel.unrevealedUnits)))
+        // ---- 组装尾行：开放行 + 实时 token 继续按宽度换行 ----
+        var tailLines: [FlowLine] = []
+        var openTokens = channel.openTokens
+        for token in liveTokens {
+            if openTokens.isEmpty {
+                openTokens = [token]
+                continue
+            }
+            let candidate = openTokens + [token]
+            if measureLine(Self.joinTokens(candidate), attrs: attrs) <= paneRect.width {
+                openTokens.append(token)
+            } else {
+                tailLines.append(FlowLine(tokens: openTokens, text: Self.joinTokens(openTokens)))
+                openTokens = [token]
+            }
         }
-        let revealLength: Int = shownUnits >= totalUnits
-            ? nsText.length
-            : (shownUnits > 0 ? unitEnds[shownUnits - 1] : 0)
+        if !openTokens.isEmpty {
+            tailLines.append(FlowLine(tokens: openTokens, text: Self.joinTokens(openTokens)))
+        }
 
-        guard revealLength > 0 else {
+        let totalLines = channel.frozenLines.count + tailLines.count
+        guard totalLines > 0 else {
             channel.offset = 0
             channel.targetOffset = 0
+            channel.scrollFrom = 0
             channel.isAnimating = false
             return
         }
 
-        // ---- 用 TextKit 排版整段文本，再按前缀绘制已揭示的字形 ----
-        let storage = NSTextStorage(
-            attributedString: NSAttributedString(string: text, attributes: attrs)
-        )
-        let layoutManager = NSLayoutManager()
-        let container = NSTextContainer(
-            size: CGSize(width: paneRect.width, height: .greatestFiniteMagnitude)
-        )
-        container.lineFragmentPadding = 0
-        container.maximumNumberOfLines = 0
-        container.lineBreakMode = .byWordWrapping
-        layoutManager.addTextContainer(container)
-        storage.addLayoutManager(layoutManager)
-        layoutManager.ensureLayout(for: container)
-        let glyphCount = layoutManager.numberOfGlyphs
-        guard glyphCount > 0 else { return }
-
-        let revealedGlyphs: Int
-        if revealLength >= nsText.length {
-            revealedGlyphs = glyphCount
-        } else {
-            revealedGlyphs = min(glyphCount, layoutManager.glyphIndexForCharacter(at: revealLength))
+        // ---- 只取末尾若干行参与渲染（多留 2 行供上滚动画使用）----
+        let maxRendered = visibleLines + 2
+        let wantedStart = max(0, totalLines - maxRendered)
+        let frozenCount = channel.frozenLines.count
+        var rendered: [FlowLine] = []
+        if wantedStart < frozenCount {
+            rendered.append(contentsOf: channel.frozenLines[wantedStart..<frozenCount])
         }
-        guard revealedGlyphs > 0 else { return }
+        rendered.append(contentsOf: tailLines)
+        let renderStart = totalLines - rendered.count
 
-        // 已揭示内容占用的总高度：最后一行字形所在行的下边缘。
-        let lastLineRect = layoutManager.lineFragmentUsedRect(
-            forGlyphAt: revealedGlyphs - 1,
-            effectiveRange: nil
-        )
-        let contentBottom = lastLineRect.maxY
+        // ---- 把未揭示的 token 从末尾倒扣到各行上 ----
+        let hiddenCount: Int = channel.unrevealedUnits > 0
+            ? Int(ceil(channel.unrevealedUnits))
+            : 0
+        var visibleCounts = [Int](repeating: 0, count: rendered.count)
+        var hiddenRemaining = hiddenCount
+        for index in stride(from: rendered.count - 1, through: 0, by: -1) {
+            let count = rendered[index].tokens.count
+            if hiddenRemaining <= 0 {
+                visibleCounts[index] = count
+            } else if hiddenRemaining >= count {
+                visibleCounts[index] = 0
+                hiddenRemaining -= count
+            } else {
+                visibleCounts[index] = count - hiddenRemaining
+                hiddenRemaining = 0
+            }
+        }
 
-        // ---- 滚动：内容超出可见高度才向上滚，且平滑缓动 ----
-        let target = max(0, contentBottom - paneRect.height)
-        if trimmedPrefix {
-            // 旧句从开头裁掉时内容整体前移，直接对齐避免回弹抖动。
+        // ---- 滚动：每多一行整行上滚一个行距；内容变少时直接对齐 ----
+        let target = max(0, CGFloat(totalLines - visibleLines)) * pitch
+        if rebuilt {
             channel.offset = target
             channel.targetOffset = target
+            channel.scrollFrom = target
             channel.isAnimating = false
         } else {
             if abs(target - channel.targetOffset) > 0.5 {
-                channel.scrollFrom = channel.offset
-                channel.targetOffset = target
-                channel.scrollStart = now
-                channel.scrollDuration = Self.scrollAnimationDuration
-                channel.isAnimating = true
+                if target > channel.targetOffset {
+                    channel.scrollFrom = channel.offset
+                    channel.targetOffset = target
+                    channel.scrollStart = now
+                    channel.scrollDuration = Self.scrollAnimationDuration
+                    channel.isAnimating = true
+                } else {
+                    channel.offset = target
+                    channel.targetOffset = target
+                    channel.scrollFrom = target
+                    channel.isAnimating = false
+                }
             }
             if channel.isAnimating {
                 let elapsed = now - channel.scrollStart
@@ -436,19 +514,146 @@ final class SubtitlePipRenderer {
                     channel.isAnimating = false
                 }
             } else if abs(channel.offset - target) > 0.5 {
-                channel.targetOffset = target
                 channel.offset = target
             }
         }
 
+        // ---- 逐行绘制（整行随滚动整体上移，行内文字不重排）----
         guard let context = UIGraphicsGetCurrentContext() else { return }
         context.saveGState()
         context.clip(to: paneRect)
-        layoutManager.drawGlyphs(
-            forGlyphRange: NSRange(location: 0, length: revealedGlyphs),
-            at: CGPoint(x: paneRect.minX, y: paneRect.minY - channel.offset)
-        )
+        let localOffset = channel.offset - CGFloat(renderStart) * pitch
+        for (index, line) in rendered.enumerated() {
+            let visible = visibleCounts[index]
+            guard visible > 0 else { continue }
+            let text: String
+            if visible == line.tokens.count {
+                text = line.text
+            } else {
+                text = Self.joinTokens(Array(line.tokens.prefix(visible)))
+            }
+            guard !text.isEmpty else { continue }
+            let y = paneRect.minY + CGFloat(index) * pitch - localOffset
+            guard y + pitch >= paneRect.minY, y <= paneRect.maxY else { continue }
+            (text as NSString).draw(
+                at: CGPoint(x: paneRect.minX, y: y),
+                withAttributes: attrs
+            )
+        }
         context.restoreGState()
+    }
+
+    /// 按当前历史重建一个通道的固定排版（仅排版参数变化或已消费句被改写时调用）。
+    private func rebuildLayout(
+        _ channel: inout ScrollChannel,
+        history: [PipSubtitleLine],
+        pick: (PipSubtitleLine) -> String,
+        signature: LayoutSignature,
+        attrs: [NSAttributedString.Key: Any],
+        width: CGFloat
+    ) {
+        channel.frozenLines = []
+        channel.openTokens = []
+        channel.consumedTexts = [:]
+        channel.committedUnitCount = 0
+        channel.streamUnits = 0
+        channel.unrevealedUnits = 0
+        channel.revealLastTick = 0
+        channel.revealIsRunning = false
+        channel.offset = 0
+        channel.targetOffset = 0
+        channel.scrollFrom = 0
+        channel.isAnimating = false
+        channel.layoutSignature = signature
+
+        for line in history {
+            let text = pick(line).trimmingCharacters(in: .whitespacesAndNewlines)
+            channel.consumedTexts[line.id] = text
+            appendCommittedTokens(
+                Self.segmentTokens(text),
+                to: &channel,
+                attrs: attrs,
+                width: width
+            )
+        }
+    }
+
+    /// 把历史里尚未排版的定稿句子按顺序追加进固定排版；历史窗口淘汰旧句不影响已冻结的行。
+    private func syncCommitted(
+        _ channel: inout ScrollChannel,
+        history: [PipSubtitleLine],
+        pick: (PipSubtitleLine) -> String,
+        attrs: [NSAttributedString.Key: Any],
+        width: CGFloat
+    ) {
+        var current: [(id: Int, text: String)] = []
+        current.reserveCapacity(history.count)
+        for line in history {
+            current.append((line.id, pick(line).trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let currentIDs = Set(current.map(\.id))
+
+        // 历史窗口淘汰旧句：只清理已消费记录，已冻结的排版行保留，不重排。
+        channel.consumedTexts = channel.consumedTexts.filter { currentIDs.contains($0.key) }
+
+        // 已消费的句子文本被改写（同一 id 内容变化）：按当前历史重建该通道。
+        for entry in current {
+            if let consumed = channel.consumedTexts[entry.id], consumed != entry.text {
+                if let signature = channel.layoutSignature {
+                    rebuildLayout(
+                        &channel,
+                        history: history,
+                        pick: pick,
+                        signature: signature,
+                        attrs: attrs,
+                        width: width
+                    )
+                }
+                return
+            }
+        }
+
+        // 按顺序追加新定稿的句子。
+        for entry in current where channel.consumedTexts[entry.id] == nil {
+            channel.consumedTexts[entry.id] = entry.text
+            appendCommittedTokens(
+                Self.segmentTokens(entry.text),
+                to: &channel,
+                attrs: attrs,
+                width: width
+            )
+        }
+    }
+
+    /// 把一批 token 逐词追加到固定排版：放得下就加到开放行，放不下就冻结当前行并换行。
+    private func appendCommittedTokens(
+        _ tokens: [String],
+        to channel: inout ScrollChannel,
+        attrs: [NSAttributedString.Key: Any],
+        width: CGFloat
+    ) {
+        for token in tokens where !token.isEmpty {
+            if channel.openTokens.isEmpty {
+                channel.openTokens = [token]
+                continue
+            }
+            let candidate = channel.openTokens + [token]
+            if measureLine(Self.joinTokens(candidate), attrs: attrs) <= width {
+                channel.openTokens.append(token)
+            } else {
+                channel.frozenLines.append(FlowLine(
+                    tokens: channel.openTokens,
+                    text: Self.joinTokens(channel.openTokens)
+                ))
+                channel.openTokens = [token]
+            }
+        }
+        channel.committedUnitCount += tokens.count
+    }
+
+    private func measureLine(_ text: String, attrs: [NSAttributedString.Key: Any]) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        return (text as NSString).size(withAttributes: attrs).width
     }
 
     /// 字号自适应：保证 `maxLines` 行完整放进 `paneHeight`，从基准字号起只缩不放。
@@ -471,42 +676,19 @@ final class SubtitlePipRenderer {
         return size
     }
 
-    /// 组装一个窗格的连续文本流：历史句 + 实时行，句与句之间不强制换行，仅按语言习惯拼接
-    /// （拉丁文字之间补一个空格，中文 / 中日韩之间直接相连）。
-    private func flowText(
-        history: [PipSubtitleLine],
-        live: String,
-        pick: (PipSubtitleLine) -> String
-    ) -> String {
-        var parts: [String] = []
-        for line in history {
-            let text = pick(line).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { parts.append(text) }
-        }
-        var liveText = live.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !liveText.isEmpty, let last = parts.last {
-            if Self.isEcho(liveText, of: last) {
-                liveText = ""
-            } else if liveText.lowercased().hasPrefix(last.lowercased()) {
-                liveText = String(liveText.dropFirst(last.count))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-        if !liveText.isEmpty { parts.append(liveText) }
-        return Self.joinedFlow(parts)
-    }
+    // MARK: - 分词 / 拼行
 
-    private static func joinedFlow(_ parts: [String]) -> String {
+    /// 把一行 token 按语言习惯拼成显示文本（拉丁词之间补空格，中文直接相连）。
+    private static func joinTokens(_ tokens: [String]) -> String {
         var result = ""
-        for part in parts where !part.isEmpty {
-            if result.isEmpty {
-                result = part
-                continue
-            }
-            if let left = result.last, let right = part.first, needsSpace(between: left, and: right) {
+        for token in tokens where !token.isEmpty {
+            if !result.isEmpty,
+               let left = result.last,
+               let right = firstContentCharacter(of: token),
+               needsSpace(between: left, and: right) {
                 result += " "
             }
-            result += part
+            result += token
         }
         return result
     }
@@ -514,12 +696,141 @@ final class SubtitlePipRenderer {
     private static func needsSpace(between left: Character, and right: Character) -> Bool {
         if left.isWhitespace || right.isWhitespace { return false }
         if isCJKCharacter(left) || isCJKCharacter(right) { return false }
-        // 右侧以标点开头（引号、括号等）时不额外加空格。
+        // 右侧以标点开头时不额外加空格。
         if let scalar = right.unicodeScalars.first,
            CharacterSet.punctuationCharacters.contains(scalar) {
             return false
         }
         return true
+    }
+
+    /// token 的第一个正文字符（跳过开引号 / 开括号），用于判断与上一 token 之间是否需要空格。
+    private static func firstContentCharacter(of token: String) -> Character? {
+        for character in token {
+            if character.isWhitespace { continue }
+            if openingPunctuation.contains(character) { continue }
+            return character
+        }
+        return nil
+    }
+
+    /// 把文本切成 token：拉丁按词、中文按字；空白丢弃（拼行时按语言补空格），
+    /// 闭标点并入前一个 token（不会出现在行首），开标点并入后一个 token（不会孤立在行尾）。
+    private static func segmentTokens(_ text: String) -> [String] {
+        let chars = Array(text)
+        guard !chars.isEmpty else { return [] }
+        var tokens: [String] = []
+        var pendingPrefix = ""
+        var word = ""
+
+        func flushWord() {
+            guard !word.isEmpty else { return }
+            tokens.append(pendingPrefix + word)
+            pendingPrefix = ""
+            word = ""
+        }
+
+        func attachClosing(_ character: Character) {
+            if !word.isEmpty {
+                word.append(character)
+            } else if !tokens.isEmpty, pendingPrefix.isEmpty {
+                tokens[tokens.count - 1].append(character)
+            } else {
+                pendingPrefix.append(character)
+            }
+        }
+
+        var index = 0
+        while index < chars.count {
+            let character = chars[index]
+            if character.isWhitespace || character.isNewline {
+                flushWord()
+                index += 1
+                continue
+            }
+            let nextIsWordChar: Bool = {
+                guard index + 1 < chars.count else { return false }
+                let next = chars[index + 1]
+                return next.isLetter || next.isNumber
+            }()
+
+            // 数字中的小数点 / 千分位逗号留在数字内（3.5、1,000 不拆开）。
+            if (character == "." || character == ","),
+               !word.isEmpty,
+               word.last?.isNumber == true,
+               nextIsWordChar {
+                word.append(character)
+                index += 1
+                continue
+            }
+            if openingPunctuation.contains(character) {
+                flushWord()
+                pendingPrefix.append(character)
+                index += 1
+                continue
+            }
+            if closingPunctuation.contains(character) {
+                flushWord()
+                attachClosing(character)
+                index += 1
+                continue
+            }
+            if isCJKCharacter(character) {
+                flushWord()
+                tokens.append(pendingPrefix + String(character))
+                pendingPrefix = ""
+                index += 1
+                continue
+            }
+            if character == "'" || character == "’" || character == "-" || character == "_" {
+                if !word.isEmpty, nextIsWordChar {
+                    word.append(character)
+                    index += 1
+                    continue
+                }
+                flushWord()
+                if character == "’" {
+                    attachClosing(character)
+                } else {
+                    tokens.append(pendingPrefix + String(character))
+                    pendingPrefix = ""
+                }
+                index += 1
+                continue
+            }
+            // 拉丁字母、数字、emoji、其它符号：并入当前词。
+            if word.isEmpty {
+                word = pendingPrefix
+                pendingPrefix = ""
+            }
+            word.append(character)
+            index += 1
+        }
+        flushWord()
+        if !pendingPrefix.isEmpty {
+            tokens.append(pendingPrefix)
+        }
+        return tokens
+    }
+
+    private static let openingPunctuation: Set<Character> = [
+        "“", "‘", "「", "『", "（", "【", "《", "〈", "(", "[", "{", "«", "‹"
+    ]
+
+    private static let closingPunctuation: Set<Character> = [
+        "”", "’", "」", "』", "）", "】", "》", "〉", ")", "]", "}", "»", "›",
+        "，", "。", "！", "？", "、", "；", "：", "…", "—", ",", ".", "!", "?", ";", ":", "%"
+    ]
+
+    private static func isCJKCharacter(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        let value = scalar.value
+        return (0x3000...0x303F).contains(value)
+            || (0x4E00...0x9FFF).contains(value)
+            || (0x3400...0x4DBF).contains(value)
+            || (0x3040...0x30FF).contains(value)
+            || (0xAC00...0xD7AF).contains(value)
+            || (0xFF00...0xFFEF).contains(value)
     }
 
     /// `live` 是否是 `previous` 的回声：忽略空白、标点与大小写后，live 被 previous 包含
@@ -539,53 +850,6 @@ final class SubtitlePipRenderer {
         let remaining = max(1, count)
         let paced = revealMaxDuration / CFTimeInterval(remaining)
         return min(revealUnitInterval, max(revealMinUnitInterval, paced))
-    }
-
-    /// 把文本切成揭示单元：拉丁文字按词（连续字母 / 数字），中日韩文字按字，
-    /// 空白与标点并入前一单元；返回每个单元结束时在 UTF-16 中的位置（前缀长度）。
-    private static func revealUnitEnds(in text: String) -> [Int] {
-        var ends: [Int] = []
-        var offset = 0
-        var inWord = false
-        for character in text {
-            offset += character.utf16.count
-            if character.isWhitespace || character.isNewline {
-                if !ends.isEmpty { ends[ends.count - 1] = offset }
-                inWord = false
-                continue
-            }
-            if isCJKCharacter(character) {
-                ends.append(offset)
-                inWord = false
-                continue
-            }
-            if character.isLetter || character.isNumber {
-                if inWord, !ends.isEmpty {
-                    ends[ends.count - 1] = offset
-                } else {
-                    ends.append(offset)
-                    inWord = true
-                }
-                continue
-            }
-            // 标点 / 符号：并入前一个单元，避免标点单独跳出。
-            if !ends.isEmpty {
-                ends[ends.count - 1] = offset
-            } else {
-                ends.append(offset)
-            }
-            inWord = false
-        }
-        return ends
-    }
-
-    private static func isCJKCharacter(_ character: Character) -> Bool {
-        guard let scalar = character.unicodeScalars.first else { return false }
-        let value = scalar.value
-        return (0x4E00...0x9FFF).contains(value)
-            || (0x3400...0x4DBF).contains(value)
-            || (0x3040...0x30FF).contains(value)
-            || (0xAC00...0xD7AF).contains(value)
     }
 
     /// 空态：还没听到音频内容时的占位引导。
