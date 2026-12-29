@@ -508,12 +508,11 @@ final class Interpreter: ObservableObject {
 
     // MARK: - 字幕逐字显现时长
 
-    /// 按语言与语速估算一段文字的朗读时长，字幕按这个时长逐字显现，避免固定高速打字与语音脱节。
+    /// 按语言与自然语速估算一段文字的朗读时长，字幕按这个时长逐字显现。
     /// 中文 / 日文 / 韩文按字数，英文按词数；clamp 到合理区间，防止极短句闪没或长句拖太久。
-    private static func revealDuration(for text: String, language: SpeechLanguage, rate: Float) -> TimeInterval {
+    private static func revealDuration(for text: String, language: SpeechLanguage) -> TimeInterval {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return 0 }
-        let speed = max(0.5, Double(rate))
         let cjkCount = trimmed.unicodeScalars.filter { isCJK($0) }.count
         let duration: Double
         switch language {
@@ -521,14 +520,14 @@ final class Interpreter: ObservableObject {
             let latinWords = trimmed.split(whereSeparator: { $0.isWhitespace }).filter { word in
                 word.unicodeScalars.contains { isLatinLetter($0) }
             }.count
-            duration = Double(cjkCount) / (4.6 * speed) + Double(latinWords) / (2.6 * speed)
+            duration = Double(cjkCount) / 4.6 + Double(latinWords) / 2.6
         case .foreign(let foreign):
             switch foreign {
             case .english:
                 let words = trimmed.split(whereSeparator: { $0.isWhitespace }).count
-                duration = Double(words) / (2.6 * speed)
+                duration = Double(words) / 2.6
             case .japanese, .korean, .cantonese:
-                duration = Double(max(cjkCount, 1)) / (4.2 * speed)
+                duration = Double(max(cjkCount, 1)) / 4.2
             }
         }
         return min(max(duration, 0.35), 30)
@@ -560,21 +559,21 @@ final class Interpreter: ObservableObject {
 
             let translatedAt = Date()
             let sourceSpeech: SpeechLanguage
-            let targetRate: Float
             switch targetSpeechLanguage {
             case .chinese:
                 sourceSpeech = .foreign(sourceLanguage)
-                targetRate = speechRate.rate * voiceStyle.rate
             case .foreign:
                 sourceSpeech = .chinese
-                targetRate = speechRate.rate
             }
+            // 字幕逐字节奏按原文说话语速估算，原文与译文共用同一句时长；
+            // 播报音色设置里的 X1.xx 倍速只影响译文语音，不影响字幕显现速度。
+            let revealDuration = Self.revealDuration(for: sentence.text, language: sourceSpeech)
             lines.append(
                 Line(
                     source: sentence.text,
                     translation: translation,
-                    sourceDuration: Self.revealDuration(for: sentence.text, language: sourceSpeech, rate: 1.0),
-                    translationDuration: Self.revealDuration(for: translation, language: targetSpeechLanguage, rate: targetRate)
+                    sourceDuration: revealDuration,
+                    translationDuration: revealDuration
                 )
             )
             if lines.count > 60 {
