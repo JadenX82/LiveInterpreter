@@ -27,27 +27,40 @@ enum TranslationEngineError: LocalizedError {
 
 /// 本地翻译：走 Apple Translation framework，不联网、不产生 API 费用。
 /// 语言包需要在「语言」页通过 .translationTask + prepareTranslation() 走一次系统下载授权。
+///
+/// 粤语特殊处理：Apple 的 Translation 框架目前不向第三方 App 暴露粤语模型
+/// （`LanguageAvailability` 对 yue / yue-Hant-HK / zh-HK 等标识均返回 unsupported）。
+/// 系统确实提供可用粤语模型时走 Apple；否则粤语方向自动改用内置离线词表转换，
+/// 避免「当前系统不支持粤语 → 中文」直接不可用。
 @MainActor
 final class TranslationEngine {
-    private let session: TranslationSession
-
-    init(source: Locale.Language, target: Locale.Language) {
-        session = TranslationSession(
-            installedSource: source,
-            target: target,
-            preferredStrategy: .lowLatency
-        )
+    private enum Backend {
+        case apple(TranslationSession)
+        case cantoneseFallback(TranslationDirection)
     }
 
-    convenience init(source: SourceLanguage, direction: TranslationDirection) {
-        self.init(
-            source: source.resolvedTranslationSourceLanguage(direction: direction),
-            target: source.resolvedTranslationTargetLanguage(direction: direction)
-        )
+    private let backend: Backend
+
+    init(source: SourceLanguage, direction: TranslationDirection) {
+        if TranslationLanguageCatalog.usesLocalFallback(for: source, direction: direction) {
+            backend = .cantoneseFallback(direction)
+        } else {
+            let session = TranslationSession(
+                installedSource: source.resolvedTranslationSourceLanguage(direction: direction),
+                target: source.resolvedTranslationTargetLanguage(direction: direction),
+                preferredStrategy: .lowLatency
+            )
+            backend = .apple(session)
+        }
     }
 
     func translate(_ text: String) async throws -> String {
-        let response = try await session.translate(text)
-        return response.targetText
+        switch backend {
+        case .apple(let session):
+            let response = try await session.translate(text)
+            return response.targetText
+        case .cantoneseFallback(let direction):
+            return CantoneseFallbackTranslator.translate(text, direction: direction)
+        }
     }
 }

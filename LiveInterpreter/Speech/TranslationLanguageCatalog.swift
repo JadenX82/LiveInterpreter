@@ -11,6 +11,18 @@ import Translation
 @MainActor
 enum TranslationLanguageCatalog {
     private static var resolvedCantonese: Locale.Language?
+    /// 粤语各方向是否有可用的 Apple 翻译模型；false 时走内置离线词表转换。
+    private static var forwardUsesLocalFallback = false
+    private static var reverseUsesLocalFallback = false
+
+    /// 指定粤语方向是否改走内置离线转换（Apple 无可用粤语模型时）。
+    static func usesLocalFallback(for language: SourceLanguage, direction: TranslationDirection) -> Bool {
+        guard language == .cantonese else { return false }
+        switch direction {
+        case .foreignToChinese: return forwardUsesLocalFallback
+        case .chineseToForeign: return reverseUsesLocalFallback
+        }
+    }
 
     /// 查询系统支持的翻译语言并解析粤语模型（解析成功后缓存；失败时下次再试）。
     ///
@@ -40,12 +52,19 @@ enum TranslationLanguageCatalog {
         }
 
         var best: (language: Locale.Language, score: Int)?
+        var forwardAvailable = false
+        var reverseAvailable = false
         for language in ordered {
             let toChinese = await availability.status(from: language, to: chinese)
             let fromChinese = await availability.status(from: chinese, to: language)
+            let likelyCantoneseModel = isStrongCantonese(language) || isHongKongChinese(language)
             var score = 0
             if toChinese != .unsupported { score += 2 }
             if fromChinese != .unsupported { score += 1 }
+            if likelyCantoneseModel {
+                if toChinese != .unsupported { forwardAvailable = true }
+                if fromChinese != .unsupported { reverseAvailable = true }
+            }
             // 真正可用的粤语模型（yue）优先于 zh-Hant-HK 之类的回退写法。
             if score > 0, isStrongCantonese(language) { score += 10 }
             if score > (best?.score ?? 0) {
@@ -53,6 +72,9 @@ enum TranslationLanguageCatalog {
             }
             if score >= 13 { break }
         }
+        // 没有任何粤语模型可用时（第三方 Translation 框架不支持粤语），该方向改走本地词表转换。
+        forwardUsesLocalFallback = !forwardAvailable
+        reverseUsesLocalFallback = !reverseAvailable
         resolvedCantonese = best?.language ?? ordered.first
     }
 
@@ -66,9 +88,15 @@ enum TranslationLanguageCatalog {
     private static func isCantonese(_ language: Locale.Language) -> Bool {
         if isStrongCantonese(language) { return true }
         let code = (language.languageCode?.identifier ?? "").lowercased()
-        let script = (language.script?.identifier ?? "").lowercased()
         let region = (language.region?.identifier ?? "").uppercased()
-        return code == "zh" && script == "hant" && region == "HK"
+        return code == "zh" && region == "HK"
+    }
+
+    /// 香港中文写法（`zh-HK` / `zh-Hant-HK`）：不一定是独立粤语模型，但用于兼容系统标识。
+    private static func isHongKongChinese(_ language: Locale.Language) -> Bool {
+        let code = (language.languageCode?.identifier ?? "").lowercased()
+        let region = (language.region?.identifier ?? "").uppercased()
+        return code == "zh" && region == "HK"
     }
 
     /// 明确以 `yue`（粤语）为语言代码的模型。

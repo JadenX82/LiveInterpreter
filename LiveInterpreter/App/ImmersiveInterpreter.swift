@@ -425,6 +425,8 @@ final class ImmersiveInterpreter: ObservableObject {
     private func ensureTranslationAvailable(for language: SourceLanguage, direction: TranslationDirection) async throws {
         let pair = language.pairTitle(direction: direction)
         await TranslationLanguageCatalog.refresh()
+        // Apple 不向第三方 App 提供粤语模型时，改用内置离线转换，不阻断同传。
+        if TranslationLanguageCatalog.usesLocalFallback(for: language, direction: direction) { return }
         let status = await LanguageAvailability().status(
             from: language.resolvedTranslationSourceLanguage(direction: direction),
             to: language.resolvedTranslationTargetLanguage(direction: direction)
