@@ -104,7 +104,18 @@ final class SubtitlePipRenderer {
         var fontSizeAnimationStart: CFTimeInterval = 0
         var fontSizeAnimationDuration: CFTimeInterval = 0
         var isFontSizeAnimating = false
+        /// 最新一条「逐词漏出」状态：按词（中文按字）从左向右逐个露出，旧句保持完整。
+        /// `revealProgress` 为已揭示的词数（可含小数，随时间推进）；`revealUnitEnds` 为每个词
+        /// 结束时在 UTF-16 中的位置，用于裁切出已揭示前缀而不改变整句换行排版。
+        var revealText: String = ""
+        var revealUnitEnds: [Int] = []
+        var revealProgress: CGFloat = 0
+        var revealLastTick: CFTimeInterval = 0
+        var revealIsRunning = false
     }
+
+    /// 逐词漏出的节拍：每个词（中文每字）间隔。
+    private static let revealUnitInterval: CFTimeInterval = 0.10
 
     private var sourceScroll = ScrollChannel()
     private var translationScroll = ScrollChannel()
@@ -285,7 +296,8 @@ final class SubtitlePipRenderer {
             sourceScroll = sourceChannel
             translationScroll = translationChannel
             if sourceChannel.isAnimating || translationChannel.isAnimating
-                || sourceChannel.isFontSizeAnimating || translationChannel.isFontSizeAnimating {
+                || sourceChannel.isFontSizeAnimating || translationChannel.isFontSizeAnimating
+                || sourceChannel.revealIsRunning || translationChannel.revealIsRunning {
                 isAnimating = true
             }
             hasRendered = true
@@ -429,6 +441,57 @@ final class SubtitlePipRenderer {
                 channel.offset = 0
             }
         }
+        // 逐词漏出：只对最新一条生效（中文按字、拉丁文字按词），从左向右逐个露出；
+        // 旧句保持完整，随新句上滚。实时行改写 / 实时行定稿时沿用同一揭示进度，避免整句重头闪现。
+        let revealUnitEnds = Self.revealUnitEnds(in: newestText)
+        let totalUnits = revealUnitEnds.count
+        let continuesReveal: Bool = {
+            guard totalUnits > 0, !channel.revealText.isEmpty else { return false }
+            if newestText == channel.revealText { return true }
+            if newestText.hasPrefix(channel.revealText) || channel.revealText.hasPrefix(newestText) { return true }
+            // 实时原文增长 / 临时译文改写 / 实时行定稿：都视为同一条字幕继续揭示。
+            return channel.lastNewestWasLive
+        }()
+        if !continuesReveal {
+            // 新句：立即露出第一个词，后续按节拍逐词出现。
+            channel.revealProgress = totalUnits > 0 ? 1 : 0
+            channel.revealIsRunning = totalUnits > 1
+        } else if channel.revealIsRunning {
+            if newestText != channel.revealText {
+                // 文本有增改：已揭示的词数保持，剩余新词继续逐个露出。
+                channel.revealProgress = min(CGFloat(totalUnits), max(1, channel.revealProgress))
+            } else {
+                let delta = max(0, now - channel.revealLastTick)
+                channel.revealProgress += delta / Self.revealUnitInterval
+            }
+            if channel.revealProgress > CGFloat(totalUnits) {
+                channel.revealProgress = CGFloat(totalUnits)
+            }
+            channel.revealIsRunning = channel.revealProgress < CGFloat(totalUnits)
+        } else {
+            // 已全部揭示过：同一文本保持全显；文本变长时从新增的词继续逐个露出。
+            let shownBefore = Int(channel.revealProgress.rounded(.down))
+            if totalUnits > shownBefore {
+                channel.revealProgress = CGFloat(max(1, shownBefore))
+                channel.revealIsRunning = true
+            } else {
+                channel.revealProgress = CGFloat(totalUnits)
+                channel.revealIsRunning = false
+            }
+        }
+        channel.revealText = newestText
+        channel.revealUnitEnds = revealUnitEnds
+        channel.revealLastTick = now
+
+        // 当前帧最新一条需要露出的 UTF-16 前缀长度；nil 表示整条完整显示。
+        let newestRevealLength: Int?
+        if totalUnits > 0, channel.revealProgress < CGFloat(totalUnits) {
+            let shown = min(totalUnits, max(1, Int(channel.revealProgress.rounded(.down))))
+            newestRevealLength = revealUnitEnds[shown - 1]
+        } else {
+            newestRevealLength = nil
+        }
+
         channel.lastContentHeight = contentHeight
         channel.lastNewestText = newestText
         channel.lastNewestWasLive = newestIsLive
@@ -456,21 +519,160 @@ final class SubtitlePipRenderer {
             // 完全滚出窗格的条目直接跳过，减少无谓绘制。
             if y + height > paneRect.minY - 0.5, y < paneRect.maxY + 0.5 {
                 let entryFontSize = fontSizeForDistance(distance, newestFontSize: newestFontSize)
-                let attrs = textAttributes(
-                    size: entryFontSize,
+                drawEntry(
+                    entry.text,
+                    in: drawRect,
+                    fontSize: entryFontSize,
                     weight: weight,
-                    color: color.withAlphaComponent(alpha)
-                )
-                (entry.text as NSString).draw(
-                    with: drawRect,
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: attrs,
-                    context: nil
+                    color: color.withAlphaComponent(alpha),
+                    revealLength: distance == 0 ? newestRevealLength : nil,
+                    context: context
                 )
             }
             y += height
         }
 
+        context.restoreGState()
+    }
+
+    // MARK: - 逐词漏出
+
+    /// 把文本切成揭示单元：拉丁文字按词（连续字母 / 数字），中日韩文字按字，
+    /// 空白与标点并入前一单元；返回每个单元结束时在 UTF-16 中的位置（前缀长度）。
+    private static func revealUnitEnds(in text: String) -> [Int] {
+        var ends: [Int] = []
+        var offset = 0
+        var inWord = false
+        for character in text {
+            offset += character.utf16.count
+            if character.isWhitespace || character.isNewline {
+                if !ends.isEmpty { ends[ends.count - 1] = offset }
+                inWord = false
+                continue
+            }
+            if isCJKCharacter(character) {
+                ends.append(offset)
+                inWord = false
+                continue
+            }
+            if character.isLetter || character.isNumber {
+                if inWord, !ends.isEmpty {
+                    ends[ends.count - 1] = offset
+                } else {
+                    ends.append(offset)
+                    inWord = true
+                }
+                continue
+            }
+            // 标点 / 符号：并入前一个单元，避免标点单独跳出。
+            if !ends.isEmpty {
+                ends[ends.count - 1] = offset
+            } else {
+                ends.append(offset)
+            }
+            inWord = false
+        }
+        return ends
+    }
+
+    private static func isCJKCharacter(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        let value = scalar.value
+        return (0x4E00...0x9FFF).contains(value)
+            || (0x3400...0x4DBF).contains(value)
+            || (0x3040...0x30FF).contains(value)
+            || (0xAC00...0xD7AF).contains(value)
+    }
+
+    /// 绘制一条字幕。完整显示沿用 NSString.draw；逐词漏出时先用完整文本排版，
+    /// 再按已揭示前缀裁切绘制，换行位置与整句排版一致，不会逐词重排跳动。
+    private func drawEntry(
+        _ text: String,
+        in rect: CGRect,
+        fontSize: CGFloat,
+        weight: UIFont.Weight,
+        color: UIColor,
+        revealLength: Int?,
+        context: CGContext
+    ) {
+        let attrs = textAttributes(size: fontSize, weight: weight, color: color)
+        let nsText = text as NSString
+        if let revealLength, revealLength > 0, revealLength < nsText.length {
+            drawRevealedEntry(nsText, revealLength: revealLength, in: rect, attributes: attrs, context: context)
+            return
+        }
+        nsText.draw(
+            with: rect,
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs,
+            context: nil
+        )
+    }
+
+    /// 裁切绘制 `revealLength` 之前的前缀内容：完整显示已揭示的整行，当前行只露到已揭示字形。
+    private func drawRevealedEntry(
+        _ text: NSString,
+        revealLength: Int,
+        in rect: CGRect,
+        attributes: [NSAttributedString.Key: Any],
+        context: CGContext
+    ) {
+        guard rect.width > 1, rect.height > 1 else { return }
+        let storage = NSTextStorage(
+            attributedString: NSAttributedString(string: text as String, attributes: attributes)
+        )
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: rect.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = 0
+        container.lineBreakMode = .byWordWrapping
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.ensureLayout(for: container)
+
+        let glyphCount = layoutManager.numberOfGlyphs
+        guard glyphCount > 0 else { return }
+        let charIndex = min(max(0, revealLength), text.length - 1)
+        let revealGlyphIndex = layoutManager.glyphIndexForCharacter(at: charIndex)
+
+        var clipRects: [CGRect] = []
+        var cursor = 0
+        while cursor < glyphCount {
+            var lineGlyphRange = NSRange(location: 0, length: 0)
+            let fragment = layoutManager.lineFragmentRect(forGlyphAt: cursor, effectiveRange: &lineGlyphRange)
+            let lineEnd = NSMaxRange(lineGlyphRange)
+            if revealGlyphIndex >= lineEnd {
+                clipRects.append(CGRect(
+                    x: rect.minX + fragment.minX,
+                    y: rect.minY + fragment.minY,
+                    width: fragment.width,
+                    height: fragment.height
+                ))
+                cursor = lineEnd
+                continue
+            }
+            if revealGlyphIndex > cursor {
+                let glyphRange = NSRange(location: cursor, length: revealGlyphIndex - cursor)
+                let partial = layoutManager.boundingRect(forGlyphRange: glyphRange, in: container)
+                let width = min(fragment.width, max(0, partial.maxX - fragment.minX))
+                if width > 0 {
+                    clipRects.append(CGRect(
+                        x: rect.minX + fragment.minX,
+                        y: rect.minY + fragment.minY,
+                        width: width,
+                        height: fragment.height
+                    ))
+                }
+            }
+            break
+        }
+        guard !clipRects.isEmpty else { return }
+        context.saveGState()
+        context.clip(to: clipRects)
+        layoutManager.drawGlyphs(
+            forGlyphRange: NSRange(location: 0, length: glyphCount),
+            at: CGPoint(x: rect.minX, y: rect.minY)
+        )
         context.restoreGState()
     }
 
@@ -722,8 +924,8 @@ final class SubtitlePipRenderer {
     private func drawEmptyState(in rect: CGRect, colors: PipColors, size: CGSize) {
         let titleSize = max(15, size.height * 0.105)
         let subSize = max(10, size.height * 0.056)
-        let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText)
-        let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText)
+        let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText, alignment: .center)
+        let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText, alignment: .center)
         let title = "正在聆听音频" as NSString
         let sub = "播放视频 / 播客 / 直播即可" as NSString
         let titleHeight = cappedHeight("正在聆听音频", attrs: titleAttrs, width: rect.width, maxLines: 2, fontSize: titleSize)
@@ -747,9 +949,15 @@ final class SubtitlePipRenderer {
         )
     }
 
-    private func textAttributes(size: CGFloat, weight: UIFont.Weight, color: UIColor) -> [NSAttributedString.Key: Any] {
+    private func textAttributes(
+        size: CGFloat,
+        weight: UIFont.Weight,
+        color: UIColor,
+        alignment: NSTextAlignment = .left
+    ) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
-        style.alignment = .center
+        // 字幕统一左对齐：原文与译文都从左边缘逐词漏出；空态文案仍居中。
+        style.alignment = alignment
         style.lineBreakMode = .byWordWrapping
         style.lineSpacing = max(1, size * 0.12)
         return [
