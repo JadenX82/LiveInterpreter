@@ -261,6 +261,22 @@ final class Interpreter: ObservableObject {
                 }
             }
 
+            // 采集启动前按尝试切换音频会话配置：其他 App（如视频/音乐）正在播放时，
+            // 带 duck 的播报会话偶尔会让 SCStream 启动失败（-3802），备用尝试改用不带 duck 的混合模式。
+            capture.prepareAttempt = { attempt in
+                let session = AVAudioSession.sharedInstance()
+                let options: AVAudioSession.CategoryOptions = attempt == 0
+                    ? [.mixWithOthers, .duckOthers]
+                    : [.mixWithOthers]
+                let mode: AVAudioSession.Mode = attempt == 1 ? .spokenAudio : .default
+                do {
+                    try session.setCategory(.playback, mode: mode, options: options)
+                    try session.setActive(true)
+                } catch {
+                    // 配置失败不阻断采集，沿用现有会话继续尝试。
+                }
+            }
+
             // 弹出系统共享面板；用户确认“整个屏幕”后才真正开始采集。
             capture.presentPicker()
         } catch {
@@ -635,6 +651,8 @@ final class Interpreter: ObservableObject {
         capture.onBuffer = nil
         capture.onStarted = nil
         capture.onStopped = nil
+        capture.onLog = nil
+        capture.prepareAttempt = nil
         await capture.stop()
         capture.flushPendingAudio()
 
