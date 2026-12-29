@@ -69,7 +69,7 @@ final class ConversationSpeaker: NSObject {
         chineseToken &+= 1
         let token = chineseToken
         stopActivePlayer(&chinesePlayer)
-        let speed = max(0.5, min(2.0, ratePreset.rate))
+        let speed = max(0.5, min(2.0, ratePreset.rate * SpeechRatePreset.naturalNeuralSpeed))
         NeuralVoiceEngine.shared.synthesizeSplit(text: text, style: .standardFemale, speed: speed, toRight: toRight) { [weak self] result in
             guard let self, self.chineseToken == token else { return }
             if case .success(let wav) = result,

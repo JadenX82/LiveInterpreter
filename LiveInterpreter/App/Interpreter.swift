@@ -508,29 +508,32 @@ final class Interpreter: ObservableObject {
 
     // MARK: - 字幕逐字显现时长
 
-    /// 按语言与自然语速估算一段文字的朗读时长，字幕按这个时长逐字显现。
-    /// 中文 / 日文 / 韩文按字数，英文按词数；clamp 到合理区间，防止极短句闪没或长句拖太久。
-    private static func revealDuration(for text: String, language: SpeechLanguage) -> TimeInterval {
+    /// 按语言估算一段文字的基准朗读时长（X1.0 正常速度），字幕按这个时长逐字显现。
+    /// 中文 / 日文 / 韩文按字数，英文按词数；再按播报语速档位（X0.8 / X1.0 / X1.25 / X1.5）等比缩放，
+    /// 与播报语音的倍率保持一致，不再跟随原文说话语速。
+    /// clamp 到合理区间，防止极短句闪没或长句拖太久。
+    private static func revealDuration(for text: String, language: SpeechLanguage, rate: Float) -> TimeInterval {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return 0 }
+        let speed = max(0.5, Double(rate))
         let cjkCount = trimmed.unicodeScalars.filter { isCJK($0) }.count
-        let duration: Double
+        let base: Double
         switch language {
         case .chinese:
             let latinWords = trimmed.split(whereSeparator: { $0.isWhitespace }).filter { word in
                 word.unicodeScalars.contains { isLatinLetter($0) }
             }.count
-            duration = Double(cjkCount) / 4.6 + Double(latinWords) / 2.6
+            base = Double(cjkCount) / 4.3 + Double(latinWords) / 2.6
         case .foreign(let foreign):
             switch foreign {
             case .english:
                 let words = trimmed.split(whereSeparator: { $0.isWhitespace }).count
-                duration = Double(words) / 2.6
+                base = Double(words) / 2.6
             case .japanese, .korean, .cantonese:
-                duration = Double(max(cjkCount, 1)) / 4.2
+                base = Double(max(cjkCount, 1)) / 4.2
             }
         }
-        return min(max(duration, 0.35), 30)
+        return min(max(base / speed, 0.35), 30)
     }
 
     private static func isCJK(_ scalar: UnicodeScalar) -> Bool {
@@ -565,9 +568,13 @@ final class Interpreter: ObservableObject {
             case .foreign:
                 sourceSpeech = .chinese
             }
-            // 字幕逐字节奏按原文说话语速估算，原文与译文共用同一句时长；
-            // 播报音色设置里的 X1.xx 倍速只影响译文语音，不影响字幕显现速度。
-            let revealDuration = Self.revealDuration(for: sentence.text, language: sourceSpeech)
+            // 字幕逐字节奏只看播报语速档位：X1.0 = 正常速度，X0.8 / X1.25 / X1.5 等比缩放，
+            // 与播报语音的倍率一致，不再跟随原文说话语速。
+            let revealDuration = Self.revealDuration(
+                for: sentence.text,
+                language: sourceSpeech,
+                rate: speechRate.rate
+            )
             lines.append(
                 Line(
                     source: sentence.text,
