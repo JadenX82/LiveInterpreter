@@ -352,17 +352,20 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.isHidden = false
         sourceView.isUserInteractionEnabled = false
         let size = Self.sourceAnchorSize
-        let origin: CGPoint
+        let frame: CGRect
         if atTop {
-            origin = CGPoint(x: (window.bounds.width - size.width) / 2, y: window.bounds.minY)
-        } else {
-            // 关闭画中画时把锚点放到右下角停靠区，系统收拢动画原地收起，不会跳到屏幕顶部。
-            origin = CGPoint(
-                x: window.bounds.maxX - size.width - 24,
-                y: window.bounds.maxY - size.height - 40
+            frame = CGRect(
+                x: (window.bounds.width - size.width) / 2,
+                y: window.bounds.minY,
+                width: size.width,
+                height: size.height
             )
+        } else {
+            // 关闭画中画时把锚点做成与浮窗停靠尺寸相近的透明矩形，放在右下角停靠区：
+            // 系统收拢动画几乎原地淡出，不会缩向角落里一个小点，也不会跳到屏幕顶部。
+            frame = Self.dockedAnchorFrame(in: window)
         }
-        sourceView.frame = CGRect(origin: origin, size: size)
+        sourceView.frame = frame
         if sourceView.superview !== window {
             window.addSubview(sourceView)
         }
@@ -371,6 +374,21 @@ final class SubtitlePipController: NSObject, ObservableObject {
         window.layoutIfNeeded()
         preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
         log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，锚点=\(atTop ? "顶部" : "右下")，window 顶层，alpha=\(sourceView.alpha)）")
+    }
+
+    /// 浮窗在右下角的停靠尺寸与位置（按屏幕比例估算，仅用作关闭动画锚点）。
+    private static func dockedAnchorFrame(in window: UIWindow) -> CGRect {
+        let bounds = window.bounds
+        let width = (bounds.width * 0.42).rounded()
+        let height = (width * 9 / 16).rounded()
+        let rightInset: CGFloat = 10
+        let bottomInset = window.safeAreaInsets.bottom + 12
+        return CGRect(
+            x: bounds.maxX - width - rightInset,
+            y: bounds.maxY - height - bottomInset,
+            width: width,
+            height: height
+        )
     }
 
     /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。

@@ -110,6 +110,10 @@ final class SubtitlePipRenderer {
         var scrollStart: CFTimeInterval = 0
         var scrollDuration: CFTimeInterval = 0
         var isAnimating = false
+        /// 目标行数短暂减少（实时文本修订导致尾行抖动）的起始时间与目标值；
+        /// 只有持续减少超过阈值才真正回退，避免原文上下抖动。
+        var lowerTargetSince: CFTimeInterval = 0
+        var lowerTargetValue: CGFloat = 0
     }
 
     /// 逐词漏出的基准间隔（每个词 / 中文字符）。
@@ -238,6 +242,8 @@ final class SubtitlePipRenderer {
 
             let now = CACurrentMediaTime()
             isAnimating = false
+            // 两窗格文字统一再下移一点；分栏与分割线位置保持不动。
+            let textTopPadding = max(6, size.height * 0.026)
 
             let baseTranslation = max(14, size.height * appearance.fontSize.translationScale)
             let baseSource = max(12, baseTranslation * 0.80)
@@ -285,7 +291,8 @@ final class SubtitlePipRenderer {
                     color: colors.secondaryText,
                     visibleLines: Self.sourceVisibleLines,
                     channel: &sourceChannel,
-                    now: now
+                    now: now,
+                    topPadding: textTopPadding
                 )
                 drawPane(
                     history: lines,
@@ -297,7 +304,8 @@ final class SubtitlePipRenderer {
                     color: colors.primaryText,
                     visibleLines: Self.translationVisibleLines,
                     channel: &translationChannel,
-                    now: now
+                    now: now,
+                    topPadding: textTopPadding
                 )
             } else {
                 // 不显示原文：译文占满整个内容区。
@@ -312,7 +320,8 @@ final class SubtitlePipRenderer {
                     color: colors.primaryText,
                     visibleLines: Self.translationVisibleLines,
                     channel: &translationChannel,
-                    now: now
+                    now: now,
+                    topPadding: textTopPadding
                 )
             }
 
@@ -341,7 +350,8 @@ final class SubtitlePipRenderer {
         color: UIColor,
         visibleLines: Int,
         channel: inout ScrollChannel,
-        now: CFTimeInterval
+        now: CFTimeInterval,
+        topPadding: CGFloat = 0
     ) {
         guard paneRect.height > 1, paneRect.width > 1 else {
             channel = ScrollChannel()
@@ -478,13 +488,38 @@ final class SubtitlePipRenderer {
         let revealedLineCount = revealedEnd + 1
 
         // ---- 滚动：按已露出的行数整行上滚；内容变少时直接对齐 ----
-        let target = max(0, CGFloat(revealedLineCount - visibleLines)) * pitch
+        var target = max(0, CGFloat(revealedLineCount - visibleLines)) * pitch
         if rebuilt {
             channel.offset = target
             channel.targetOffset = target
             channel.scrollFrom = target
             channel.isAnimating = false
+            channel.lowerTargetSince = 0
+            channel.lowerTargetValue = 0
         } else {
+            if target < channel.targetOffset - 0.5 {
+                // 实时文本修订时尾行行数可能瞬时少一行：短时间内不回退，避免整块上下抖动；
+                // 只有持续 0.5s 都更少才真正收回滚动。
+                let isSamePending = channel.lowerTargetSince > 0
+                    && abs(channel.lowerTargetValue - target) <= 0.5
+                if isSamePending, now - channel.lowerTargetSince >= 0.5 {
+                    channel.offset = target
+                    channel.targetOffset = target
+                    channel.scrollFrom = target
+                    channel.isAnimating = false
+                    channel.lowerTargetSince = 0
+                    channel.lowerTargetValue = 0
+                } else {
+                    if !isSamePending {
+                        channel.lowerTargetSince = now
+                        channel.lowerTargetValue = target
+                    }
+                    target = channel.targetOffset
+                }
+            } else {
+                channel.lowerTargetSince = 0
+                channel.lowerTargetValue = 0
+            }
             if abs(target - channel.targetOffset) > 0.5 {
                 if target > channel.targetOffset {
                     channel.scrollFrom = channel.offset
@@ -540,7 +575,7 @@ final class SubtitlePipRenderer {
                 text = Self.joinTokens(Array(line.tokens.prefix(visible)))
             }
             guard !text.isEmpty else { continue }
-            let y = paneRect.minY + CGFloat(index) * pitch - channel.offset
+            let y = paneRect.minY + topPadding + CGFloat(index) * pitch - channel.offset
             guard y + pitch >= paneRect.minY, y <= paneRect.maxY else { continue }
             styledLine(text, attrs: attrs).draw(at: CGPoint(x: paneRect.minX, y: y))
         }
@@ -568,6 +603,8 @@ final class SubtitlePipRenderer {
         channel.targetOffset = 0
         channel.scrollFrom = 0
         channel.isAnimating = false
+        channel.lowerTargetSince = 0
+        channel.lowerTargetValue = 0
         channel.layoutSignature = signature
 
         for line in history {
