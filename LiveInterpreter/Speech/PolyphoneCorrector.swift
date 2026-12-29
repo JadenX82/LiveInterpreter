@@ -221,3 +221,102 @@ enum PolyphoneCorrector {
         return result
     }
 }
+
+/// 播报去重：只作用于送入 TTS 的文本，字幕与翻译原文保持不变。
+/// 折叠口头重复 / 识别抖动产生的连续重复，例如
+/// 「gogogogogog」→「go」、「okokokokokok」→「ok」、「好的好的好的」→「好的」、
+/// 「go go go go」→「go」。完整重复需达到 3 次才折叠，避免误伤「妈妈」「研究研究」「bye bye」等正常叠词。
+enum SpeechRepeatFilter {
+    static func collapse(_ text: String) -> String {
+        let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !tokens.isEmpty else { return text }
+
+        // 1. 空格分隔的整词重复：连续 3 次及以上只保留一个（忽略大小写）。
+        var deduped: [String] = []
+        var index = 0
+        while index < tokens.count {
+            let key = tokens[index].lowercased()
+            var end = index + 1
+            while end < tokens.count, tokens[end].lowercased() == key { end += 1 }
+            if end - index >= 3 {
+                deduped.append(tokens[index])
+            } else {
+                deduped.append(contentsOf: tokens[index..<end])
+            }
+            index = end
+        }
+
+        // 2. 词内无空格连写重复（拉丁词 / 中文短句）。
+        return deduped.map(collapseInToken).joined(separator: " ")
+    }
+
+    private static func collapseInToken(_ token: String) -> String {
+        let characters = Array(token)
+        // 至少 3 个长度 ≥2 的重复单元才会折叠，短词直接跳过。
+        guard characters.count >= 6 else { return token }
+        var output = ""
+        var index = 0
+        while index < characters.count {
+            if let run = repeatedRun(in: characters, from: index) {
+                output += run.unit
+                index += run.consumed
+            } else {
+                output.append(characters[index])
+                index += 1
+            }
+        }
+        return output
+    }
+
+    private static func repeatedRun(in characters: [Character], from start: Int) -> (unit: String, consumed: Int)? {
+        let remainingCount = characters.count - start
+        guard remainingCount >= 6 else { return nil }
+        // 允许单元长度到剩余长度的一半：兼容「好的，好的，好的」这类末尾缺一次标点的写法。
+        let maxUnitLength = min(16, remainingCount / 2)
+        guard maxUnitLength >= 2 else { return nil }
+
+        for unitLength in 2...maxUnitLength {
+            let unit = String(characters[start..<(start + unitLength)])
+            // 单元必须包含字母 / 数字（中文算字母），避免折叠纯标点。
+            guard unit.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+            let unitLower = Array(unit.lowercased())
+            guard unitLower.count == unitLength else { continue }
+
+            var repeats = 1
+            var position = start + unitLength
+            while position + unitLength <= characters.count {
+                let next = String(characters[position..<(position + unitLength)]).lowercased()
+                guard next == String(unitLower) else { break }
+                repeats += 1
+                position += unitLength
+            }
+
+            // 末尾残留的半个单元（如 gogogogogog 最后多出的 g）也算作一次未说完的重复。
+            let leftover = characters.count - position
+            var hasPartialTail = false
+            if leftover > 0, leftover < unitLength {
+                let tail = String(characters[position..<characters.count]).lowercased()
+                let tailChars = Array(tail)
+                if tailChars.count == leftover, Array(unitLower.prefix(leftover)) == tailChars {
+                    hasPartialTail = true
+                }
+            }
+
+            let effectiveRepeats = repeats + (hasPartialTail ? 1 : 0)
+            if effectiveRepeats >= 3 {
+                let consumed = position - start + (hasPartialTail ? leftover : 0)
+                return (trimTrailingPunctuation(unit), consumed)
+            }
+        }
+        return nil
+    }
+
+    /// 重复单元末尾若带逗号等标点（如「好的，」），折叠后去掉尾部标点，避免播报停在逗号上。
+    private static func trimTrailingPunctuation(_ unit: String) -> String {
+        var result = unit
+        while let last = result.last, !(last.isLetter || last.isNumber) {
+            result.removeLast()
+        }
+        return result.isEmpty ? unit : result
+    }
+}

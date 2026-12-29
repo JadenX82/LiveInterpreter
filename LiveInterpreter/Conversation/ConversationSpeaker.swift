@@ -69,8 +69,9 @@ final class ConversationSpeaker: NSObject {
         chineseToken &+= 1
         let token = chineseToken
         stopActivePlayer(&chinesePlayer)
+        let spokenText = SpeechRepeatFilter.collapse(text)
         let speed = max(0.5, min(2.0, ratePreset.neuralSpeed))
-        NeuralVoiceEngine.shared.synthesizeSplit(text: text, style: .standardFemale, speed: speed, toRight: toRight) { [weak self] result in
+        NeuralVoiceEngine.shared.synthesizeSplit(text: spokenText, style: .standardFemale, speed: speed, toRight: toRight) { [weak self] result in
             guard let self, self.chineseToken == token else { return }
             if case .success(let wav) = result,
                let player = try? AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue) {
@@ -90,7 +91,7 @@ final class ConversationSpeaker: NSObject {
         foreignBuffers = []
         foreignToRight = toRight
 
-        let utterance = AVSpeechUtterance(string: text)
+        let utterance = AVSpeechUtterance(string: SpeechRepeatFilter.collapse(text))
         utterance.voice = Self.foreignVoice(for: language) ?? AVSpeechSynthesisVoice(language: language.speechLocaleIdentifier)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * ratePreset.rate
         utterance.pitchMultiplier = 1.0

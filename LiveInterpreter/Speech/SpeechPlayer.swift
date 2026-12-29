@@ -135,7 +135,7 @@ final class SpeechPlayer: NSObject {
     // MARK: - 播报
 
     func speak(_ text: String, id: UUID? = nil, language: SpeechLanguage = .chinese) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = SpeechRepeatFilter.collapse(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !trimmed.isEmpty else { return }
 
         if pending.count >= maxPending {
