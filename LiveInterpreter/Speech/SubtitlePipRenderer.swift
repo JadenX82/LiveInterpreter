@@ -35,7 +35,7 @@ enum PipFontSize: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.68 倍显示。
+    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.85 倍显示。
     var translationScale: CGFloat {
         switch self {
         case .small: return 0.094
@@ -124,6 +124,8 @@ final class SubtitlePipRenderer {
     private static let sourceVisibleLines = 3
     /// 扣除行高安全系数后，仍保证 N 行完整放得下。
     private static let textBlockSafety: CGFloat = 1.05
+    /// 行间距相对字号的增量比例。
+    private static let lineSpacingRatio: CGFloat = 0.10
 
     private var sourceScroll = ScrollChannel()
     private var translationScroll = ScrollChannel()
@@ -234,16 +236,16 @@ final class SubtitlePipRenderer {
             isAnimating = false
 
             let baseTranslation = max(14, size.height * appearance.fontSize.translationScale)
-            let baseSource = max(12, baseTranslation * 0.68)
+            let baseSource = max(12, baseTranslation * 0.85)
 
             var sourceChannel = sourceScroll
             var translationChannel = translationScroll
 
             if appearance.showSource {
-                // 上下分栏：原文区约占 34%（3 行），译文区约占 66%（4 行），中间细线分隔。
+                // 上下分栏：原文区约占 40%（3 行），译文区约占 60%（4 行），中间细线分隔。
                 let gap = max(12, size.height * 0.020)
                 let usableHeight = max(1, contentRect.height - gap)
-                let sourceHeight = (usableHeight * 0.34).rounded()
+                let sourceHeight = (usableHeight * 0.40).rounded()
                 let sourceRect = CGRect(
                     x: contentRect.minX,
                     y: contentRect.minY,
@@ -287,7 +289,7 @@ final class SubtitlePipRenderer {
                     pick: { $0.translation },
                     in: translationRect,
                     baseFontSize: baseTranslation,
-                    weight: .semibold,
+                    weight: .regular,
                     color: colors.primaryText,
                     visibleLines: Self.translationVisibleLines,
                     channel: &translationChannel,
@@ -302,7 +304,7 @@ final class SubtitlePipRenderer {
                     pick: { $0.translation },
                     in: contentRect,
                     baseFontSize: baseTranslation,
-                    weight: .semibold,
+                    weight: .regular,
                     color: colors.primaryText,
                     visibleLines: Self.translationVisibleLines,
                     channel: &translationChannel,
@@ -349,7 +351,7 @@ final class SubtitlePipRenderer {
             paneHeight: paneRect.height
         )
         let font = UIFont.systemFont(ofSize: fontSize, weight: weight)
-        let spacing = max(1, fontSize * 0.12)
+        let spacing = max(1, fontSize * Self.lineSpacingRatio)
         let lineHeight = font.lineHeight
         let pitch = lineHeight + spacing
         let attrs = textAttributes(size: fontSize, weight: weight, color: color)
@@ -438,7 +440,8 @@ final class SubtitlePipRenderer {
             tailLines.append(FlowLine(tokens: openTokens, text: Self.joinTokens(openTokens)))
         }
 
-        let totalLines = channel.frozenLines.count + tailLines.count
+        let allLines = channel.frozenLines + tailLines
+        let totalLines = allLines.count
         guard totalLines > 0 else {
             channel.offset = 0
             channel.targetOffset = 0
@@ -447,25 +450,15 @@ final class SubtitlePipRenderer {
             return
         }
 
-        // ---- 只取末尾若干行参与渲染（多留 2 行供上滚动画使用）----
-        let maxRendered = visibleLines + 2
-        let wantedStart = max(0, totalLines - maxRendered)
-        let frozenCount = channel.frozenLines.count
-        var rendered: [FlowLine] = []
-        if wantedStart < frozenCount {
-            rendered.append(contentsOf: channel.frozenLines[wantedStart..<frozenCount])
-        }
-        rendered.append(contentsOf: tailLines)
-        let renderStart = totalLines - rendered.count
-
         // ---- 把未揭示的 token 从末尾倒扣到各行上 ----
+        let totalTokens = allLines.reduce(0) { $0 + $1.tokens.count }
         let hiddenCount: Int = channel.unrevealedUnits > 0
-            ? Int(ceil(channel.unrevealedUnits))
+            ? min(totalTokens, Int(ceil(channel.unrevealedUnits)))
             : 0
-        var visibleCounts = [Int](repeating: 0, count: rendered.count)
+        var visibleCounts = [Int](repeating: 0, count: totalLines)
         var hiddenRemaining = hiddenCount
-        for index in stride(from: rendered.count - 1, through: 0, by: -1) {
-            let count = rendered[index].tokens.count
+        for index in stride(from: totalLines - 1, through: 0, by: -1) {
+            let count = allLines[index].tokens.count
             if hiddenRemaining <= 0 {
                 visibleCounts[index] = count
             } else if hiddenRemaining >= count {
@@ -476,9 +469,12 @@ final class SubtitlePipRenderer {
                 hiddenRemaining = 0
             }
         }
+        // 已露出的最后一行：只有这一行的首个词开始露出时，上一行才真正写满，才允许上滚。
+        let revealedEnd = visibleCounts.lastIndex(where: { $0 > 0 }) ?? -1
+        let revealedLineCount = revealedEnd + 1
 
-        // ---- 滚动：每多一行整行上滚一个行距；内容变少时直接对齐 ----
-        let target = max(0, CGFloat(totalLines - visibleLines)) * pitch
+        // ---- 滚动：按已露出的行数整行上滚；内容变少时直接对齐 ----
+        let target = max(0, CGFloat(revealedLineCount - visibleLines)) * pitch
         if rebuilt {
             channel.offset = target
             channel.targetOffset = target
@@ -522,8 +518,15 @@ final class SubtitlePipRenderer {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         context.saveGState()
         context.clip(to: paneRect)
-        let localOffset = channel.offset - CGFloat(renderStart) * pitch
-        for (index, line) in rendered.enumerated() {
+        let topLine = Int(floor(max(0, channel.offset) / pitch))
+        let renderStart = max(0, min(revealedEnd + 1, topLine) - 1)
+        let renderEnd = min(totalLines - 1, max(revealedEnd + 1, renderStart + visibleLines + 1))
+        guard renderStart <= renderEnd else {
+            context.restoreGState()
+            return
+        }
+        for index in renderStart...renderEnd {
+            let line = allLines[index]
             let visible = visibleCounts[index]
             guard visible > 0 else { continue }
             let text: String
@@ -533,7 +536,7 @@ final class SubtitlePipRenderer {
                 text = Self.joinTokens(Array(line.tokens.prefix(visible)))
             }
             guard !text.isEmpty else { continue }
-            let y = paneRect.minY + CGFloat(index) * pitch - localOffset
+            let y = paneRect.minY + CGFloat(index) * pitch - channel.offset
             guard y + pitch >= paneRect.minY, y <= paneRect.maxY else { continue }
             (text as NSString).draw(
                 at: CGPoint(x: paneRect.minX, y: y),
@@ -667,7 +670,7 @@ final class SubtitlePipRenderer {
         var attempts = 0
         while attempts < 40 {
             let font = UIFont.systemFont(ofSize: size, weight: weight)
-            let spacing = max(1, size * 0.12)
+            let spacing = max(1, size * Self.lineSpacingRatio)
             let block = font.lineHeight * CGFloat(maxLines) + spacing * CGFloat(maxLines - 1)
             if block * Self.textBlockSafety <= paneHeight { break }
             size *= 0.97
@@ -891,7 +894,7 @@ final class SubtitlePipRenderer {
         // 字幕统一左对齐：原文与译文都从左上角逐词流出；空态文案仍居中。
         style.alignment = alignment
         style.lineBreakMode = .byWordWrapping
-        style.lineSpacing = max(1, size * 0.12)
+        style.lineSpacing = max(1, size * Self.lineSpacingRatio)
         return [
             .font: UIFont.systemFont(ofSize: size, weight: weight),
             .foregroundColor: color,
@@ -915,7 +918,7 @@ final class SubtitlePipRenderer {
             context: nil
         )
         let lineHeight = (attrs[.font] as? UIFont)?.lineHeight ?? fontSize * 1.2
-        let lineSpacing = max(1, fontSize * 0.12)
+        let lineSpacing = max(1, fontSize * Self.lineSpacingRatio)
         return min(ceil(bounding.height), (lineHeight + lineSpacing) * CGFloat(maxLines))
     }
 
