@@ -49,8 +49,6 @@ struct TranslationActivityAttributes: ActivityAttributes {
         var startedAt: Date
         /// 最近一次状态更新时间（暂停时用于冻结计时）。
         var updatedAt: Date
-        /// 画中画被关闭后的提示正文；非 nil 时灵动岛 / 锁屏改为展示「已结束」提示。
-        var notice: String? = nil
     }
 
     var feature: TranslationFeature

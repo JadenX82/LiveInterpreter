@@ -13,10 +13,10 @@ struct TranslationLiveActivity: Widget {
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
-                        Image(systemName: context.state.notice == nil ? context.attributes.feature.symbolName : "pip.fill")
+                        Image(systemName: context.attributes.feature.symbolName)
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(liveAccentColor(isPaused: context.state.isPaused))
-                        Text(context.state.notice == nil ? context.attributes.feature.title : "画中画已关闭")
+                        Text(context.attributes.feature.title)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)
                     }
@@ -27,62 +27,43 @@ struct TranslationLiveActivity: Widget {
                         Circle()
                             .fill(liveAccentColor(isPaused: context.state.isPaused))
                             .frame(width: 7, height: 7)
-                        Text(context.state.notice == nil
-                            ? liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused)
-                            : "已结束")
+                        Text(liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.9))
                     }
                 }
 
                 DynamicIslandExpandedRegion(.center) {
-                    if let notice = context.state.notice {
-                        Text(notice)
+                    HStack(spacing: 8) {
+                        Text(context.state.languagePair)
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
-                            .padding(.top, 2)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text(context.state.languagePair)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Spacer(minLength: 4)
-                            ElapsedText(state: context.state)
-                        }
-                        .padding(.top, 2)
+                        Spacer(minLength: 4)
+                        ElapsedText(state: context.state)
                     }
+                    .padding(.top, 2)
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.notice == nil {
-                        ControlButtons(
-                            feature: context.attributes.feature,
-                            isPaused: context.state.isPaused
-                        )
-                        .padding(.top, 2)
-                    }
+                    ControlButtons(
+                        feature: context.attributes.feature,
+                        isPaused: context.state.isPaused
+                    )
+                    .padding(.top, 2)
                 }
             } compactLeading: {
-                Image(systemName: context.state.notice == nil
-                    ? liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused)
-                    : "pip.fill")
+                Image(systemName: liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(liveAccentColor(isPaused: context.state.isPaused))
             } compactTrailing: {
-                Text(context.state.notice == nil
-                    ? liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused)
-                    : "已结束")
+                Text(liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
             } minimal: {
-                Image(systemName: context.state.notice == nil
-                    ? liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused)
-                    : "pip.fill")
+                Image(systemName: liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
                     .foregroundStyle(liveAccentColor(isPaused: context.state.isPaused))
             }
         }
@@ -116,12 +97,10 @@ private struct LockScreenView: View {
                 .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(context.state.notice == nil
-                        ? "即听同传 · \(context.attributes.feature.title)"
-                        : "画中画已关闭")
+                    Text("即听同传 · \(context.attributes.feature.title)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
-                    Text(context.state.notice ?? context.state.languagePair)
+                    Text(context.state.languagePair)
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(1)
@@ -129,27 +108,23 @@ private struct LockScreenView: View {
 
                 Spacer(minLength: 8)
 
-                if context.state.notice == nil {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(liveAccentColor(isPaused: context.state.isPaused))
-                                .frame(width: 7, height: 7)
-                            Text(liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                        }
-                        ElapsedText(state: context.state)
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(liveAccentColor(isPaused: context.state.isPaused))
+                            .frame(width: 7, height: 7)
+                        Text(liveStatusText(feature: context.attributes.feature, isPaused: context.state.isPaused))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
                     }
+                    ElapsedText(state: context.state)
                 }
             }
 
-            if context.state.notice == nil {
-                ControlButtons(
-                    feature: context.attributes.feature,
-                    isPaused: context.state.isPaused
-                )
-            }
+            ControlButtons(
+                feature: context.attributes.feature,
+                isPaused: context.state.isPaused
+            )
         }
         .padding(14)
         .activityBackgroundTint(Color.black.opacity(0.78))

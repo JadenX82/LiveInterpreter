@@ -191,9 +191,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
             finishStop()
             return
         }
-        // 把源视图恢复回起始位置（透明）：系统关闭浮窗时会收拢回源视图位置，
-        // 源视图已被移出屏幕时收拢动画没有落点，会拖慢甚至卡住。
-        attachSourceView(preStartAlpha: 0)
+        // 把源视图（透明小锚点）放到右下角停靠区：系统关闭浮窗时原地收起，不会跳到屏幕顶部。
+        attachSourceView(preStartAlpha: 0, atTop: false)
         controller.stopPictureInPicture()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isStoppingByHost, self.pipController === controller else { return }
@@ -336,15 +335,15 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
     }
 
+    /// 源视图尺寸：只作为系统画中画弹入 / 收起的动画锚点，取很小一块以免系统占位快照在屏幕上形成残影。
+    private static let sourceAnchorSize = CGSize(width: 16, height: 9)
+
     /// 把 sourceView（承载 displayLayer）挂到 key window 顶层。
-    /// 关键改点：
-    /// 1. 必须放在 window 顶层——之前用 `insertSubview(_, at: 0)` 会被 rootViewController 的
-    ///    全屏视图完全盖住，系统判定「内容源不在屏幕上」，startPictureInPicture() 静默无响应；
-    /// 2. frame 取屏幕顶部 16:9 区域（宽=屏宽、高=屏宽×9/16、贴顶），
-    ///    系统画中画从顶部弹出后落到屏幕底部停靠，不再从底部源视图区域升起；
-    /// 3. alpha = preStartAlpha（start 传入 0 做实测：源视图完全透明上屏，看系统是否仍受理启动；
-    ///    若系统不认，看门狗会自动恢复 alpha=1 重试）、isHidden = false、isUserInteractionEnabled = false。
-    private func attachSourceView(preStartAlpha: CGFloat = 0) {
+    /// 1. 必须放在 window 顶层，否则系统判定「内容源不在屏幕上」，startPictureInPicture() 静默无响应；
+    /// 2. 锚点保持很小并放在屏幕顶部居中：系统画中画从顶部弹出落到屏幕底部，
+    ///    同时避免源视图尺寸接近浮窗、系统占位快照叠加时出现「双框重叠」残影；
+    /// 3. alpha = preStartAlpha（start 传入 0），isHidden = false、isUserInteractionEnabled = false。
+    private func attachSourceView(preStartAlpha: CGFloat = 0, atTop: Bool = true) {
         guard let window = Self.keyWindow else {
             log("未找到 keyWindow，画中画可能无法启动")
             return
@@ -352,14 +351,18 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.alpha = preStartAlpha
         sourceView.isHidden = false
         sourceView.isUserInteractionEnabled = false
-        let width = window.bounds.width
-        let height = (width * 9 / 16).rounded()
-        sourceView.frame = CGRect(
-            x: window.bounds.minX,
-            y: window.bounds.minY,
-            width: width,
-            height: height
-        )
+        let size = Self.sourceAnchorSize
+        let origin: CGPoint
+        if atTop {
+            origin = CGPoint(x: (window.bounds.width - size.width) / 2, y: window.bounds.minY)
+        } else {
+            // 关闭画中画时把锚点放到右下角停靠区，系统收拢动画原地收起，不会跳到屏幕顶部。
+            origin = CGPoint(
+                x: window.bounds.maxX - size.width - 24,
+                y: window.bounds.maxY - size.height - 40
+            )
+        }
+        sourceView.frame = CGRect(origin: origin, size: size)
         if sourceView.superview !== window {
             window.addSubview(sourceView)
         }
@@ -367,7 +370,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.layoutIfNeeded()
         window.layoutIfNeeded()
         preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
-        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，屏幕顶部 16:9，window 顶层，alpha=\(sourceView.alpha)）")
+        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，锚点=\(atTop ? "顶部" : "右下")，window 顶层，alpha=\(sourceView.alpha)）")
     }
 
     /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。
@@ -641,6 +644,12 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
         log("restoreUserInterfaceForPictureInPictureStop：收到返回 App 请求（applicationState=\(UIApplication.shared.applicationState.rawValue)）")
+        // 宿主主动停止时直接完成，不再触发还原动画（否则收拢到锚点会拖慢关闭）。
+        if isStoppingByHost {
+            log("restore 请求：宿主主动停止，直接完成")
+            completionHandler(true)
+            return
+        }
         // 兜底：画中画浮窗悬浮在本 App 页面上方时 App 仍在前台（PiP 是系统浮层，不会切走 App）。
         // 若系统在控件被精简后把「点一下浮窗」误判成返回 App，这里拒绝还原，保持浮窗不退出；
         // 用户可用页内「停止」按钮停止，或把浮窗拖到屏幕底部关闭。

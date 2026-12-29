@@ -210,12 +210,14 @@ final class SubtitlePipRenderer {
             }
 
             let insetX = max(20, size.width * 0.040)
-            let insetY = max(14, size.height * 0.036)
+            // 顶部留白略大于底部：字幕整体下移一点，避免贴上边缘。
+            let topInset = max(20, size.height * 0.075)
+            let bottomInset = max(10, size.height * 0.030)
             let contentRect = CGRect(
                 x: insetX,
-                y: insetY,
+                y: topInset,
                 width: size.width - insetX * 2,
-                height: size.height - insetY * 2
+                height: size.height - topInset - bottomInset
             )
 
             // 空态：还没听到音频内容时的引导文案。

@@ -65,49 +65,6 @@ struct RootView: View {
             .sheet(isPresented: $showInteractionLog) {
                 InteractionLogSheet()
             }
-
-            if let notice = immersive.shareEndedNotice {
-                shareEndedOverlay(notice)
-            }
-        }
-    }
-
-    /// 画中画被关闭（App 在前台时）的提示卡片：标题 + 简短文案 + 带品牌色背景的「知道了」按钮。
-    private func shareEndedOverlay(_ notice: String) -> some View {
-        ZStack {
-            Color.black.opacity(0.35)
-                .ignoresSafeArea()
-                .onTapGesture {}
-            VStack(spacing: 16) {
-                Text("画中画已关闭")
-                    .font(.headline.weight(.semibold))
-                Text(notice)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button {
-                    immersive.shareEndedNotice = nil
-                } label: {
-                    Text("知道了")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Capsule(style: .continuous).fill(Palette.indigo))
-                        .contentShape(Capsule(style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 4)
-            }
-            .padding(22)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.12), radius: 24, x: 0, y: 12)
-            .padding(.horizontal, 36)
-            .preferredColorScheme(currentTheme.colorScheme)
         }
     }
 

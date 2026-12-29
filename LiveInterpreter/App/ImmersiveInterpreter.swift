@@ -24,8 +24,6 @@ final class ImmersiveInterpreter: ObservableObject {
     /// 未转简的实时原文，供临时翻译使用（保持粤语识别原文，避免词表失配）。
     private var liveRawSource = ""
     @Published var errorMessage: String?
-    /// 画中画被手动关闭 / 意外退出后提示用户结束屏幕共享的弹窗文案（nil 表示不显示）。
-    @Published var shareEndedNotice: String?
 
     /// 画中画浮窗（渲染原文 + 译文）。
     let pip = SubtitlePipController()
@@ -79,7 +77,7 @@ final class ImmersiveInterpreter: ObservableObject {
                 await self.stop()
             }
         }
-        // 画中画被用户手动关闭或系统意外退出：结束采集并弹窗提示结束屏幕共享。
+        // 画中画被用户手动关闭或系统意外退出：正常结束后台采集与翻译，不弹窗、不震动。
         pip.onDidStop = { [weak self] in
             Task { @MainActor [weak self] in
                 await self?.handlePictureInPictureClosed()
@@ -87,21 +85,13 @@ final class ImmersiveInterpreter: ObservableObject {
         }
     }
 
-    /// 画中画被手动关闭 / 意外退出：停止采集与翻译，并通过灵动岛提示本次翻译已结束。
+    /// 画中画被关闭：停止采集与翻译并结束实时活动，不弹窗、不震动。
     private func handlePictureInPictureClosed() async {
         guard isBusy else { return }
-        pip.log("画中画被关闭，停止采集并在灵动岛提示结束")
-        let hasLiveActivity = liveActivity.isActive
-        await cleanup(endLiveActivity: false)
+        pip.log("画中画被关闭，停止采集并结束本次翻译")
+        await cleanup()
         status = .idle
         errorMessage = nil
-        if hasLiveActivity {
-            await liveActivity.showClosedNotice(title: "画中画已关闭", body: "本次翻译已结束")
-        }
-        // App 在前台（或实时活动不可用）时用应用内卡片补充提示；在别的 App 里则只看灵动岛。
-        if UIApplication.shared.applicationState == .active || !hasLiveActivity {
-            shareEndedNotice = "本次翻译已结束"
-        }
     }
 
     var isBusy: Bool {
@@ -122,7 +112,6 @@ final class ImmersiveInterpreter: ObservableObject {
         guard !isBusy else { return }
         status = .preparing
         errorMessage = nil
-        shareEndedNotice = nil
         activeLanguagePair = sourceLanguage.pairTitle(direction: direction)
         activeSourceLanguage = sourceLanguage
         activeDirection = direction
@@ -454,7 +443,7 @@ final class ImmersiveInterpreter: ObservableObject {
 
     // MARK: - 清理
 
-    private func cleanup(endLiveActivity: Bool = true) async {
+    private func cleanup() async {
         // 先立刻关闭画中画浮窗，避免等待采集 / 语音引擎收尾时浮窗迟迟不消失。
         pip.stop()
         flushPendingFinal()
@@ -483,9 +472,7 @@ final class ImmersiveInterpreter: ObservableObject {
         liveSource = ""
         liveRawSource = ""
         currentTranslation = ""
-        if endLiveActivity {
-            await liveActivity.end()
-        }
+        await liveActivity.end()
         // 停用本 App 的音频会话并通知其他 App：若此前因会话激活被打断，可尽快恢复播放。
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
