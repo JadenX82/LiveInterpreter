@@ -264,8 +264,9 @@ final class Interpreter: ObservableObject {
             // 弹出系统共享面板；用户确认“整个屏幕”后才真正开始采集。
             capture.presentPicker()
         } catch {
-            errorMessage = error.localizedDescription
-            status = .failed(error.localizedDescription)
+            let message = Self.describe(error)
+            errorMessage = message
+            status = .failed(message)
             await cleanup()
         }
     }
@@ -309,11 +310,18 @@ final class Interpreter: ObservableObject {
         guard status == .preparing || status == .listening || status == .paused else { return }
         await cleanup()
         if let error {
-            errorMessage = error.localizedDescription
-            status = .failed(error.localizedDescription)
+            let message = Self.describe(error)
+            errorMessage = message
+            status = .failed(message)
         } else {
             status = .idle
         }
+    }
+
+    /// 错误文案附带系统域名与错误码，便于排查「无法开始流播放」这类系统框架报错。
+    private static func describe(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(error.localizedDescription)（\(nsError.domain) \(nsError.code)）"
     }
 
     // MARK: - 转写 → 翻译 → 播报

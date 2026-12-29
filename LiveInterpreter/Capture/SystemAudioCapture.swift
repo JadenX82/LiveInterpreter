@@ -128,7 +128,12 @@ final class SystemAudioCapture: NSObject {
                 }
                 return
             } catch {
-                guard generation == startGeneration else { return }
+                guard generation == startGeneration else {
+                    await stopStream(newStream)
+                    return
+                }
+                // 启动失败的流也要 stop，释放系统侧这次共享会话；否则残留的会话会让之后的采集一直无法启动。
+                await stopStream(newStream)
                 log("采集启动失败（第 \(attempt + 1) 次）：\(describe(error))")
                 if attempt + 1 < maxAttempts, isRetryableStartError(error) {
                     continue
