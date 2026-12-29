@@ -48,6 +48,10 @@ final class ImmersiveInterpreter: ObservableObject {
     private var pendingFinalText = ""
     /// cleanup 是否正在执行，避免画中画关闭回调与采集停止回调并发重入。
     private var isCleaningUp = false
+    /// 最近一次收到识别文本的时间：用于识别「切换到新的音视频」。
+    private var lastTranscriptAt = Date.distantPast
+    /// 语音停顿超过该时长后再次出现语音，视为切到了新的音视频内容，清空上一段字幕。
+    private static let newContentSilenceGap: TimeInterval = 4
     private var flushTask: Task<Void, Never>?
     /// 画中画启动超时诊断任务。
     private var pipStartTimeoutTask: Task<Void, Never>?
@@ -122,6 +126,7 @@ final class ImmersiveInterpreter: ObservableObject {
         liveRawSource = ""
         currentTranslation = ""
         didLogFirstVolatile = false
+        lastTranscriptAt = Date()
         cancelProvisionalTranslation()
         pip.resetSubtitles()
 
@@ -301,6 +306,16 @@ final class ImmersiveInterpreter: ObservableObject {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
+        // 语音停顿一段时间后重新出现内容：视为切到了新的音视频，先清空上一段内容的字幕，
+        // 避免旧视频的字幕一直留在浮窗里与新内容混在一起。
+        let now = Date()
+        if status == .listening,
+           lastTranscriptAt != .distantPast,
+           now.timeIntervalSince(lastTranscriptAt) >= Self.newContentSilenceGap {
+            resetSubtitlesForNewContent()
+        }
+        lastTranscriptAt = now
+
         // 粤语识别结果可能是繁体 / 简繁混排，浮窗字幕统一显示简体中文；
         // 送入翻译的仍是识别原文本（保留繁体/粤语用字，避免词表失配）。
         let displayText = displaySourceText(text)
@@ -405,6 +420,19 @@ final class ImmersiveInterpreter: ObservableObject {
             }
             self?.provisionalTask = nil
         }
+    }
+
+    /// 切换到新的音视频内容：清空浮窗字幕与在途翻译状态，从头开始显示新内容。
+    private func resetSubtitlesForNewContent() {
+        pip.log("语音停顿超过 \(Int(Self.newContentSilenceGap))s 后出现新内容，清空上一段字幕")
+        flushPendingFinal()
+        cancelProvisionalTranslation()
+        lastProvisionalSource = ""
+        didLogFirstVolatile = false
+        liveSource = ""
+        liveRawSource = ""
+        currentTranslation = ""
+        pip.resetSubtitles()
     }
 
     private func cancelProvisionalTranslation() {

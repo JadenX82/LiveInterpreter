@@ -114,6 +114,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         lastErrorMessage = nil
         willStartNotified = false
         isStoppingByHost = false
+        // 每次启动浮窗都从空白字幕开始，绝不残留上一次翻译的内容。
+        resetSubtitles()
 
         // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
