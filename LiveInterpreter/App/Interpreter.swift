@@ -327,14 +327,12 @@ final class Interpreter: ObservableObject {
             return
         }
 
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 粤语语音识别可能输出繁体 / 简繁混排，实时字幕统一显示简体中文。
-        if sourceLanguage == .cantonese, direction == .foreignToChinese {
-            text = CantoneseFallbackTranslator.simplified(text)
-        }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
-        liveSource = text
+        // 粤语识别结果可能输出繁体 / 简繁混排，实时字幕统一显示简体中文；
+        // 送入翻译的仍是识别原文本（保留繁体/粤语用字，避免粤语→普通话词表失配）。
+        liveSource = subtitleSourceText(text)
         if isFinal {
             enqueueFinal(text)
         } else {
@@ -540,6 +538,12 @@ final class Interpreter: ObservableObject {
         return min(max(base / speed, 0.35), 30)
     }
 
+    /// 字幕里显示的原文：粤语识别（外语 → 中文）时统一转成简体中文。
+    private func subtitleSourceText(_ text: String) -> String {
+        guard sourceLanguage == .cantonese, direction == .foreignToChinese else { return text }
+        return CantoneseFallbackTranslator.simplified(text)
+    }
+
     private static func isCJK(_ scalar: UnicodeScalar) -> Bool {
         let value = scalar.value
         return (0x4E00...0x9FFF).contains(value)
@@ -590,7 +594,7 @@ final class Interpreter: ObservableObject {
             )
             lines.append(
                 Line(
-                    source: sentence.text,
+                    source: subtitleSourceText(sentence.text),
                     translation: subtitleTranslation,
                     sourceDuration: revealDuration,
                     translationDuration: revealDuration

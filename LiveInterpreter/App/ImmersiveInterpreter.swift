@@ -20,6 +20,8 @@ final class ImmersiveInterpreter: ObservableObject {
     @Published private(set) var status: Status = .idle
     /// 实时（未定稿）原文，浮窗里跟手显示。
     @Published private(set) var liveSource = ""
+    /// 未转简的实时原文，供临时翻译使用（保持粤语识别原文，避免词表失配）。
+    private var liveRawSource = ""
     @Published var errorMessage: String?
 
     /// 画中画浮窗（渲染原文 + 译文）。
@@ -98,6 +100,7 @@ final class ImmersiveInterpreter: ObservableObject {
         activeSourceLanguage = sourceLanguage
         activeDirection = direction
         liveSource = ""
+        liveRawSource = ""
         currentTranslation = ""
         didLogFirstVolatile = false
         cancelProvisionalTranslation()
@@ -272,32 +275,32 @@ final class ImmersiveInterpreter: ObservableObject {
         case .preparing, .listening: break
         case .idle, .failed: return
         }
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 粤语识别结果可能是繁体 / 简繁混排，浮窗字幕统一显示简体中文。
-        if activeSourceLanguage == .cantonese, activeDirection == .foreignToChinese {
-            text = CantoneseFallbackTranslator.simplified(text)
-        }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
-        liveSource = text
+        // 粤语识别结果可能是繁体 / 简繁混排，浮窗字幕统一显示简体中文；
+        // 送入翻译的仍是识别原文本（保留繁体/粤语用字，避免词表失配）。
+        let displayText = displaySourceText(text)
+        liveRawSource = text
+        liveSource = displayText
         if isFinal {
             // 定稿：临时译文作废（世代自增丢弃在途结果），由定稿翻译队列负责最终译文。
             provisionalGeneration += 1
             provisionalDirty = false
             lastProvisionalSource = ""
-            pip.log("转写定稿（\(text.count)字）：\(Self.preview(text))")
+            pip.log("转写定稿（\(text.count)字）：\(Self.preview(displayText))")
             if pip.isActive {
-                pip.updateLiveSource(text)
+                pip.updateLiveSource(displayText)
             }
             enqueueFinal(text)
         } else {
             if !didLogFirstVolatile {
                 didLogFirstVolatile = true
-                pip.log("收到实时原文：\(Self.preview(text))")
+                pip.log("收到实时原文：\(Self.preview(displayText))")
             }
             // 未定稿：原文立即进原文区，并异步翻译出临时译文进译文区，不等整句定稿。
             if pip.isActive {
-                pip.updateLiveSource(text)
+                pip.updateLiveSource(displayText)
                 scheduleProvisionalTranslation()
             }
         }
@@ -355,7 +358,7 @@ final class ImmersiveInterpreter: ObservableObject {
                 guard let self, !Task.isCancelled else { return }
                 guard self.provisionalGeneration == generation, self.provisionalDirty else { break }
                 self.provisionalDirty = false
-                let source = self.liveSource
+                let source = self.liveRawSource
                 guard self.status == .listening,
                       !source.isEmpty,
                       source != self.lastProvisionalSource,
@@ -370,7 +373,7 @@ final class ImmersiveInterpreter: ObservableObject {
                           self.status == .listening
                     else { continue }
                     // 仅当实时原文仍是这段文本时才更新，避免过期的临时译文盖住新句子。
-                    if self.liveSource == source {
+                    if self.liveRawSource == source {
                         self.pip.updateLiveTranslation(translation)
                     }
                 } catch {
@@ -389,6 +392,12 @@ final class ImmersiveInterpreter: ObservableObject {
         provisionalTask = nil
     }
 
+    /// 浮窗原文显示：粤语识别（外语 → 中文）时统一转成简体中文。
+    private func displaySourceText(_ text: String) -> String {
+        guard activeSourceLanguage == .cantonese, activeDirection == .foreignToChinese else { return text }
+        return CantoneseFallbackTranslator.simplified(text)
+    }
+
     private func translateAndShow(_ sentence: String) async {
         guard status == .listening, let translator else { return }
         do {
@@ -403,7 +412,7 @@ final class ImmersiveInterpreter: ObservableObject {
             }
             currentTranslation = subtitleTranslation
             // 逐句追加：旧句自动向上滚动，最新一句在底部。
-            pip.appendSentence(source: sentence, translation: subtitleTranslation)
+            pip.appendSentence(source: displaySourceText(sentence), translation: subtitleTranslation)
             pip.log("翻译完成：\(Self.preview(subtitleTranslation))")
         } catch {
             pip.log("翻译失败：\(error.localizedDescription)")
@@ -443,6 +452,7 @@ final class ImmersiveInterpreter: ObservableObject {
         keepAlive.stop()
 
         liveSource = ""
+        liveRawSource = ""
         currentTranslation = ""
         pip.stop()
         await liveActivity.end()
