@@ -8,6 +8,8 @@ struct InterpreterView: View {
     @ObservedObject var immersive: ImmersiveInterpreter
     let onBack: () -> Void
     @State private var showVoicePicker = false
+    @State private var failureMessage = ""
+    @State private var showFailureAlert = false
 
     var body: some View {
         ZStack {
@@ -37,6 +39,18 @@ struct InterpreterView: View {
                 englishAccent: $interpreter.englishAccent,
                 previewEnabled: !interpreter.isBusy
             )
+        }
+        .onChange(of: interpreter.status) { _, newStatus in
+            guard case .failed(let message) = newStatus else { return }
+            // 同传启动失败或采集中断时，除页面横幅外再弹窗 + 震动明确提醒。
+            failureMessage = message
+            showFailureAlert = true
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+        .alert("同传失败", isPresented: $showFailureAlert) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(failureMessage)
         }
     }
 
