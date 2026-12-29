@@ -83,6 +83,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var isStoppingByHost = false
     /// 启动画中画前 window 上已有的直接子视图，用于识别系统随后插入的占位层。
     private var preStartWindowSubviews: Set<ObjectIdentifier> = []
+    /// 占位层清理轮询的代号：启动成功 / 停止时自增，让旧的轮询自动退出。
+    private var placeholderCleanupGeneration = 0
+    /// stop 后等待 didStop 的兜底任务：系统未回调时强制收尾。
+    private var stopFallbackWorkItem: DispatchWorkItem?
 
     private var displayLayer: AVSampleBufferDisplayLayer {
         sourceView.sampleBufferDisplayLayer
@@ -169,18 +173,50 @@ final class SubtitlePipController: NSObject, ObservableObject {
     }
 
     /// 停止画中画浮窗。
+    /// 关键：调用 stopPictureInPicture() 后必须保留控制器引用直到 didStop 回调，
+    /// 否则系统收拢浮窗的动画会丢失宿主而拖慢（表现为点了结束后浮窗迟迟不消失）。
     func stop() {
         log("stop() 调用")
         // 宿主主动停止：通知系统关闭画中画，此时不再回调 onDidStop 弹提示。
         isStoppingByHost = true
+        stopFallbackWorkItem?.cancel()
+        stopFallbackWorkItem = nil
+        placeholderCleanupGeneration += 1
         pendingSizeRefresh?.cancel()
         pendingSizeRefresh = nil
         pendingLiveRefresh?.cancel()
         pendingLiveRefresh = nil
-        pipController?.stopPictureInPicture()
+        isActive = false
+        guard let controller = pipController else {
+            finishStop()
+            return
+        }
+        // 把源视图恢复回起始位置（透明）：系统关闭浮窗时会收拢回源视图位置，
+        // 源视图已被移出屏幕时收拢动画没有落点，会拖慢甚至卡住。
+        attachSourceView(preStartAlpha: 0)
+        controller.stopPictureInPicture()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isStoppingByHost, self.pipController === controller else { return }
+            self.log("didStop 超时未回调，强制完成画中画收尾")
+            self.finishStop()
+        }
+        stopFallbackWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    /// 统一收尾：释放控制器、移除源视图、清空字幕。可由 didStop 或兜底任务调用。
+    private func finishStop() {
+        stopFallbackWorkItem?.cancel()
+        stopFallbackWorkItem = nil
+        placeholderCleanupGeneration += 1
+        pendingSizeRefresh?.cancel()
+        pendingSizeRefresh = nil
+        pendingLiveRefresh?.cancel()
+        pendingLiveRefresh = nil
+        isStoppingByHost = false
+        isActive = false
         pipController = nil
         cleanupSourceView()
-        isActive = false
         displayLayer.flush()
         resetSubtitles()
     }
@@ -270,7 +306,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
     // MARK: - 私有
 
     private func refresh() {
-        guard pipController != nil else { return }
+        guard pipController != nil, !isStoppingByHost else { return }
         frameIndex += 1
         let pts = CMTime(value: frameIndex, timescale: 30)
         guard let sampleBuffer = renderer.makeFrame(
@@ -352,7 +388,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private func startWatchdog() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             guard let self, let controller = self.pipController,
-                  !self.willStartNotified, !controller.isPictureInPictureActive else { return }
+                  !self.willStartNotified, !controller.isPictureInPictureActive,
+                  !self.isStoppingByHost else { return }
             let previousAlpha = self.sourceView.alpha
             if previousAlpha < 1 {
                 self.sourceView.alpha = 1
@@ -392,21 +429,38 @@ final class SubtitlePipController: NSObject, ObservableObject {
             subview.isHidden = true
         }
         log("已隐藏源视图并移出屏幕，去除系统画中画占位文案")
-        schedulePlaceholderCleanup(delays: [0.05, 0.3, 0.9])
+        // 启动已成功：停止高频清理，之后只做只针对占位文案的定向清理，避免误隐藏授权弹窗 / 共享面板。
+        placeholderCleanupGeneration += 1
+        hideSystemPlaceholder(aggressive: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.pipController != nil else { return }
+            self.hideSystemPlaceholder(aggressive: false)
+        }
     }
 
-    /// 过渡期间提前清理系统占位层（willStart 时系统已开始叠加占位文案，提前处理避免底部闪现）。
-    private func schedulePlaceholderCleanup(delays: [Double]) {
-        for delay in delays {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.pipController != nil else { return }
-                self.hideSystemPlaceholder()
-            }
+    /// 启动过渡期间高频清理系统占位快照：系统可能在 willStart 后的任意时刻重新叠加
+    /// 一张与画中画窗口重叠的占位快照，造成「起始位置两个框重叠闪一下」的残影。
+    private func beginPlaceholderCleanup() {
+        placeholderCleanupGeneration += 1
+        let generation = placeholderCleanupGeneration
+        hideSystemPlaceholder(aggressive: true)
+        stepPlaceholderCleanup(generation: generation, remainingSteps: 80)
+    }
+
+    private func stepPlaceholderCleanup(generation: Int, remainingSteps: Int) {
+        guard remainingSteps > 0, pipController != nil, !isActive,
+              generation == placeholderCleanupGeneration else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+            guard let self, self.pipController != nil, !self.isActive,
+                  generation == self.placeholderCleanupGeneration else { return }
+            self.hideSystemPlaceholder(aggressive: true)
+            self.stepPlaceholderCleanup(generation: generation, remainingSteps: remainingSteps - 1)
         }
     }
 
     /// 隐藏系统插入的「此视频正以画中画播放。」占位层。
-    private func hideSystemPlaceholder() {
+    /// aggressive=true 时额外隐藏 window 上新增的直接子视图（仅启动过渡期使用）。
+    private func hideSystemPlaceholder(aggressive: Bool = true) {
         guard let window = sourceView.superview ?? Self.keyWindow else { return }
         var hidden = 0
         // 源视图上若被系统叠了占位子视图，先隐藏它们。
@@ -414,18 +468,20 @@ final class SubtitlePipController: NSObject, ObservableObject {
             subview.isHidden = true
             hidden += 1
         }
-        // 启动后 window 上新出现的直接子视图（非我们的源视图）基本就是系统占位层。
-        for subview in window.subviews
-        where subview !== sourceView && !preStartWindowSubviews.contains(ObjectIdentifier(subview)) {
-            subview.isHidden = true
-            hidden += 1
+        if aggressive {
+            // 启动过渡期 window 上新出现的直接子视图（非我们的源视图）基本就是系统占位层。
+            for subview in window.subviews
+            where subview !== sourceView && !preStartWindowSubviews.contains(ObjectIdentifier(subview)) {
+                subview.isHidden = true
+                hidden += 1
+            }
         }
         // 文本匹配兜底：占位层若嵌在既有视图内部也能找到。
         for view in Self.placeholderViews(in: window) where view !== sourceView {
             view.isHidden = true
             hidden += 1
         }
-        if hidden > 0 {
+        if hidden > 0, aggressive {
             log("已隐藏系统画中画占位层（\(hidden) 处）")
         }
     }
@@ -537,9 +593,9 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         willStartNotified = true
         log("willStartPictureInPicture：系统已受理启动")
         // 注意：这里不要再设置 controlsStyle（只在创建控制器时设置一次），否则 iOS 26 会把关闭按钮一起隐藏。
-        // 占位文案在 willStart 阶段就会叠加在源视图上：立即清理并短轮询，
-        // 避免底部 16:9 起飞区域先闪出「此视频正以画中画播放」。
-        schedulePlaceholderCleanup(delays: [0, 0.08, 0.2, 0.4])
+        // 占位文案在 willStart 阶段就会叠加在源视图上：以 25ms 间隔持续清理到 didStart，
+        // 避免过渡期间残留快照与画中画窗口重叠形成双框残影。
+        beginPlaceholderCleanup()
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
@@ -563,12 +619,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         log("didStopPictureInPicture：画中画已停止")
         let wasStoppedByHost = isStoppingByHost
-        isStoppingByHost = false
-        isActive = false
-        pipController = nil
-        cleanupSourceView()
-        displayLayer.flush()
-        resetSubtitles()
+        finishStop()
         // 非宿主主动停止 = 用户手动关闭画中画或系统意外退出，通知宿主收尾并提示结束屏幕共享。
         if !wasStoppedByHost {
             onDidStop?()
@@ -582,9 +633,7 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
         log("failedToStartPictureInPicture：\(error.localizedDescription)")
         lastErrorMessage = error.localizedDescription
         onError?(error.localizedDescription)
-        isActive = false
-        pipController = nil
-        cleanupSourceView()
+        finishStop()
     }
 
     func pictureInPictureController(

@@ -455,6 +455,8 @@ final class ImmersiveInterpreter: ObservableObject {
     // MARK: - 清理
 
     private func cleanup(endLiveActivity: Bool = true) async {
+        // 先立刻关闭画中画浮窗，避免等待采集 / 语音引擎收尾时浮窗迟迟不消失。
+        pip.stop()
         flushPendingFinal()
         cancelProvisionalTranslation()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
@@ -481,7 +483,6 @@ final class ImmersiveInterpreter: ObservableObject {
         liveSource = ""
         liveRawSource = ""
         currentTranslation = ""
-        pip.stop()
         if endLiveActivity {
             await liveActivity.end()
         }
