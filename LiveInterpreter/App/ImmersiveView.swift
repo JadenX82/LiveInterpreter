@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 import Combine
 
-/// 「沉浸式翻译」页（音视频翻译）：功能介绍 → 「音视频翻译」模块（快捷开启）→ 引导浮层确认 → 外观设置 → 诊断。
-/// 点「快捷开启」先弹引导浮层，用户点「开始」后才拉起画中画并弹系统共享面板选音源。
+/// 「沉浸式翻译」页（音视频翻译）：功能介绍 → 「音视频翻译」模块（快捷开启）→ 外观设置 → 诊断。
+/// 点「快捷开启」直接拉起画中画并弹系统共享面板选音源。
 /// 只采集视频 / 播客 / 直播等正在播放的声音（不采集屏幕画面），转写 → 翻译 → 浮窗显示，
 /// 链路复用 ImmersiveInterpreter，本页只负责交互编排。
 struct ImmersiveView: View {
@@ -11,7 +11,6 @@ struct ImmersiveView: View {
     @ObservedObject var interpreter: Interpreter
     let onBack: () -> Void
 
-    @State private var showGuide = false
     @State private var showDiagnostics = false
 
     var body: some View {
@@ -30,9 +29,6 @@ struct ImmersiveView: View {
                     diagnosticsButton
                 }
                 .padding(16)
-            }
-            if showGuide {
-                guideOverlay
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -128,9 +124,7 @@ struct ImmersiveView: View {
                 runningControl
             } else {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showGuide = true
-                    }
+                    immersive.begin(sourceLanguage: interpreter.sourceLanguage, direction: interpreter.direction)
                 } label: {
                     Label("快捷开启", systemImage: "pip.enter")
                 }
@@ -197,88 +191,6 @@ struct ImmersiveView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 9)
             .background(Color.red, in: Capsule())
-        }
-    }
-
-    /// 当前方向的译文语言名（正向「中文」，反向为所选外语）。
-    private var targetDisplayName: String {
-        interpreter.sourceLanguage.targetDisplayName(direction: interpreter.direction)
-    }
-
-    // MARK: - 引导浮层（确认后才真正开始）
-
-    private var guideOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.55)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showGuide = false
-                    }
-                }
-
-            VStack(spacing: 18) {
-                ZStack {
-                    Circle()
-                        .fill(Palette.indigo.opacity(0.24))
-                        .frame(width: 64, height: 64)
-                    Image(systemName: "pip.enter")
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-
-                VStack(spacing: 6) {
-                    Text("开始音视频翻译")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
-                    Text("将在系统面板选择内容来源，只采集声音、不采集画面，实时翻译成\(targetDisplayName)并悬浮显示。")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.72))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Button {
-                    showGuide = false
-                    immersive.begin(sourceLanguage: interpreter.sourceLanguage, direction: interpreter.direction)
-                } label: {
-                    Label("开始", systemImage: "play.fill")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(
-                            LinearGradient(
-                                colors: [Palette.indigo, Palette.purple],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity)
-            .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(alignment: .topTrailing) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showGuide = false
-                    }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.6))
-                        .frame(width: 32, height: 32)
-                        .background(Color.white.opacity(0.12), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .padding(14)
-            }
-            .padding(28)
-            .transition(.opacity.combined(with: .scale(scale: 0.96)))
         }
     }
 

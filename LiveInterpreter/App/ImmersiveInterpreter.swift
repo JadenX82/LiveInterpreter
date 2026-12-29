@@ -23,6 +23,8 @@ final class ImmersiveInterpreter: ObservableObject {
     /// 未转简的实时原文，供临时翻译使用（保持粤语识别原文，避免词表失配）。
     private var liveRawSource = ""
     @Published var errorMessage: String?
+    /// 画中画被手动关闭 / 意外退出后提示用户结束屏幕共享的弹窗文案（nil 表示不显示）。
+    @Published var shareEndedNotice: String?
 
     /// 画中画浮窗（渲染原文 + 译文）。
     let pip = SubtitlePipController()
@@ -76,6 +78,22 @@ final class ImmersiveInterpreter: ObservableObject {
                 await self.stop()
             }
         }
+        // 画中画被用户手动关闭或系统意外退出：结束采集并弹窗提示结束屏幕共享。
+        pip.onDidStop = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.handlePictureInPictureClosed()
+            }
+        }
+    }
+
+    /// 画中画被手动关闭 / 意外退出：停止采集与翻译，弹窗提醒用户结束屏幕共享。
+    private func handlePictureInPictureClosed() async {
+        guard isBusy else { return }
+        pip.log("画中画被关闭，停止采集并提示结束屏幕共享")
+        await cleanup()
+        status = .idle
+        errorMessage = nil
+        shareEndedNotice = "画中画已关闭，本次翻译已结束。如果屏幕顶部仍显示屏幕共享提示，请前往控制中心结束屏幕共享。"
     }
 
     var isBusy: Bool {
@@ -96,6 +114,7 @@ final class ImmersiveInterpreter: ObservableObject {
         guard !isBusy else { return }
         status = .preparing
         errorMessage = nil
+        shareEndedNotice = nil
         activeLanguagePair = sourceLanguage.pairTitle(direction: direction)
         activeSourceLanguage = sourceLanguage
         activeDirection = direction

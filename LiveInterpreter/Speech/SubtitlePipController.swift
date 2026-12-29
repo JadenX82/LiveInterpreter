@@ -27,6 +27,9 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 画中画成功启动后的回调：宿主（ImmersiveInterpreter）据此再弹共享面板，
     /// 避免共享面板/授权弹窗在画中画启动途中弹出、把 App 切到 inactive 而打断启动。
     var onDidStart: (() -> Void)?
+    /// 画中画被用户手动关闭或意外退出时的回调（主动调用 stop() 不触发），
+    /// 宿主据此结束采集并提示用户结束屏幕共享。
+    var onDidStop: (() -> Void)?
 
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
     @Published var appearance: PipAppearance {
@@ -76,6 +79,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var isPaused = false
     /// 本次启动是否已收到 willStart 回调（看门狗据此判断系统是否真的受理了启动请求）。
     private var willStartNotified = false
+    /// 是否是宿主主动调用 stop() 触发的停止（避免把主动停止误当成用户关窗弹提示）。
+    private var isStoppingByHost = false
     /// 启动画中画前 window 上已有的直接子视图，用于识别系统随后插入的占位层。
     private var preStartWindowSubviews: Set<ObjectIdentifier> = []
 
@@ -104,6 +109,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
         lastErrorMessage = nil
         willStartNotified = false
+        isStoppingByHost = false
 
         // PiP 强制要求「已激活的 .playback 音频会话」，否则启动静默失败。
         let session = AVAudioSession.sharedInstance()
@@ -165,6 +171,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 停止画中画浮窗。
     func stop() {
         log("stop() 调用")
+        // 宿主主动停止：通知系统关闭画中画，此时不再回调 onDidStop 弹提示。
+        isStoppingByHost = true
         pendingSizeRefresh?.cancel()
         pendingSizeRefresh = nil
         pendingLiveRefresh?.cancel()
@@ -296,8 +304,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 关键改点：
     /// 1. 必须放在 window 顶层——之前用 `insertSubview(_, at: 0)` 会被 rootViewController 的
     ///    全屏视图完全盖住，系统判定「内容源不在屏幕上」，startPictureInPicture() 静默无响应；
-    /// 2. frame 取屏幕底部 16:9 区域（宽=屏宽、高=屏宽×9/16、贴底），
-    ///    系统画中画浮窗直接从底部这块区域起飞，不再在左下角先摆一个 132×74 小窗；
+    /// 2. frame 取屏幕顶部 16:9 区域（宽=屏宽、高=屏宽×9/16、贴顶），
+    ///    系统画中画从顶部弹出后落到屏幕底部停靠，不再从底部源视图区域升起；
     /// 3. alpha = preStartAlpha（start 传入 0 做实测：源视图完全透明上屏，看系统是否仍受理启动；
     ///    若系统不认，看门狗会自动恢复 alpha=1 重试）、isHidden = false、isUserInteractionEnabled = false。
     private func attachSourceView(preStartAlpha: CGFloat = 0) {
@@ -312,7 +320,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         let height = (width * 9 / 16).rounded()
         sourceView.frame = CGRect(
             x: window.bounds.minX,
-            y: window.bounds.maxY - height,
+            y: window.bounds.minY,
             width: width,
             height: height
         )
@@ -323,7 +331,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.layoutIfNeeded()
         window.layoutIfNeeded()
         preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
-        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，屏幕底部 16:9，window 顶层，alpha=\(sourceView.alpha)）")
+        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，屏幕顶部 16:9，window 顶层，alpha=\(sourceView.alpha)）")
     }
 
     /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。
@@ -554,11 +562,17 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         log("didStopPictureInPicture：画中画已停止")
+        let wasStoppedByHost = isStoppingByHost
+        isStoppingByHost = false
         isActive = false
         pipController = nil
         cleanupSourceView()
         displayLayer.flush()
         resetSubtitles()
+        // 非宿主主动停止 = 用户手动关闭画中画或系统意外退出，通知宿主收尾并提示结束屏幕共享。
+        if !wasStoppedByHost {
+            onDidStop?()
+        }
     }
 
     func pictureInPictureController(

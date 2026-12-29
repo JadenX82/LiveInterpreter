@@ -64,6 +64,19 @@ struct RootView: View {
         .sheet(isPresented: $showInteractionLog) {
             InteractionLogSheet()
         }
+        .alert(
+            "画中画已关闭",
+            isPresented: Binding(
+                get: { immersive.shareEndedNotice != nil },
+                set: { if !$0 { immersive.shareEndedNotice = nil } }
+            )
+        ) {
+            Button("知道了", role: .cancel) {
+                immersive.shareEndedNotice = nil
+            }
+        } message: {
+            Text(immersive.shareEndedNotice ?? "")
+        }
     }
 
     // MARK: - 首页
