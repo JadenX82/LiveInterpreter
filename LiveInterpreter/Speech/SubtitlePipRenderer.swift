@@ -554,9 +554,18 @@ final class SubtitlePipRenderer {
         }
 
         // ---- 逐行绘制（整行随滚动整体上移，行内文字不重排）----
+        // 文字区域从 topPadding 之下开始，裁剪区域同步下移：旧行越过文字区上沿后整行不再绘制，
+        // 既不残留在顶部留白里，也不做半截截断。
+        let textTop = paneRect.minY + topPadding
+        let textRect = CGRect(
+            x: paneRect.minX,
+            y: textTop,
+            width: paneRect.width,
+            height: max(1, paneRect.maxY - textTop)
+        )
         guard let context = UIGraphicsGetCurrentContext() else { return }
         context.saveGState()
-        context.clip(to: paneRect)
+        context.clip(to: textRect)
         let topLine = Int(floor(max(0, channel.offset) / pitch))
         let renderStart = max(0, min(revealedEnd + 1, topLine) - 1)
         let renderEnd = min(totalLines - 1, max(revealedEnd + 1, renderStart + visibleLines + 1))
@@ -575,8 +584,9 @@ final class SubtitlePipRenderer {
                 text = Self.joinTokens(Array(line.tokens.prefix(visible)))
             }
             guard !text.isEmpty else { continue }
-            let y = paneRect.minY + topPadding + CGFloat(index) * pitch - channel.offset
-            guard y + pitch >= paneRect.minY, y <= paneRect.maxY else { continue }
+            let y = textTop + CGFloat(index) * pitch - channel.offset
+            // 顶行一开始上移就整行消失，只画完整处在文字区内的行；新行从底部滑入。
+            guard y >= textTop - 0.5, y <= paneRect.maxY else { continue }
             styledLine(text, attrs: attrs).draw(at: CGPoint(x: paneRect.minX, y: y))
         }
         context.restoreGState()

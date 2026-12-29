@@ -361,9 +361,9 @@ final class SubtitlePipController: NSObject, ObservableObject {
                 height: size.height
             )
         } else {
-            // 关闭画中画时把锚点做成与浮窗停靠尺寸相近的透明矩形，放在右下角停靠区：
-            // 系统收拢动画几乎原地淡出，不会缩向角落里一个小点，也不会跳到屏幕顶部。
-            frame = Self.dockedAnchorFrame(in: window)
+            // 关闭画中画时把锚点做成与浮窗停靠位置完全重合的透明矩形：
+            // 系统收拢动画原地淡出，不再平移或缩小。
+            frame = dockedAnchorFrame(in: window)
         }
         sourceView.frame = frame
         if sourceView.superview !== window {
@@ -373,22 +373,47 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.layoutIfNeeded()
         window.layoutIfNeeded()
         preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
-        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，锚点=\(atTop ? "顶部" : "右下")，window 顶层，alpha=\(sourceView.alpha)）")
+        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，锚点=\(atTop ? "顶部" : "浮窗停靠位")，window 顶层，alpha=\(sourceView.alpha)）")
     }
 
-    /// 浮窗在右下角的停靠尺寸与位置（按屏幕比例估算，仅用作关闭动画锚点）。
-    private static func dockedAnchorFrame(in window: UIWindow) -> CGRect {
+    /// 浮窗停靠时的矩形：优先用 App 窗口树里检测到的画中画窗口真实 frame，
+    /// 找不到时按当前浮窗渲染尺寸在屏幕底部居中估算（仅用作关闭动画锚点）。
+    private func dockedAnchorFrame(in window: UIWindow) -> CGRect {
+        if let detected = detectedPipWindowFrame(in: window) {
+            return detected
+        }
         let bounds = window.bounds
-        let width = (bounds.width * 0.42).rounded()
-        let height = (width * 9 / 16).rounded()
-        let rightInset: CGFloat = 10
+        let pipSize = CGSize(
+            width: CGFloat(max(1, displaySize.width)),
+            height: CGFloat(max(1, displaySize.height))
+        )
+        let width = min(bounds.width - 16, max(120, pipSize.width))
+        let height = (width * pipSize.height / max(1, pipSize.width)).rounded()
         let bottomInset = window.safeAreaInsets.bottom + 12
         return CGRect(
-            x: bounds.maxX - width - rightInset,
+            x: bounds.midX - width / 2,
             y: bounds.maxY - height - bottomInset,
             width: width,
             height: height
         )
+    }
+
+    /// 在 App 已连接场景的窗口里找系统画中画浮窗（非主窗口、位于屏幕下半部、宽高比与浮窗渲染尺寸一致）。
+    private func detectedPipWindowFrame(in window: UIWindow) -> CGRect? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+        let aspect = CGFloat(max(1, displaySize.width)) / CGFloat(max(1, displaySize.height))
+        for candidate in windows {
+            guard candidate !== window, !candidate.isHidden, candidate.alpha > 0.01 else { continue }
+            let frame = window.convert(candidate.frame, from: nil)
+            guard frame.width > 100, frame.width <= window.bounds.width else { continue }
+            guard frame.height > 1, abs(frame.width / frame.height - aspect) < 0.2 else { continue }
+            guard frame.midY > window.bounds.midY else { continue }
+            log("检测到画中画窗口：\(type(of: candidate)) frame=\(frame) level=\(candidate.windowLevel.rawValue)")
+            return frame
+        }
+        return nil
     }
 
     /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。
@@ -557,12 +582,15 @@ final class SubtitlePipController: NSObject, ObservableObject {
         return false
     }
 
-    /// 诊断：记录启动后的 App 窗口数量（PiP 浮窗属于系统进程，不在 App 窗口树内，仅作日志留痕）。
+    /// 诊断：记录启动后的 App 窗口数量与各窗口类名 / 位置（用于确认画中画浮窗是否在 App 窗口树内）。
     private func logWindowSummary(reason: String) {
         let all = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
-        log("窗口摘要[\(reason)] App 窗口总数=\(all.count)")
+        let details = all.map { w in
+            "\(type(of: w)) frame=\(w.frame) level=\(w.windowLevel.rawValue) alpha=\(w.alpha) hidden=\(w.isHidden) key=\(w.isKeyWindow)"
+        }.joined(separator: " | ")
+        log("窗口摘要[\(reason)] App 窗口总数=\(all.count) \(details)")
     }
 
     private static var keyWindow: UIWindow? {
