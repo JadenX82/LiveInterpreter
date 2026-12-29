@@ -82,6 +82,11 @@ enum CantoneseFallbackTranslator {
         return output
     }
 
+    /// 繁转简：粤语识别结果输出繁体/简繁混排时，实时字幕直接显示简体中文。
+    static func simplified(_ text: String) -> String {
+        toSimplified(text)
+    }
+
     private static func toSimplified(_ text: String) -> String {
         toSimplifiedOptional(text) ?? text
     }

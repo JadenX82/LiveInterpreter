@@ -14,6 +14,10 @@ final class SystemAudioCapture: NSObject {
     var onStarted: (() -> Void)?
     /// 采集停止或失败；用户取消面板时为 nil。
     var onStopped: ((Error?) -> Void)?
+    /// 采集启动 / 重试日志（供上层写入画中画诊断日志）。
+    var onLog: ((String) -> Void)?
+    /// 每次尝试启动采集前调用（参数为第几次尝试，从 0 开始）；上层可在此调整音频会话配置。
+    var prepareAttempt: ((Int) -> Void)?
 
     private var stream: SCStream?
     private var pickerObserver: PickerObserver?
@@ -91,36 +95,89 @@ final class SystemAudioCapture: NSObject {
             didReceiveAudio = false
         }
         let generation = startGeneration
+        // 刚确认共享 / 画中画刚启动时，系统偶尔会瞬时拒绝启动（流启动失败、音频流启动失败等），
+        // 对这类可重试错误原地重试；每次重试前通知上层切换音频会话模式（画中画 .moviePlayback
+        // 与系统音频采集不一定兼容，换 default / spokenAudio 再试）。
+        let maxAttempts = isRecovery ? 1 : 3
+        for attempt in 0..<maxAttempts {
+            guard generation == startGeneration else { return }
+            if attempt > 0 {
+                let delay = attempt == 1 ? 350 : 800
+                log("采集启动重试（第 \(attempt + 1) 次，等待 \(delay)ms）")
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard generation == startGeneration else { return }
+            }
+            prepareAttempt?(attempt)
 
+            let newStream = SCStream(filter: filter, configuration: makeConfiguration(), delegate: self)
+            do {
+                try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
+                if attempt == 0 {
+                    onCaptureStarting?()
+                }
+                try await startCapture(newStream)
+
+                // 启动过程中用户已经点了结束 / 重新选择：这条流已经过期，立刻收掉，避免“幽灵采集”。
+                guard generation == startGeneration else {
+                    await stopStream(newStream)
+                    return
+                }
+                self.stream = newStream
+                if !isRecovery {
+                    onStarted?()
+                }
+                return
+            } catch {
+                guard generation == startGeneration else { return }
+                log("采集启动失败（第 \(attempt + 1) 次）：\(describe(error))")
+                if attempt + 1 < maxAttempts, isRetryableStartError(error) {
+                    continue
+                }
+                if shouldRecover(from: error) {
+                    handleRecoverableFailure(error)
+                } else {
+                    onStopped?(error)
+                }
+                return
+            }
+        }
+    }
+
+    private func makeConfiguration() -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = true
         // 关键：排除本 App 的声音，否则自己播的译文 TTS 会被再次采回来形成回环。
         configuration.excludesCurrentProcessAudio = true
         configuration.sampleRate = 48_000
         configuration.channelCount = 1
+        return configuration
+    }
 
-        let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
-        do {
-            try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
-            onCaptureStarting?()
-            try await startCapture(newStream)
+    private func log(_ message: String) {
+        onLog?(message)
+    }
 
-            // 启动过程中用户已经点了结束 / 重新选择：这条流已经过期，立刻收掉，避免“幽灵采集”。
-            guard generation == startGeneration else {
-                await stopStream(newStream)
-                return
-            }
-            self.stream = newStream
-            if !isRecovery {
-                onStarted?()
-            }
-        } catch {
-            guard generation == startGeneration else { return }
-            if shouldRecover(from: error) {
-                handleRecoverableFailure(error)
-            } else {
-                onStopped?(error)
-            }
+    private func describe(_ error: any Error) -> String {
+        let nsError = error as NSError
+        return "\(error.localizedDescription) [\(nsError.domain) \(nsError.code)]"
+    }
+
+    /// 采集启动阶段的瞬时错误（流 / 音频流启动失败、系统内部错误、状态竞争）允许原地重试；
+    /// 权限不足、参数无效、用户主动停止等直接按失败处理。
+    private func isRetryableStartError(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == SCStreamError.errorDomain,
+              let code = SCStreamError.Code(rawValue: nsError.code)
+        else { return true }
+        switch code {
+        case .failedToStart,
+             .failedToStartAudioCapture,
+             .internalError,
+             .attemptToStartStreamState,
+             .systemStoppedStream:
+            return true
+        default:
+            return false
         }
     }
 

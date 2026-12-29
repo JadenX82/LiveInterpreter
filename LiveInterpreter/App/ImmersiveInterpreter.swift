@@ -28,11 +28,14 @@ final class ImmersiveInterpreter: ObservableObject {
     private let liveActivity = LiveActivityController()
     /// 本次会话的语言方向，供采集开始后在灵动岛显示。
     private var activeLanguagePair = ""
+    /// 本次会话的源语言与方向（粤语识别结果需转简体显示）。
+    private var activeSourceLanguage: SourceLanguage = .english
+    private var activeDirection: TranslationDirection = .foreignToChinese
 
     private let capture = SystemAudioCapture()
     /// 后台静音保活：只混音、不压低正在播放的原声；避免切到其他 App 后本 App 被挂起导致转写中断。
     /// 会话模式与画中画保持一致（moviePlayback），不切换 spokenAudio，避免让其他播放中的音频被暂停。
-    private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers], sessionMode: .moviePlayback)
+    private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers], sessionMode: .default)
     private var engine: TranscriptionEngine?
     private var translator: TranslationEngine?
     /// 实时原文预览翻译专用引擎：与定稿翻译分开，避免临时请求堵塞定稿队列、也避免同一会话并发调用。
@@ -92,6 +95,8 @@ final class ImmersiveInterpreter: ObservableObject {
         status = .preparing
         errorMessage = nil
         activeLanguagePair = sourceLanguage.pairTitle(direction: direction)
+        activeSourceLanguage = sourceLanguage
+        activeDirection = direction
         liveSource = ""
         currentTranslation = ""
         didLogFirstVolatile = false
@@ -194,6 +199,28 @@ final class ImmersiveInterpreter: ObservableObject {
                     await self?.captureDidStop(error)
                 }
             }
+            capture.onLog = { [weak self] message in
+                Task { @MainActor in
+                    self?.pip.log("采集：\(message)")
+                }
+            }
+            capture.prepareAttempt = { [weak self] attempt in
+                // 画中画启动时音频会话是 .playback + .moviePlayback；开始采集前按尝试顺序切换模式，
+                // 兼容系统音频采集与画中画共存（default → spokenAudio → moviePlayback）。
+                let session = AVAudioSession.sharedInstance()
+                let modes: [AVAudioSession.Mode] = [.default, .spokenAudio, .moviePlayback]
+                let names = ["default", "spokenAudio", "moviePlayback"]
+                let index = min(max(attempt, 0), modes.count - 1)
+                do {
+                    try session.setCategory(.playback, mode: modes[index], options: [.mixWithOthers])
+                    try session.setActive(true)
+                    let message = "音频会话：.playback + .\(names[index]) + .mixWithOthers"
+                    Task { @MainActor in self?.pip.log(message) }
+                } catch {
+                    let message = "音频会话配置失败：\(error.localizedDescription)"
+                    Task { @MainActor in self?.pip.log(message) }
+                }
+            }
 
             capture.presentPicker()
         } catch {
@@ -226,6 +253,9 @@ final class ImmersiveInterpreter: ObservableObject {
 
     private func captureDidStop(_ error: Error?) async {
         guard status == .preparing || status == .listening else { return }
+        if let error {
+            pip.log("采集停止（错误）：\(error.localizedDescription)")
+        }
         await cleanup()
         if let error {
             errorMessage = error.localizedDescription
@@ -242,7 +272,11 @@ final class ImmersiveInterpreter: ObservableObject {
         case .preparing, .listening: break
         case .idle, .failed: return
         }
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 粤语识别结果可能是繁体 / 简繁混排，浮窗字幕统一显示简体中文。
+        if activeSourceLanguage == .cantonese, activeDirection == .foreignToChinese {
+            text = CantoneseFallbackTranslator.simplified(text)
+        }
         guard !text.isEmpty else { return }
 
         liveSource = text
@@ -360,10 +394,17 @@ final class ImmersiveInterpreter: ObservableObject {
         do {
             let translation = try await translator.translate(sentence)
             guard !translation.isEmpty, status == .listening else { return }
-            currentTranslation = translation
+            // 粤语播报（中文 → 粤语）：浮窗字幕直接显示简体中文，粤语转换文本只用于播报。
+            let subtitleTranslation: String
+            if activeDirection == .chineseToForeign, activeSourceLanguage == .cantonese {
+                subtitleTranslation = CantoneseFallbackTranslator.simplified(sentence)
+            } else {
+                subtitleTranslation = translation
+            }
+            currentTranslation = subtitleTranslation
             // 逐句追加：旧句自动向上滚动，最新一句在底部。
-            pip.appendSentence(source: sentence, translation: translation)
-            pip.log("翻译完成：\(Self.preview(translation))")
+            pip.appendSentence(source: sentence, translation: subtitleTranslation)
+            pip.log("翻译完成：\(Self.preview(subtitleTranslation))")
         } catch {
             pip.log("翻译失败：\(error.localizedDescription)")
             errorMessage = "翻译失败：\(error.localizedDescription)"
@@ -385,6 +426,8 @@ final class ImmersiveInterpreter: ObservableObject {
         capture.onCaptureStarting = nil
         capture.onStarted = nil
         capture.onStopped = nil
+        capture.onLog = nil
+        capture.prepareAttempt = nil
         await capture.stop()
         capture.flushPendingAudio()
 

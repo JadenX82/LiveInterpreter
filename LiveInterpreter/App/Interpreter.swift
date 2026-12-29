@@ -327,7 +327,11 @@ final class Interpreter: ObservableObject {
             return
         }
 
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 粤语语音识别可能输出繁体 / 简繁混排，实时字幕统一显示简体中文。
+        if sourceLanguage == .cantonese, direction == .foreignToChinese {
+            text = CantoneseFallbackTranslator.simplified(text)
+        }
         guard !text.isEmpty else { return }
 
         liveSource = text
@@ -560,6 +564,15 @@ final class Interpreter: ObservableObject {
                 return
             }
 
+            // 粤语播报（中文 → 粤语）：字幕直接显示简体中文（普通话原文），
+            // 粤语转换文本只用于语音播报，避免字幕出现粤语口语/繁体字。
+            let subtitleTranslation: String
+            if targetSpeechLanguage == .foreign(.cantonese) {
+                subtitleTranslation = CantoneseFallbackTranslator.simplified(sentence.text)
+            } else {
+                subtitleTranslation = translation
+            }
+
             let translatedAt = Date()
             let sourceSpeech: SpeechLanguage
             switch targetSpeechLanguage {
@@ -578,7 +591,7 @@ final class Interpreter: ObservableObject {
             lines.append(
                 Line(
                     source: sentence.text,
-                    translation: translation,
+                    translation: subtitleTranslation,
                     sourceDuration: revealDuration,
                     translationDuration: revealDuration
                 )
