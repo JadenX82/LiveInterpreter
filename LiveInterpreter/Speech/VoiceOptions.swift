@@ -58,11 +58,11 @@ enum SpeechRatePreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 正常语速基准（X1.0）：神经女声按模型原生 1.0 倍合成时实测约 5 字/秒，偏快；
-    /// 这里以 0.86 作为 X1.0 的基准（约 4.2～4.4 字/秒，接近正常说话语速），
+    /// 正常语速基准（X1.0）：神经女声按模型原生 1.0 倍合成时实测约 5 字/秒，略偏快；
+    /// 这里以 0.94 作为 X1.0 的基准（实测约 4.6～4.7 字/秒，比 0.86 时更利落），
     /// X0.8 / X1.25 / X1.5 都基于它等比缩放。与原文说话语速无关。
     /// 系统 TTS 的默认语速本身正常，不乘这个基准。
-    static let naturalNeuralSpeed: Float = 0.86
+    static let naturalNeuralSpeed: Float = 0.94
 
     static func resolveSaved(_ raw: String?) -> SpeechRatePreset {
         guard let raw else { return .normal }

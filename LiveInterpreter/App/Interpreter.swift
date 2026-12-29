@@ -523,7 +523,7 @@ final class Interpreter: ObservableObject {
             let latinWords = trimmed.split(whereSeparator: { $0.isWhitespace }).filter { word in
                 word.unicodeScalars.contains { isLatinLetter($0) }
             }.count
-            base = Double(cjkCount) / 4.3 + Double(latinWords) / 2.6
+            base = Double(cjkCount) / 4.6 + Double(latinWords) / 2.6
         case .foreign(let foreign):
             switch foreign {
             case .english:
