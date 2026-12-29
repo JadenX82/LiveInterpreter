@@ -58,15 +58,14 @@ enum SpeechRatePreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 神经女声各档实际合成倍率（实测目标语速：X0.8≈4.2～4.4、X1.0≈5.4、X1.25≈6.1、X1.5≈8.3 字/秒）。
-    /// 模型原生 speed 1.0 实测约 6 字/秒，按目标语速逐档折算，X1.25 档仅比 X1.0 略快。
-    /// 与原文说话语速无关；系统 TTS 使用默认语速自身倍率，不乘这里。
+    /// 神经女声各档实际合成倍率（在实机试听反馈基础上整体再上调约 8%，各档保持等比加快）。
+    /// 模型原生 speed 1.0 实测约 6 字/秒；与原文说话语速无关，系统 TTS 不乘这里。
     var neuralSpeed: Float {
         switch self {
-        case .slow: return 0.69
-        case .normal: return 0.88
-        case .extraFast: return 0.99
-        case .veryFast: return 1.36
+        case .slow: return 0.75
+        case .normal: return 0.95
+        case .extraFast: return 1.07
+        case .veryFast: return 1.47
         }
     }
 
