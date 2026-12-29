@@ -49,10 +49,14 @@ final class SubtitlePipController: NSObject, ObservableObject {
 
     /// 已翻译完成的句子（旧 → 新），上下两个窗格各自向上滚动显示。
     private var history: [PipSubtitleLine] = []
+    /// 历史句的单调 id：保证同一条字幕在滚动淘汰 / 替换时标识稳定。
+    private var nextLineID = 1
     /// 正在识别（未定稿）的原文，显示在原文区最底部。
     private var liveSource = ""
     /// 实时原文对应的临时译文（未定稿），显示在译文区最底部，先出译文降低体感延迟。
     private var liveTranslation = ""
+    /// 临时译文对应的原文快照：用于判断它是否已经过期（原文已切到新的一句时清掉，避免与定稿译文重复）。
+    private var liveTranslationSource = ""
     /// 滚动动画是否已排下一帧，避免重复调度。
     private var animationFrameScheduled = false
     /// 系统给出的浮窗显示尺寸（didTransitionToRenderSize）。实际渲染按 renderScale 超采样，
@@ -196,8 +200,10 @@ final class SubtitlePipController: NSObject, ObservableObject {
     }
 
     /// 更新实时原文的临时译文（未定稿），显示在译文区最底部；定稿后由 appendSentence 落定。
-    func updateLiveTranslation(_ translation: String) {
+    /// `source` 为该译文对应的原文快照，用于后续判断译文是否已过期。
+    func updateLiveTranslation(_ translation: String, forSource source: String) {
         liveTranslation = translation
+        liveTranslationSource = source
         guard isActive else { return }
         pendingLiveRefresh?.cancel()
         pendingLiveRefresh = nil
@@ -212,21 +218,23 @@ final class SubtitlePipController: NSObject, ObservableObject {
         guard !source.isEmpty || !translation.isEmpty else { return }
 
         if let last = history.last, last.source == source {
-            history[history.count - 1] = PipSubtitleLine(source: source, translation: translation)
+            history[history.count - 1] = PipSubtitleLine(id: last.id, source: source, translation: translation)
         } else {
-            history.append(PipSubtitleLine(source: source, translation: translation))
+            history.append(PipSubtitleLine(id: nextLineID, source: source, translation: translation))
+            nextLineID += 1
         }
         if history.count > Self.maxHistoryLines {
             history.removeFirst(history.count - Self.maxHistoryLines)
         }
-        // 新一句已定稿：只有临时行仍属于这句话时才清掉；若下句的实时原文已经到达则保留。
-        if liveSource.isEmpty
-            || source.contains(liveSource)
-            || liveSource.contains(source)
-            || source.hasPrefix(liveSource)
-            || liveSource.hasPrefix(source) {
+        // 新一句已定稿：清掉已并入定稿的实时原文 / 临时译文；
+        // 若原文已切到下一句、临时译文仍停留在这一句，也要清掉临时译文，避免与定稿译文重复显示。
+        if liveSource.isEmpty || Self.textsOverlap(source, liveSource) {
             liveSource = ""
             liveTranslation = ""
+            liveTranslationSource = ""
+        } else if !liveTranslationSource.isEmpty, Self.textsOverlap(source, liveTranslationSource) {
+            liveTranslation = ""
+            liveTranslationSource = ""
         }
         pendingLiveRefresh?.cancel()
         pendingLiveRefresh = nil
@@ -236,11 +244,19 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 清空字幕历史（重新开启 / 停止时调用）。
     func resetSubtitles() {
         history.removeAll()
+        nextLineID = 1
         liveSource = ""
         liveTranslation = ""
+        liveTranslationSource = ""
         pendingLiveRefresh?.cancel()
         pendingLiveRefresh = nil
         renderer.resetScroll()
+    }
+
+    /// 两段文本是否属于同一句（相等或互为前缀 / 包含，覆盖实时文本增长与定稿标点微调）。
+    private static func textsOverlap(_ lhs: String, _ rhs: String) -> Bool {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return false }
+        return lhs.contains(rhs) || rhs.contains(lhs) || lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)
     }
 
     // MARK: - 私有

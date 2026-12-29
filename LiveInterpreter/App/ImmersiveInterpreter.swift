@@ -374,7 +374,7 @@ final class ImmersiveInterpreter: ObservableObject {
                     else { continue }
                     // 仅当实时原文仍是这段文本时才更新，避免过期的临时译文盖住新句子。
                     if self.liveRawSource == source {
-                        self.pip.updateLiveTranslation(translation)
+                        self.pip.updateLiveTranslation(translation, forSource: self.displaySourceText(source))
                     }
                 } catch {
                     // 临时翻译失败不提示用户，等定稿翻译兜底。

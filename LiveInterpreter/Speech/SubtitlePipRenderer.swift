@@ -35,12 +35,12 @@ enum PipFontSize: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.62 倍显示。
+    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.68 倍显示。
     var translationScale: CGFloat {
         switch self {
-        case .small: return 0.079
-        case .medium: return 0.095
-        case .large: return 0.114
+        case .small: return 0.094
+        case .medium: return 0.113
+        case .large: return 0.136
         }
     }
 }
@@ -52,8 +52,9 @@ struct PipAppearance: Equatable {
     var fontSize: PipFontSize = .medium
 }
 
-/// 浮窗里的一句字幕（原文 + 译文）。
+/// 浮窗里的一句字幕（原文 + 译文）。`id` 单调递增、创建后不变，用于识别同一句在实时行与定稿行之间的衔接。
 struct PipSubtitleLine: Equatable {
+    let id: Int
     var source: String
     var translation: String
 }
@@ -76,6 +77,9 @@ final class SubtitlePipRenderer {
 
     /// 窗格里的一条文本（一句字幕）。
     private struct PaneEntry {
+        /// 稳定标识：历史句用「行 id + 句序号」，实时行用「live + 句序号」，
+        /// 用于区分「真的来了新句」与「同一句的实时文本被改写」。
+        let key: String
         let text: String
         let isLive: Bool
         /// 是否为一段的起始句：绘制时在它前面多留一点空隙，形成分段效果。
@@ -93,8 +97,9 @@ final class SubtitlePipRenderer {
         var isAnimating = false
         /// 上一帧内容总高度，用于检测新内容导致的增长量并平滑上滚。
         var lastContentHeight: CGFloat = 0
-        /// 上一帧最新一条的文本 / 是否为实时行 / 条目数：用于判断「新句进入」并触发滑入动画。
+        /// 上一帧最新一条的文本 / 标识 / 是否为实时行 / 条目数：用于判断「新句进入」并触发滑入动画。
         var lastNewestText: String = ""
+        var lastNewestKey: String = ""
         var lastNewestWasLive = false
         var lastEntryCount = 0
         /// 字号平滑过渡状态：目标字号变化时缓动过去，避免整窗字号瞬间跳变。
@@ -116,6 +121,8 @@ final class SubtitlePipRenderer {
 
     /// 逐词漏出的节拍：每个词（中文每字）间隔。
     private static let revealUnitInterval: CFTimeInterval = 0.10
+    /// 段落间距相对字号的额外增量比例。
+    private static let paragraphExtraRatio: CGFloat = 0.22
 
     private var sourceScroll = ScrollChannel()
     private var translationScroll = ScrollChannel()
@@ -206,8 +213,8 @@ final class SubtitlePipRenderer {
                 height: size.height - insetY * 2
             )
 
-            let sourceEntries = makeEntries(history: lines.map(\.source), live: liveSource)
-            let translationEntries = makeEntries(history: lines.map(\.translation), live: liveTranslation)
+            let sourceEntries = makeEntries(history: lines, live: liveSource)
+            let translationEntries = makeEntries(history: lines, live: liveTranslation)
 
             // 空态：还没听到音频内容时的引导文案。
             guard !sourceEntries.isEmpty || !translationEntries.isEmpty else {
@@ -223,7 +230,7 @@ final class SubtitlePipRenderer {
             isAnimating = false
 
             let baseTranslation = max(14, size.height * appearance.fontSize.translationScale)
-            let baseSource = max(12, baseTranslation * 0.62)
+            let baseSource = max(12, baseTranslation * 0.68)
 
             var sourceChannel = sourceScroll
             var translationChannel = translationScroll
@@ -325,21 +332,31 @@ final class SubtitlePipRenderer {
 
         let count = entries.count
 
-        // 目标基准字号：只按「最新一条定稿字幕」自适应缩小（单独放不下窗格时逐级缩小直到完整显示）。
-        // 实时行不参与，避免逐字增长时整窗字号每帧跟着缩放；历史句再按距离逐级缩小。
+        // 目标基准字号：按「已定稿字幕占用的总高度」自适应缩小（三行放不下时逐级缩）；
+        // 实时行不参与判定，避免逐字增长时整窗字号每帧跟着缩放。
         var targetFontSize = baseFontSize
-        if let fitIndex = entries.lastIndex(where: { !$0.isLive }) {
-            for _ in 0..<6 {
-                let distance = count - 1 - fitIndex
-                let probeSize = fontSizeForDistance(distance, newestFontSize: targetFontSize)
-                let probeHeight = measureHeight(
-                    entries[fitIndex].text,
-                    fontSize: probeSize,
-                    weight: weight,
-                    width: paneRect.width
-                )
-                if probeHeight <= paneRect.height { break }
-                targetFontSize *= 0.90
+        let fitCount = entries.lastIndex(where: { !$0.isLive }).map { $0 + 1 } ?? 0
+        if fitCount > 0 {
+            for _ in 0..<8 {
+                var total: CGFloat = 0
+                for index in 0..<fitCount {
+                    let distance = count - 1 - index
+                    let probeSize = fontSizeForDistance(distance, newestFontSize: targetFontSize)
+                    total += measureHeight(
+                        entries[index].text,
+                        fontSize: probeSize,
+                        weight: weight,
+                        width: paneRect.width
+                    )
+                    if index > 0 {
+                        total += max(2, targetFontSize * spacingRatio)
+                        if entries[index].startsParagraph {
+                            total += max(4, targetFontSize * Self.paragraphExtraRatio)
+                        }
+                    }
+                }
+                if total <= paneRect.height { break }
+                targetFontSize *= 0.95
             }
         }
 
@@ -383,7 +400,7 @@ final class SubtitlePipRenderer {
         }
         let spacing = max(2, newestFontSize * spacingRatio)
         // 段落间距：不同段落（定稿段 / 实时段）之间多留一点空隙，段落内的句子保持紧凑。
-        let paragraphExtra = max(4, newestFontSize * 0.34)
+        let paragraphExtra = max(4, newestFontSize * Self.paragraphExtraRatio)
         let gaps: [CGFloat] = (0..<count).map { index in
             guard index > 0 else { return 0 }
             return spacing + (entries[index].startsParagraph ? paragraphExtra : 0)
@@ -394,6 +411,7 @@ final class SubtitlePipRenderer {
         // - 只在「新句开始」时播一次滑入（末尾从定稿切换为新的实时行，或直接上来新定稿句）；
         // - 实时行逐字增长/修订时直接贴底跟随，不重复启动动画，避免画面一跳一跳。
         let newestText = entries.last?.text ?? ""
+        let newestKey = entries.last?.key ?? ""
         let newestIsLive = entries.last?.isLive ?? false
         if !hasRendered {
             channel.offset = 0
@@ -401,21 +419,12 @@ final class SubtitlePipRenderer {
             channel.animationTo = 0
             channel.isAnimating = false
         } else {
-            let newLineStarted: Bool
-            if newestIsLive {
-                if !channel.lastNewestWasLive {
-                    newLineStarted = true
-                } else {
-                    // 实时文本内开始新的一句：上一条实时句已经以句末标点收尾，且最新句已变化。
-                    // 同一句逐字增长、实时译文反复改写时都不触发，避免画面跳动。
-                    let previousEnded = channel.lastNewestText.last.map { lastCharacter in
-                        Self.sentenceFinals.contains(lastCharacter) || lastCharacter == "."
-                    } ?? false
-                    newLineStarted = previousEnded && newestText != channel.lastNewestText
-                }
-            } else {
-                newLineStarted = newestText != channel.lastNewestText
-            }
+            // 只有「真的来了新的一条」才触发上滚滑入：同一句的实时改写 / 临时译文重译
+            // 条目标识不变，不再反复触发下滑再上滑，避免中文新句漏出过程中上下跳。
+            let continuedFromLive = channel.lastNewestWasLive && !newestIsLive
+            let newLineStarted = !continuedFromLive
+                && newestKey != channel.lastNewestKey
+                && newestText != channel.lastNewestText
             if newLineStarted, !channel.isAnimating, count > 1 {
                 let slide = min((heights.last ?? 0) + (gaps.last ?? spacing), max(0, contentHeight - 1))
                 channel.animationFrom = slide
@@ -448,9 +457,10 @@ final class SubtitlePipRenderer {
         let continuesReveal: Bool = {
             guard totalUnits > 0, !channel.revealText.isEmpty else { return false }
             if newestText == channel.revealText { return true }
+            if newestKey == channel.lastNewestKey { return true }
             if newestText.hasPrefix(channel.revealText) || channel.revealText.hasPrefix(newestText) { return true }
-            // 实时原文增长 / 临时译文改写 / 实时行定稿：都视为同一条字幕继续揭示。
-            return channel.lastNewestWasLive
+            // 实时行定稿：同一条字幕从实时行转为历史句，沿用原揭示进度。
+            return channel.lastNewestWasLive && !newestIsLive
         }()
         if !continuesReveal {
             // 新句：立即露出第一个词，后续按节拍逐词出现。
@@ -494,6 +504,7 @@ final class SubtitlePipRenderer {
 
         channel.lastContentHeight = contentHeight
         channel.lastNewestText = newestText
+        channel.lastNewestKey = newestKey
         channel.lastNewestWasLive = newestIsLive
         channel.lastEntryCount = count
 
@@ -685,24 +696,34 @@ final class SubtitlePipRenderer {
 
     /// 组装一个窗格的条目：历史文本 + 实时文本，各自按「段落 → 句子」拆成独立条目。
     /// 每条是一句（过长时分句），段落首句带 `startsParagraph` 标记用于留出分段空隙。
-    private func makeEntries(history: [String], live: String) -> [PaneEntry] {
+    private func makeEntries(history: [PipSubtitleLine], live: String) -> [PaneEntry] {
         var entries: [PaneEntry] = []
-        for text in history {
-            let sentences = splitSentences(text)
+        for line in history {
+            let sentences = splitSentences(line.source)
             for (index, sentence) in sentences.enumerated() {
-                entries.append(PaneEntry(text: sentence, isLive: false, startsParagraph: index == 0))
+                entries.append(PaneEntry(
+                    key: "h-\(line.id)-\(index)",
+                    text: sentence,
+                    isLive: false,
+                    startsParagraph: index == 0
+                ))
             }
         }
         let liveSentences = splitSentences(live)
         for (index, sentence) in liveSentences.enumerated() {
             // 实时文本的首句若与最后一条历史重复（定稿与实时交接的瞬间），跳过避免重复显示。
             if index == 0, entries.last?.text == sentence { continue }
-            entries.append(PaneEntry(text: sentence, isLive: true, startsParagraph: index == 0))
+            entries.append(PaneEntry(
+                key: "l-\(index)",
+                text: sentence,
+                isLive: true,
+                startsParagraph: index == 0
+            ))
         }
-        // 上下两个窗格各只显示最近 4 条（句）：更早的条目直接退出渲染，
-        // 新句从底部进入、旧句向上移出，保证每窗稳定约 4 条。
-        if entries.count > 4 {
-            entries = Array(entries.suffix(4))
+        // 上下两个窗格各只显示最近 3 条（句）：更早的条目直接退出渲染，
+        // 新句从底部进入、旧句向上移出，配合更大字号保证每窗稳定显示约 3 行。
+        if entries.count > 3 {
+            entries = Array(entries.suffix(3))
         }
         return entries
     }
