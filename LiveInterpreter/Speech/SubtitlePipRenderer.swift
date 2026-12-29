@@ -35,7 +35,7 @@ enum PipFontSize: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.85 倍显示。
+    /// 译文基准字号相对浮窗高度的比例；原文按该字号 0.80 倍显示。
     var translationScale: CGFloat {
         switch self {
         case .small: return 0.094
@@ -125,7 +125,7 @@ final class SubtitlePipRenderer {
     /// 扣除行高安全系数后，仍保证 N 行完整放得下。
     private static let textBlockSafety: CGFloat = 1.05
     /// 行间距相对字号的增量比例。
-    private static let lineSpacingRatio: CGFloat = 0.10
+    private static let lineSpacingRatio: CGFloat = 0.12
 
     private var sourceScroll = ScrollChannel()
     private var translationScroll = ScrollChannel()
@@ -236,16 +236,16 @@ final class SubtitlePipRenderer {
             isAnimating = false
 
             let baseTranslation = max(14, size.height * appearance.fontSize.translationScale)
-            let baseSource = max(12, baseTranslation * 0.85)
+            let baseSource = max(12, baseTranslation * 0.80)
 
             var sourceChannel = sourceScroll
             var translationChannel = translationScroll
 
             if appearance.showSource {
-                // 上下分栏：原文区约占 40%（3 行），译文区约占 60%（4 行），中间细线分隔。
+                // 上下分栏：原文区约占 37.5%（3 行），译文区约占 62.5%（4 行），中间细线分隔。
                 let gap = max(12, size.height * 0.020)
                 let usableHeight = max(1, contentRect.height - gap)
-                let sourceHeight = (usableHeight * 0.40).rounded()
+                let sourceHeight = (usableHeight * 0.375).rounded()
                 let sourceRect = CGRect(
                     x: contentRect.minX,
                     y: contentRect.minY,
