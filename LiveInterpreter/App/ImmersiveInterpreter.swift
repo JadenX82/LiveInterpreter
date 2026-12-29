@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Speech
 import Translation
+import UIKit
 
 /// 沉浸式翻译浮窗：独立的「采集音源 → 转写 → 翻译 → 浮窗显示」功能。
 /// 采集视频、播客、直播等正在播放的声音（系统共享面板选来源），只采声音、不采画面；
@@ -86,14 +87,22 @@ final class ImmersiveInterpreter: ObservableObject {
         }
     }
 
-    /// 画中画被手动关闭 / 意外退出：停止采集与翻译，弹窗提醒用户结束屏幕共享。
+    /// 画中画被手动关闭 / 意外退出：停止采集与翻译，并提示本次翻译已结束。
     private func handlePictureInPictureClosed() async {
         guard isBusy else { return }
-        pip.log("画中画被关闭，停止采集并提示结束屏幕共享")
+        pip.log("画中画被关闭，停止采集并提示结束翻译")
         await cleanup()
         status = .idle
         errorMessage = nil
-        shareEndedNotice = "画中画已关闭，本次翻译已结束。如果屏幕顶部仍显示屏幕共享提示，请前往控制中心结束屏幕共享。"
+        // App 在前台时直接显示应用内提示；已切到其他 App 时发系统通知，让提示出现在手机屏幕上。
+        if UIApplication.shared.applicationState == .active {
+            shareEndedNotice = "本次翻译已结束"
+        } else {
+            let delivered = await PipClosedNotifier.shared.notifyClosed()
+            if !delivered {
+                shareEndedNotice = "本次翻译已结束"
+            }
+        }
     }
 
     var isBusy: Bool {
