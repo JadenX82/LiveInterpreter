@@ -181,6 +181,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 否则系统收拢浮窗的动画会丢失宿主而拖慢（表现为点了结束后浮窗迟迟不消失）。
     @discardableResult
     func stop() -> Bool {
+        guard let controller = pipController else { return false }
         log("stop() 调用")
         // 宿主主动停止：系统关闭途中不再走「返回 App」还原；收尾逻辑与手动关闭统一由 onDidStop 触发。
         isStoppingByHost = true
@@ -192,17 +193,16 @@ final class SubtitlePipController: NSObject, ObservableObject {
         pendingLiveRefresh?.cancel()
         pendingLiveRefresh = nil
         isActive = false
-        guard let controller = pipController else {
-            finishStop()
-            return false
-        }
         // 画中画还没真正启动（启动途中被结束）：没有系统浮窗需要关闭，直接交给调用方收尾。
         guard controller.isPictureInPictureActive else {
             finishStop()
             return false
         }
-        // 把透明锚点放到浮窗停靠位置：系统关闭浮窗时原地淡出，不会缩向角落或跳到屏幕顶部。
-        attachSourceView(preStartAlpha: 0, atTop: false)
+        // 关键：先把源视图从 window 摘除，再请求系统停止。
+        // 系统收到 stopPictureInPicture() 后会走「返回 App」还原动画，把浮窗缩向源视图在屏幕上的位置；
+        // 源视图若还在屏幕上，就会看到浮窗（白色快照）被拉到那个位置。
+        // 源视图不在任何 window 里时没有还原目标，系统直接让浮窗原地淡出，与用户点浮窗关闭一致。
+        cleanupSourceView()
         controller.stopPictureInPicture()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isStoppingByHost, self.pipController === controller else { return }
@@ -355,7 +355,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 2. 锚点保持很小并放在屏幕顶部居中：系统画中画从顶部弹出落到屏幕底部，
     ///    同时避免源视图尺寸接近浮窗、系统占位快照叠加时出现「双框重叠」残影；
     /// 3. alpha = preStartAlpha（start 传入 0），isHidden = false、isUserInteractionEnabled = false。
-    private func attachSourceView(preStartAlpha: CGFloat = 0, atTop: Bool = true) {
+    private func attachSourceView(preStartAlpha: CGFloat = 0) {
         guard let window = Self.keyWindow else {
             log("未找到 keyWindow，画中画可能无法启动")
             return
@@ -364,20 +364,12 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.isHidden = false
         sourceView.isUserInteractionEnabled = false
         let size = Self.sourceAnchorSize
-        let frame: CGRect
-        if atTop {
-            frame = CGRect(
-                x: (window.bounds.width - size.width) / 2,
-                y: window.bounds.minY,
-                width: size.width,
-                height: size.height
-            )
-        } else {
-            // 关闭画中画时把锚点做成与浮窗停靠位置完全重合的透明矩形：
-            // 系统收拢动画原地淡出，不再平移或缩小。
-            frame = dockedAnchorFrame(in: window)
-        }
-        sourceView.frame = frame
+        sourceView.frame = CGRect(
+            x: (window.bounds.width - size.width) / 2,
+            y: window.bounds.minY,
+            width: size.width,
+            height: size.height
+        )
         if sourceView.superview !== window {
             window.addSubview(sourceView)
         }
@@ -385,47 +377,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.layoutIfNeeded()
         window.layoutIfNeeded()
         preStartWindowSubviews = Set(window.subviews.map(ObjectIdentifier.init))
-        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，锚点=\(atTop ? "顶部" : "浮窗停靠位")，window 顶层，alpha=\(sourceView.alpha)）")
-    }
-
-    /// 浮窗停靠时的矩形：优先用 App 窗口树里检测到的画中画窗口真实 frame，
-    /// 找不到时按当前浮窗渲染尺寸在屏幕底部居中估算（仅用作关闭动画锚点）。
-    private func dockedAnchorFrame(in window: UIWindow) -> CGRect {
-        if let detected = detectedPipWindowFrame(in: window) {
-            return detected
-        }
-        let bounds = window.bounds
-        let pipSize = CGSize(
-            width: CGFloat(max(1, displaySize.width)),
-            height: CGFloat(max(1, displaySize.height))
-        )
-        let width = min(bounds.width - 16, max(120, pipSize.width))
-        let height = (width * pipSize.height / max(1, pipSize.width)).rounded()
-        let bottomInset = window.safeAreaInsets.bottom + 12
-        return CGRect(
-            x: bounds.midX - width / 2,
-            y: bounds.maxY - height - bottomInset,
-            width: width,
-            height: height
-        )
-    }
-
-    /// 在 App 已连接场景的窗口里找系统画中画浮窗（非主窗口、位于屏幕下半部、宽高比与浮窗渲染尺寸一致）。
-    private func detectedPipWindowFrame(in window: UIWindow) -> CGRect? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-        let aspect = CGFloat(max(1, displaySize.width)) / CGFloat(max(1, displaySize.height))
-        for candidate in windows {
-            guard candidate !== window, !candidate.isHidden, candidate.alpha > 0.01 else { continue }
-            let frame = window.convert(candidate.frame, from: nil)
-            guard frame.width > 100, frame.width <= window.bounds.width else { continue }
-            guard frame.height > 1, abs(frame.width / frame.height - aspect) < 0.2 else { continue }
-            guard frame.midY > window.bounds.midY else { continue }
-            log("检测到画中画窗口：\(type(of: candidate)) frame=\(frame) level=\(candidate.windowLevel.rawValue)")
-            return frame
-        }
-        return nil
+        log("displayLayer 宿主视图已上屏（frame=\(sourceView.frame)，顶部小锚点，window 顶层，alpha=\(sourceView.alpha)）")
     }
 
     /// 轮询等待 displayLayer 完成首帧渲染（isReadyForDisplay），超时返回 false。
