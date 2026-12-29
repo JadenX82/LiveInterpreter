@@ -46,6 +46,8 @@ final class ImmersiveInterpreter: ObservableObject {
     private var pipelineTask: Task<Void, Never>?
     private var sentenceContinuation: AsyncStream<String>.Continuation?
     private var pendingFinalText = ""
+    /// cleanup 是否正在执行，避免画中画关闭回调与采集停止回调并发重入。
+    private var isCleaningUp = false
     private var flushTask: Task<Void, Never>?
     /// 画中画启动超时诊断任务。
     private var pipStartTimeoutTask: Task<Void, Never>?
@@ -86,9 +88,10 @@ final class ImmersiveInterpreter: ObservableObject {
     }
 
     /// 画中画被关闭：停止采集与翻译并结束实时活动，不弹窗、不震动。
+    /// App 内点「结束」与在画中画上按关闭都走这里收尾。
     private func handlePictureInPictureClosed() async {
-        guard isBusy else { return }
-        pip.log("画中画被关闭，停止采集并结束本次翻译")
+        guard isBusy, !isCleaningUp else { return }
+        pip.log("画中画已关闭，停止采集并结束本次翻译")
         await cleanup()
         status = .idle
         errorMessage = nil
@@ -252,6 +255,10 @@ final class ImmersiveInterpreter: ObservableObject {
     func stop() async {
         pipStartTimeoutTask?.cancel()
         pipStartTimeoutTask = nil
+        // 与在画中画上按关闭完全同一套逻辑：只请求系统关闭浮窗，
+        // 等 didStop 回调后由 onDidStop → handlePictureInPictureClosed 统一收尾。
+        if pip.stop() { return }
+        // 没有浮窗时（启动失败 / 未启动）直接清理。
         await cleanup()
         status = .idle
     }
@@ -444,6 +451,9 @@ final class ImmersiveInterpreter: ObservableObject {
     // MARK: - 清理
 
     private func cleanup() async {
+        guard !isCleaningUp else { return }
+        isCleaningUp = true
+        defer { isCleaningUp = false }
         // 先立刻关闭画中画浮窗，避免等待采集 / 语音引擎收尾时浮窗迟迟不消失。
         pip.stop()
         flushPendingFinal()

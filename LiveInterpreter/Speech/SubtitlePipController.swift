@@ -172,12 +172,15 @@ final class SubtitlePipController: NSObject, ObservableObject {
         }
     }
 
-    /// 停止画中画浮窗。
+    /// 请求系统关闭画中画浮窗（与用户在浮窗上关闭走同一套系统关闭流程）。
+    /// 返回 true 表示已交给系统关闭，didStop 回调后会由 onDidStop 统一触发宿主收尾；
+    /// 返回 false 表示当前没有浮窗，调用方需要自行收尾。
     /// 关键：调用 stopPictureInPicture() 后必须保留控制器引用直到 didStop 回调，
     /// 否则系统收拢浮窗的动画会丢失宿主而拖慢（表现为点了结束后浮窗迟迟不消失）。
-    func stop() {
+    @discardableResult
+    func stop() -> Bool {
         log("stop() 调用")
-        // 宿主主动停止：通知系统关闭画中画，此时不再回调 onDidStop 弹提示。
+        // 宿主主动停止：系统关闭途中不再走「返回 App」还原；收尾逻辑与手动关闭统一由 onDidStop 触发。
         isStoppingByHost = true
         stopFallbackWorkItem?.cancel()
         stopFallbackWorkItem = nil
@@ -189,18 +192,25 @@ final class SubtitlePipController: NSObject, ObservableObject {
         isActive = false
         guard let controller = pipController else {
             finishStop()
-            return
+            return false
         }
-        // 把源视图（透明小锚点）放到右下角停靠区：系统关闭浮窗时原地收起，不会跳到屏幕顶部。
+        // 画中画还没真正启动（启动途中被结束）：没有系统浮窗需要关闭，直接交给调用方收尾。
+        guard controller.isPictureInPictureActive else {
+            finishStop()
+            return false
+        }
+        // 把透明锚点放到浮窗停靠位置：系统关闭浮窗时原地淡出，不会缩向角落或跳到屏幕顶部。
         attachSourceView(preStartAlpha: 0, atTop: false)
         controller.stopPictureInPicture()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isStoppingByHost, self.pipController === controller else { return }
             self.log("didStop 超时未回调，强制完成画中画收尾")
             self.finishStop()
+            self.onDidStop?()
         }
         stopFallbackWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        return true
     }
 
     /// 统一收尾：释放控制器、移除源视图、清空字幕。可由 didStop 或兜底任务调用。
@@ -667,12 +677,10 @@ extension SubtitlePipController: AVPictureInPictureControllerDelegate {
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         log("didStopPictureInPicture：画中画已停止")
-        let wasStoppedByHost = isStoppingByHost
         finishStop()
-        // 非宿主主动停止 = 用户手动关闭画中画或系统意外退出，通知宿主收尾并提示结束屏幕共享。
-        if !wasStoppedByHost {
-            onDidStop?()
-        }
+        // 无论是宿主主动停止还是用户手动关闭画中画，都走同一条收尾链路：
+        // onDidStop → 宿主 handlePictureInPictureClosed → cleanup。
+        onDidStop?()
     }
 
     func pictureInPictureController(
