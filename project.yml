@@ -47,7 +47,7 @@ targets:
       properties:
         CFBundleDisplayName: 即听同传
         CFBundleIconName: AppIcon
-        AppReleaseVersion: "0.3.0"
+        AppReleaseVersion: "0.3.1"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
