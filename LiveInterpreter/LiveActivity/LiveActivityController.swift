@@ -46,12 +46,13 @@ final class LiveActivityController {
         ActivityContent(state: makeState(), staleDate: nil)
     }
 
-    private func makeState() -> TranslationActivityAttributes.ContentState {
+    private func makeState(notice: String? = nil) -> TranslationActivityAttributes.ContentState {
         TranslationActivityAttributes.ContentState(
             isPaused: isPaused,
             languagePair: languagePair,
             startedAt: startedAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            notice: notice
         )
     }
 
@@ -95,5 +96,19 @@ final class LiveActivityController {
         guard let activity else { return }
         self.activity = nil
         await activity.end(nil, dismissalPolicy: .immediate)
+    }
+
+    /// 画中画被关闭：把实时活动切换为「已结束」提示，让灵动岛展开提示片刻后自动收起。
+    func showClosedNotice(title: String, body: String, duration: TimeInterval = 4) async {
+        guard let activity else { return }
+        self.activity = nil
+        let content = ActivityContent(state: makeState(notice: body), staleDate: nil)
+        let alert = AlertConfiguration(
+            title: LocalizedStringResource(stringLiteral: title),
+            body: LocalizedStringResource(stringLiteral: body),
+            sound: .default
+        )
+        await activity.update(content, alertConfiguration: alert)
+        await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(duration)))
     }
 }

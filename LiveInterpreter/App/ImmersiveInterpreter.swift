@@ -87,21 +87,20 @@ final class ImmersiveInterpreter: ObservableObject {
         }
     }
 
-    /// 画中画被手动关闭 / 意外退出：停止采集与翻译，并提示本次翻译已结束。
+    /// 画中画被手动关闭 / 意外退出：停止采集与翻译，并通过灵动岛提示本次翻译已结束。
     private func handlePictureInPictureClosed() async {
         guard isBusy else { return }
-        pip.log("画中画被关闭，停止采集并提示结束翻译")
-        await cleanup()
+        pip.log("画中画被关闭，停止采集并在灵动岛提示结束")
+        let hasLiveActivity = liveActivity.isActive
+        await cleanup(endLiveActivity: false)
         status = .idle
         errorMessage = nil
-        // App 在前台时直接显示应用内提示；已切到其他 App 时发系统通知，让提示出现在手机屏幕上。
-        if UIApplication.shared.applicationState == .active {
+        if hasLiveActivity {
+            await liveActivity.showClosedNotice(title: "画中画已关闭", body: "本次翻译已结束")
+        }
+        // App 在前台（或实时活动不可用）时用应用内卡片补充提示；在别的 App 里则只看灵动岛。
+        if UIApplication.shared.applicationState == .active || !hasLiveActivity {
             shareEndedNotice = "本次翻译已结束"
-        } else {
-            let delivered = await PipClosedNotifier.shared.notifyClosed()
-            if !delivered {
-                shareEndedNotice = "本次翻译已结束"
-            }
         }
     }
 
@@ -455,7 +454,7 @@ final class ImmersiveInterpreter: ObservableObject {
 
     // MARK: - 清理
 
-    private func cleanup() async {
+    private func cleanup(endLiveActivity: Bool = true) async {
         flushPendingFinal()
         cancelProvisionalTranslation()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
@@ -483,7 +482,9 @@ final class ImmersiveInterpreter: ObservableObject {
         liveRawSource = ""
         currentTranslation = ""
         pip.stop()
-        await liveActivity.end()
+        if endLiveActivity {
+            await liveActivity.end()
+        }
         // 停用本 App 的音频会话并通知其他 App：若此前因会话激活被打断，可尽快恢复播放。
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }

@@ -660,7 +660,7 @@ final class SubtitlePipRenderer {
 
     /// 生成带字间距的富文本：
     /// - 汉字 / 假名 / 谚文追加轻微字间距；
-    /// - 中文标点按全角字宽补足右侧留白（系统对全角标点只给半角宽度，会与前后文字挤在一起）；
+    /// - 中文标点同样追加字间距：带 kern 时系统按全角字宽绘制标点，避免半角宽度导致与前后文字挤在一起；
     /// - 中文语境下模型输出的半角标点统一换成全角标点；
     /// - 拉丁文保持原样。
     /// 排版测量与绘制共用此函数，保证换行结果与实际渲染宽度一致。
@@ -672,19 +672,15 @@ final class SubtitlePipRenderer {
         let result = NSMutableAttributedString(string: String(characters), attributes: attrs)
         guard let font = attrs[.font] as? UIFont else { return result }
         let tracking = font.pointSize * Self.cjkTrackingRatio
-        let fullWidthAdvance = font.pointSize + tracking
         var location = 0
         for character in characters {
             let length = character.utf16.count
-            let range = NSRange(location: location, length: length)
-            if Self.isCJKSpacingCharacter(character) {
-                result.addAttribute(.kern, value: tracking, range: range)
-            } else if Self.cjkTrailingPunctuation.contains(character) {
-                let natural = (String(character) as NSString).size(withAttributes: attrs).width
-                let extra = max(0, fullWidthAdvance - natural)
-                if extra > 0 {
-                    result.addAttribute(.kern, value: extra, range: range)
-                }
+            if Self.isCJKSpacingCharacter(character) || Self.cjkPunctuation.contains(character) {
+                result.addAttribute(
+                    .kern,
+                    value: tracking,
+                    range: NSRange(location: location, length: length)
+                )
             }
             location += length
         }
@@ -726,12 +722,6 @@ final class SubtitlePipRenderer {
     private static let cjkPunctuation: Set<Character> = [
         "，", "。", "、", "；", "：", "？", "！", "…", "—", "·", "～",
         "（", "）", "【", "】", "《", "》", "〈", "〉", "「", "」", "『", "』", "“", "”", "‘", "’"
-    ]
-
-    /// 需要按全角字宽补足右侧留白的中文标点（开括号 / 开引号本身已有前置留白，不在此列）。
-    private static let cjkTrailingPunctuation: Set<Character> = [
-        "，", "。", "、", "；", "：", "？", "！", "…", "—", "·", "～",
-        "）", "】", "》", "〉", "」", "』", "”", "’"
     ]
 
     /// 中文语境下半角标点到全角标点的映射。

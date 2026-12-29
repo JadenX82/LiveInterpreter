@@ -70,9 +70,6 @@ struct RootView: View {
                 shareEndedOverlay(notice)
             }
         }
-        .task {
-            PipClosedNotifier.shared.prepare()
-        }
     }
 
     /// 画中画被关闭（App 在前台时）的提示卡片：标题 + 简短文案 + 带品牌色背景的「知道了」按钮。
