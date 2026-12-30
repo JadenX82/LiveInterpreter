@@ -6,8 +6,8 @@ import UIKit
 
 /// 画中画浮窗主题。
 enum PipTheme: String, CaseIterable, Identifiable {
-    case dark
     case light
+    case dark
 
     var id: String { rawValue }
 
