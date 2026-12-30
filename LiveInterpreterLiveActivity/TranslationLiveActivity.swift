@@ -154,7 +154,7 @@ private struct ControlButtons: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            // 仅同传同译支持暂停 / 继续；对话与沉浸式只提供结束。
+            // 仅同声传译支持暂停 / 继续；对话与沉浸式只提供结束。
             if feature == .simultaneous {
                 if isPaused {
                     Button(intent: ResumeTranslationIntent()) {

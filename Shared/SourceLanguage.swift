@@ -3,7 +3,7 @@ import Foundation
 /// 翻译方向：
 /// - 正向 `foreignToChinese`：所选外语 → 中文
 /// - 反向 `chineseToForeign`：中文 → 所选外语
-/// 同传同译、沉浸式翻译共用该方向；对话翻译始终自动双向互译，不受此开关影响。
+/// 同声传译、沉浸式翻译共用该方向；对话翻译始终自动双向互译，不受此开关影响。
 enum TranslationDirection: String, CaseIterable, Identifiable, Sendable {
     case foreignToChinese = "foreignToChinese"
     case chineseToForeign = "chineseToForeign"
@@ -182,7 +182,7 @@ enum SourceLanguage: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// 方向栏下拉菜单里可选的语言（中文 + 各外语）。
-/// 同传同译、沉浸式翻译与对话翻译的方向选择统一使用这套选项，
+/// 同声传译、沉浸式翻译与对话翻译的方向选择统一使用这套选项，
 /// 保证三个功能的下拉菜单内容一致、可自由选择「中 → 外」或「外 → 中」。
 enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
     case chinese = "zh"
@@ -194,7 +194,7 @@ enum LanguageChoice: String, CaseIterable, Identifiable, Hashable, Sendable {
     var id: String { rawValue }
 
     /// 对话模式使用的中 / 英 / 日 / 韩选项。
-    /// 对话模式的自动语言检测无法区分粤语与中文，因此粤语仅用于同传同译与沉浸式翻译。
+    /// 对话模式的自动语言检测无法区分粤语与中文，因此粤语仅用于同声传译与沉浸式翻译。
     static let conversationCases: [LanguageChoice] = [.chinese, .english, .japanese, .korean]
 
     var displayName: String {

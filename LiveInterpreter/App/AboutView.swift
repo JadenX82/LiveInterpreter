@@ -35,7 +35,7 @@ struct AboutView: View {
                 Text("支持英语、日语、韩语、粤语 → 简体中文；采集、转写、翻译与朗读全部在本机完成。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Text("同传同译、对话翻译与沉浸式翻译进行时，灵动岛与锁屏会显示实时状态，并可直接暂停 / 继续 / 结束。")
+                Text("同声传译、对话翻译与沉浸式翻译进行时，灵动岛与锁屏会显示实时状态，并可直接暂停 / 继续 / 结束。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

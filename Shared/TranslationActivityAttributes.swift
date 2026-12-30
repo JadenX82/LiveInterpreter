@@ -3,7 +3,7 @@ import Foundation
 
 /// 实时活动（灵动岛 / 锁屏）对应的功能模块。
 enum TranslationFeature: String, Codable, Hashable, Sendable {
-    /// 同传同译（外语 → 中文 / 中文 → 外语，带译文播报）。
+    /// 同声传译（外语 → 中文 / 中文 → 外语，带译文播报）。
     case simultaneous
     /// 对话翻译（面对面双向互译）。
     case conversation
@@ -12,7 +12,7 @@ enum TranslationFeature: String, Codable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .simultaneous: return "同传同译"
+        case .simultaneous: return "同声传译"
         case .conversation: return "对话翻译"
         case .immersive: return "沉浸式翻译"
         }
@@ -41,7 +41,7 @@ enum TranslationFeature: String, Codable, Hashable, Sendable {
 /// 只承载「状态」，不携带字幕文本。
 struct TranslationActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        /// 是否已暂停（目前仅同传同译支持暂停）。
+        /// 是否已暂停（目前仅同声传译支持暂停）。
         var isPaused: Bool
         /// 语言方向，例如「英语 → 中文」「中文 ⇄ 英语」。
         var languagePair: String

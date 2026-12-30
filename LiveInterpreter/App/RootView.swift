@@ -585,10 +585,10 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .interpreter: return "同传同译"
+        case .interpreter: return "同声传译"
         case .conversation: return "对话翻译"
         case .immersive: return "沉浸式翻译"
-        case .comingSoon: return "即将上线"
+        case .comingSoon: return "文档翻译"
         }
     }
 
@@ -606,7 +606,7 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
         case .interpreter: return "waveform"
         case .conversation: return "person.2.fill"
         case .immersive: return "pip.enter"
-        case .comingSoon: return "sparkles"
+        case .comingSoon: return "doc.text"
         }
     }
 

@@ -31,7 +31,7 @@ struct InterpreterView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "同传同译", onBack: onBack)
+            PageHeader(title: "同声传译", onBack: onBack)
         }
         .sheet(isPresented: $showVoicePicker) {
             VoicePickerView(

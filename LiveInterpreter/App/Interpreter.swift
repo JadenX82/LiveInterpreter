@@ -261,14 +261,17 @@ final class Interpreter: ObservableObject {
                 }
             }
 
-            // 采集启动前按尝试切换音频会话配置：其他 App（如视频/音乐）正在播放时，
-            // 带 duck 的播报会话偶尔会让 SCStream 启动失败（-3802），备用尝试改用不带 duck 的混合模式。
+            // 采集启动前按尝试切换音频会话配置：其他 App（视频 / 音乐，尤其是先开视频再开同传）正在播放时，
+            // 当前音频会话模式可能让 SCStream 启动失败（-3802）。与沉浸式翻译保持一致，
+            // 依次尝试 default → spokenAudio → moviePlayback；首轮保留 duck 以便播报时压低原声，
+            // 备用尝试改用不带 duck 的混合模式。
             capture.prepareAttempt = { attempt in
                 let session = AVAudioSession.sharedInstance()
                 let options: AVAudioSession.CategoryOptions = attempt == 0
                     ? [.mixWithOthers, .duckOthers]
                     : [.mixWithOthers]
-                let mode: AVAudioSession.Mode = attempt == 1 ? .spokenAudio : .default
+                let modes: [AVAudioSession.Mode] = [.default, .spokenAudio, .moviePlayback]
+                let mode = modes[min(max(attempt, 0), modes.count - 1)]
                 do {
                     try session.setCategory(.playback, mode: mode, options: options)
                     try session.setActive(true)
