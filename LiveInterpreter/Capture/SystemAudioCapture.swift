@@ -202,18 +202,17 @@ final class SystemAudioCapture: NSObject {
     }
 
     /// 视频切到画中画、源 App 窗口切换等系统行为可能让采集流被系统停掉。
-    /// 只对系统级可恢复错误自动重建采集流，用户主动停止 / 拒绝权限、采集目标 App 已关闭时立即结束，避免误重启。
-    ///
-    /// 注意：`failedApplicationConnectionInvalid` / `failedApplicationConnectionInterrupted` /
-    /// `failedNoMatchingApplicationContext` 表示采集目标 App 已退出或连接失效，此时 `lastFilter`
-    /// 指向的 App 已不存在，重建采集流没有意义，应当直接结束并通知上层结束同传，不再自动重试。
+    /// 只对系统级可恢复错误自动重建采集流，用户主动停止 / 拒绝权限时立即结束，避免误重启。
     private func shouldRecover(from error: any Error) -> Bool {
         let nsError = error as NSError
         guard nsError.domain == SCStreamError.errorDomain,
               let code = SCStreamError.Code(rawValue: nsError.code)
         else { return false }
         switch code {
-        case .systemStoppedStream:
+        case .systemStoppedStream,
+             .failedApplicationConnectionInvalid,
+             .failedApplicationConnectionInterrupted,
+             .failedNoMatchingApplicationContext:
             return true
         default:
             return false
