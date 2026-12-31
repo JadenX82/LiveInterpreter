@@ -18,6 +18,11 @@ struct ImmersiveView: View {
     }
 
     @State private var page: Page = .home
+    /// 设置页进入进度：0 = 完全在屏幕右侧外，1 = 完全进入（与全 App 推入转场一致）。
+    @State private var settingsProgress: CGFloat = 0
+    /// 是否正在通过左边缘右滑返回首页。
+    @State private var isDraggingBack = false
+    @EnvironmentObject private var nestedNavigation: NestedEdgeBackCoordinator
     @State private var showHelp = false
     @State private var showDiagnostics = false
     /// 设置页语言方向：当前展开底部选择弹层的一侧。
@@ -26,27 +31,56 @@ struct ImmersiveView: View {
     @State private var headerProgress: CGFloat = 0
 
     var body: some View {
-        ZStack {
-            Color(uiColor: .systemGroupedBackground)
-                .ignoresSafeArea()
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
 
-            if page == .home {
+            ZStack {
+                Color(uiColor: .systemGroupedBackground)
+                    .ignoresSafeArea()
+
                 homePage
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .leading),
-                        removal: .move(edge: .leading)
-                    ))
-            } else {
-                settingsPage
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .trailing),
-                        removal: .move(edge: .trailing)
-                    ))
+                    .overlay {
+                        if page == .settings {
+                            Color.black
+                                .opacity(0.12 * settingsProgress)
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .offset(x: page == .settings ? -width * 0.30 * settingsProgress : 0)
+                    .allowsHitTesting(page == .home)
+
+                if page == .settings {
+                    settingsPage
+                        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                        .overlay(alignment: .leading) {
+                            // 设置页左边缘投影，随页面一起移动（与 PushNavigation 推入观感一致）。
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.02), Color.black.opacity(0.20)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 14)
+                            .offset(x: -14)
+                            .allowsHitTesting(false)
+                        }
+                        .offset(x: width * (1 - settingsProgress))
+                        .allowsHitTesting(settingsProgress >= 0.999 && !isDraggingBack)
+                        .zIndex(1)
+                }
             }
+            .simultaneousGesture(settingsEdgeSwipeBack(width: width))
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
-        .onChange(of: page) { _, _ in
+        .onAppear {
+            nestedNavigation.consumesEdgeBack = page == .settings
+        }
+        .onChange(of: page) { _, newPage in
+            nestedNavigation.consumesEdgeBack = newPage == .settings
             headerProgress = 0
+        }
+        .onDisappear {
+            nestedNavigation.consumesEdgeBack = false
         }
         .sheet(isPresented: $showHelp) { helpSheet }
         .languagePickerOverlay(
@@ -80,13 +114,15 @@ struct ImmersiveView: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.2), value: page)
 
             HStack(spacing: 0) {
                 HeaderXButton(accessibilityLabel: "返回") {
                     if page == .home {
                         onBack()
                     } else {
-                        withAnimation(.easeInOut(duration: 0.24)) { page = .home }
+                        closeSettings()
                     }
                 }
 
@@ -163,7 +199,7 @@ struct ImmersiveView: View {
                     primaryTitle: "快捷开启",
                     isEnabled: true,
                     onSettings: {
-                        withAnimation(.easeInOut(duration: 0.24)) { page = .settings }
+                        openSettings()
                     },
                     onPrimary: { beginTranslation() }
                 )
@@ -704,6 +740,72 @@ struct ImmersiveView: View {
             direction: interpreter.direction,
             autoDetect: interpreter.isAutoDetectingSource
         )
+    }
+
+    // MARK: - 首页 ↔ 设置页推入转场
+
+    /// 进入音视频翻译设置页：与全 App 推入转场一致（设置页从右滑入，首页左移 30% 并压暗）。
+    private func openSettings() {
+        guard page == .home else { return }
+        page = .settings
+        settingsProgress = 0
+        // 先让设置页以「屏幕外」状态完成一帧布局，再驱动滑入动画。
+        DispatchQueue.main.async {
+            guard page == .settings else { return }
+            withAnimation(AppPageTransition.animation) {
+                settingsProgress = 1
+            }
+        }
+    }
+
+    /// 返回沉浸式翻译首页：反向播放推入转场，动画结束后再切回首页。
+    private func closeSettings() {
+        guard page == .settings else { return }
+        guard settingsProgress > 0.001 else {
+            page = .home
+            return
+        }
+        withAnimation(AppPageTransition.animation) {
+            settingsProgress = 0
+        } completion: {
+            guard page == .settings, settingsProgress <= 0.001 else { return }
+            page = .home
+        }
+    }
+
+    /// 设置页左边缘右滑返回首页：跟手拖动，松手按位移/速度判定完成或回弹。
+    /// 此手势由本页消费，外层 PushNavigation 通过 nestedNavigation 不再响应，避免直接退出整个沉浸式翻译页。
+    private func settingsEdgeSwipeBack(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { value in
+                guard page == .settings else { return }
+                if !isDraggingBack {
+                    guard settingsProgress >= 0.999,
+                          value.startLocation.x <= AppPageTransition.edgeWidth,
+                          value.translation.width > 0,
+                          abs(value.translation.width) > abs(value.translation.height) * 1.2
+                    else { return }
+                    isDraggingBack = true
+                }
+                let pulled = value.translation.width / width
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    settingsProgress = min(1, max(0, 1 - pulled))
+                }
+            }
+            .onEnded { value in
+                guard isDraggingBack, page == .settings else { return }
+                isDraggingBack = false
+                let predicted = value.predictedEndTranslation.width
+                if predicted > width * 0.33 || settingsProgress < 0.55 {
+                    closeSettings()
+                } else {
+                    withAnimation(AppPageTransition.animation) {
+                        settingsProgress = 1
+                    }
+                }
+            }
     }
 }
 

@@ -16,6 +16,16 @@ enum AppPageTransition {
     static let duration: Double = 0.35
     /// 缓动曲线：cubic-bezier(0.25, 0.46, 0.45, 1)（easeOutQuad），收尾利落。
     static let animation: Animation = .timingCurve(0.25, 0.46, 0.45, 1, duration: duration)
+    /// 左边缘返回手势的起始判定宽度（pt）。
+    static let edgeWidth: CGFloat = 26
+}
+
+/// 详情页内嵌套子页面的返回协调：子页面（如沉浸式翻译 → 音视频翻译设置页）存在时由子页面
+/// 接管左边缘右滑返回，外层 PushNavigation 不再响应，避免直接退出整个详情页。
+@MainActor
+final class NestedEdgeBackCoordinator: ObservableObject {
+    /// 嵌套子页面当前是否消费左边缘返回手势。
+    @Published var consumesEdgeBack = false
 }
 
 /// 自建横向推入 / 退出转场容器（替代 NavigationStack 的 push 跳转）。
@@ -35,13 +45,12 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
     @State private var progress: CGFloat = 0
     /// 是否已通过左边缘拖拽激活返回手势。
     @State private var isDraggingBack = false
+    /// 供详情页内的嵌套子页面注册边缘返回接管状态。
+    @StateObject private var nestedBack = NestedEdgeBackCoordinator()
 
     private static var pushAnimation: Animation { AppPageTransition.animation }
 
     private static var popAnimation: Animation { AppPageTransition.animation }
-
-    /// 左边缘手势的起始判定宽度（pt）。
-    private static var edgeWidth: CGFloat { 26 }
 
     init(
         route: Binding<Route?>,
@@ -72,6 +81,7 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
 
                 if let presentedRoute {
                     detail(presentedRoute)
+                        .environmentObject(nestedBack)
                         .overlay(alignment: .leading) {
                             // 新页面左边缘的投影，随页面一起移动，完全进入后移出屏幕不可见。
                             LinearGradient(
@@ -142,10 +152,10 @@ struct PushNavigation<Route: Hashable, Root: View, Detail: View>: View {
     private func edgeSwipeBack(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
-                guard presentedRoute != nil else { return }
+                guard presentedRoute != nil, !nestedBack.consumesEdgeBack else { return }
                 if !isDraggingBack {
                     // 只有从屏幕左边缘起手、且以横向右滑为主时才接管。
-                    guard value.startLocation.x <= Self.edgeWidth,
+                    guard value.startLocation.x <= AppPageTransition.edgeWidth,
                           value.translation.width > 0,
                           abs(value.translation.width) > abs(value.translation.height) * 1.2
                     else { return }
