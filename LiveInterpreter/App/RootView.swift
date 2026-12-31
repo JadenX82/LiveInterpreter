@@ -45,10 +45,6 @@ struct RootView: View {
     private let tapMaxDuration: TimeInterval = 0.20
     private let dragSlop: CGFloat = 12
 
-    private var currentTheme: AppTheme {
-        AppTheme(rawValue: appearanceRaw) ?? .light
-    }
-
     var body: some View {
         ZStack {
             PushNavigation(route: $route) {
@@ -56,7 +52,6 @@ struct RootView: View {
             } detail: { item in
                 page(for: item)
             }
-            .preferredColorScheme(currentTheme.colorScheme)
             .sheet(isPresented: $showProfile) {
                 ProfileView(interpreter: interpreter)
             }
@@ -65,7 +60,7 @@ struct RootView: View {
             }
         }
         .onAppear {
-            AppearanceApplier.apply(appearanceRaw)
+            AppearanceApplier.apply(appearanceRaw, animated: false)
         }
         .onChange(of: appearanceRaw) { _, newValue in
             AppearanceApplier.apply(newValue)

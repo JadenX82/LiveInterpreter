@@ -46,11 +46,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
 }
 
 /// 把外观设置应用到当前窗口（含 sheet 等系统弹层）：
-/// 系统弹层不继承父视图的 `preferredColorScheme`，直接设置窗口的 overrideUserInterfaceStyle 才能让设置页一起变色；
+/// 全 App 统一由窗口的 overrideUserInterfaceStyle 驱动，SwiftUI 页面与系统弹层都继承窗口样式；
 /// 「跟随系统」写 `.unspecified` 清除覆盖，恢复跟随系统外观。
+/// 切换时用窗口快照交叉溶解，让浅色 / 深色 / 跟随系统之间的变化柔和过渡，而不是瞬间跳变。
 @MainActor
 enum AppearanceApplier {
-    static func apply(_ rawValue: String) {
+    /// 过渡时长（秒）。
+    private static let transitionDuration: TimeInterval = 0.35
+
+    /// 应用外观设置；`animated` 为 false 时立即生效（启动恢复用）。
+    static func apply(_ rawValue: String, animated: Bool = true) {
         let theme = AppTheme(rawValue: rawValue) ?? .light
         let style: UIUserInterfaceStyle
         switch theme {
@@ -58,13 +63,27 @@ enum AppearanceApplier {
         case .dark: style = .dark
         case .system: style = .unspecified
         }
-        // 延后到下一轮主循环：确保在 SwiftUI 自身的 preferredColorScheme 更新之后再写入窗口样式，
-        // 尤其切到「跟随系统」时不会被旧的强制样式盖回去。
+        // 延后到下一轮主循环：让本次外观选择的视图更新先完成，再对窗口做整体过渡。
         DispatchQueue.main.async {
-            for scene in UIApplication.shared.connectedScenes {
-                guard let windowScene = scene as? UIWindowScene else { continue }
-                for window in windowScene.windows {
-                    window.overrideUserInterfaceStyle = style
+            apply(style: style, animated: animated)
+        }
+    }
+
+    private static func apply(style: UIUserInterfaceStyle, animated: Bool) {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                guard window.overrideUserInterfaceStyle != style else { continue }
+                let change = { window.overrideUserInterfaceStyle = style }
+                if animated {
+                    UIView.transition(
+                        with: window,
+                        duration: transitionDuration,
+                        options: [.transitionCrossDissolve, .allowUserInteraction],
+                        animations: change
+                    )
+                } else {
+                    change()
                 }
             }
         }
