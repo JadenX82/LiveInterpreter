@@ -98,7 +98,7 @@ private struct LiveWaveform: View {
             }
         }
         .frame(width: 15, height: 14)
-        .animation(.easeOut(duration: 0.12), value: levels)
+        .animation(.easeOut(duration: 0.18), value: levels)
     }
 
     private func barHeight(for index: Int) -> CGFloat {

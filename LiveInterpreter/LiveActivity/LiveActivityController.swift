@@ -125,7 +125,7 @@ final class LiveActivityController {
     // MARK: - 灵动岛声波（随播报声音电平）
 
     /// 更新声波柱高度（0~1 × 4）：只在同传、非暂停且有变化时刷新实时活动。
-    /// 播报中 SpeechPlayer 约每 0.15 秒回调一次；这里做变化阈值过滤与串行更新，避免刷新堆积。
+    /// 播报中 SpeechPlayer 约每 0.3 秒回调一次；这里做变化阈值过滤与串行更新，避免刷新堆积。
     func updateWaveLevels(_ levels: [Float]) {
         guard feature == .simultaneous, !isPaused, activity != nil else { return }
         guard levels.count == 4 else { return }
@@ -139,12 +139,13 @@ final class LiveActivityController {
         scheduleWaveUpdate()
     }
 
-    /// 聆听中轻波动：只在同传、非暂停、且最近 0.45 秒内没有播报声音电平时，推动 4 根柱子做小幅呼吸起伏。
+    /// 聆听中轻波动：只在同传、非暂停、且最近 0.35 秒内没有播报声音电平时，推动 4 根柱子做小幅呼吸起伏。
+    /// 节奏与播报电平一致（每 0.3 秒一次）：更快会被系统合并 / 丢弃更新，反而看起来一动不动。
     private func startIdleWave() {
         guard feature == .simultaneous, idleWaveTask == nil else { return }
         idleWaveTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 160_000_000)
+                try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled, let self else { break }
                 self.emitIdleWaveIfNeeded()
             }
@@ -158,11 +159,12 @@ final class LiveActivityController {
 
     private func emitIdleWaveIfNeeded() {
         guard feature == .simultaneous, !isPaused, activity != nil else { return }
-        guard Date().timeIntervalSince(lastVoiceAt) >= 0.45 else { return }
-        idlePhase += 0.9
+        guard Date().timeIntervalSince(lastVoiceAt) >= 0.35 else { return }
+        idlePhase += 1.5
+        // 幅度拉到 0.15~0.90（约 4~13 像素柱高），每次刷新都有可见的起伏。
         waveLevels = (0..<4).map { index in
-            let phase = idlePhase + Double(index) * 1.15
-            return Float(0.12 + 0.18 * (0.5 + 0.5 * sin(phase)))
+            let phase = idlePhase + Double(index) * 1.4
+            return Float(0.15 + 0.75 * (0.5 + 0.5 * sin(phase)))
         }
         scheduleWaveUpdate()
     }

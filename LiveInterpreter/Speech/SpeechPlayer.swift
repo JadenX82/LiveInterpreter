@@ -324,12 +324,14 @@ final class SpeechPlayer: NSObject {
 
     // MARK: - 播报声音电平（驱动灵动岛声波）
 
-    /// 起播后每 0.15 秒读取一次当前实际输出电平并回调，让灵动岛声波随真实声音快速起伏。
+    /// 起播后每 0.3 秒读取一次当前实际输出电平并回调，让灵动岛声波随真实声音起伏。
+    /// 不能更快：实时活动更新过于频繁会被系统合并甚至丢弃（实测 0.15 秒反而完全不动），
+    /// 0.3 秒是可靠刷新节奏，靠单次更明显的电平变化来提升闪动感。
     private func startLevelLoop() {
         levelTask?.cancel()
         levelTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 150_000_000)
+                try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled, let self else { break }
                 self.emitVoiceLevels()
             }
@@ -359,21 +361,22 @@ final class SpeechPlayer: NSObject {
         for index in 0..<4 {
             let old = smoothedLevels[index]
             let new = index < target.count ? target[index] : 0
-            // 更新间隔缩短到 0.15 秒后，平滑系数同步加大：既保留一点缓冲不打颤，又能跟上声音起伏、柱高变化更快。
-            let factor: Float = new > old ? 0.78 : 0.62
+            // 每 0.3 秒才更新一次，平滑系数取得较高：紧跟最新电平、单次柱高变化更明显，看起来是“跳”而不是“爬”。
+            let factor: Float = new > old ? 0.85 : 0.70
             next[index] = old + (new - old) * factor
         }
         smoothedLevels = next
         onVoiceLevel(next)
     }
 
-    /// 按当前播放进度从响度包络取 4 个相邻时间点（约 -80ms ~ +80ms），作为 4 根声波柱的高度。
+    /// 按当前播放进度从响度包络取 4 个时间点（约 -120ms ~ +160ms），作为 4 根声波柱的高度。
+    /// 跨度拉开一些，4 根柱子高低错落，单次刷新前后对比更明显。
     private func currentNeuralLevels(_ player: AVAudioPlayer) -> [Float] {
         let env = chunkEnvelope
         guard !env.isEmpty, player.duration > 0 else { return Self.silentLevels }
         let progress = min(1, max(0, player.currentTime / player.duration))
         let center = Int(progress * Double(env.count))
-        let offsets = [-2, -1, 1, 2]
+        let offsets = [-3, -1, 2, 4]
         return offsets.map { offset in
             let index = min(env.count - 1, max(0, center + offset))
             return env[index]

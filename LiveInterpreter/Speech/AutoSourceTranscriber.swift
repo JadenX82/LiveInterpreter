@@ -9,10 +9,18 @@ final class AutoSourceTranscriber {
     /// (检测到的源语言, 文本, 是否为最终结果)。回调在内部任务上触发，调用方自行切回主线程。
     var onResult: ((SourceLanguage, String, Bool) -> Void)?
 
-    /// 错配语言的乱码置信度下限：匹配语言通常 ≥ 0.84、错配语言 ≤ 0.21，0.3 作为安全分界。
-    private static let minimumConfidence: Double = 0.3
-    /// 切换语言时，新语言的实时（volatile）结果需距上一次有效结果超过该间隔，避免两种语言互相抢占。
-    private static let languageSwitchGrace: TimeInterval = 2.0
+    /// 错配语言的乱码置信度上限很低（实测 ≤ 0.21），匹配语言通常 ≥ 0.84。
+    /// 当前语言沿用结果的门槛较低，避免弱读被漏掉；首次判定 / 切换语言要求更高门槛。
+    private static let keepConfidence: Double = 0.3
+    private static let switchConfidence: Double = 0.5
+    /// 读不到置信度属性时的中性估计；此时切换改用「连续多次一致」来判定。
+    private static let neutralConfidence: Double = 0.6
+    /// 当前语言超过该时长没有可信结果，视为已停说，允许其他语言接管。
+    private static let activeFreshness: TimeInterval = 1.5
+    /// 连续挑战计数的时间窗口：两次一致间隔超过该值则重新计数。
+    private static let challengerWindow: TimeInterval = 2.5
+    /// 当前语言仍在活跃产出时，新语言的置信度需高出该幅度才允许切换。
+    private static let switchAdvantage: Double = 0.1
 
     private struct Lane {
         let language: SourceLanguage
@@ -30,7 +38,12 @@ final class AutoSourceTranscriber {
     /// 当前生效的语言（用于过滤其他通道的实时结果）。只在 `arbitrationLock` 内读写。
     private let arbitrationLock = NSLock()
     private var activeLanguage: SourceLanguage?
-    private var lastAcceptedAt = Date.distantPast
+    private var activeConfidence: Double = 0
+    private var activeLastAt = Date.distantPast
+    /// 正在挑战当前语言的候选语言与连续一致次数。
+    private var challenger: SourceLanguage?
+    private var challengerCount = 0
+    private var challengerLastAt = Date.distantPast
 
     init(languages: [SourceLanguage] = SourceLanguage.autoDetectCandidates, fastResults: Bool = true) {
         for language in languages {
@@ -132,7 +145,11 @@ final class AutoSourceTranscriber {
         }
         arbitrationLock.lock()
         activeLanguage = nil
-        lastAcceptedAt = .distantPast
+        activeConfidence = 0
+        activeLastAt = .distantPast
+        challenger = nil
+        challengerCount = 0
+        challengerLastAt = .distantPast
         arbitrationLock.unlock()
     }
 
@@ -144,37 +161,79 @@ final class AutoSourceTranscriber {
         // 字符特征校验：只接受与该通道语言一致的结果（日文含假名、韩文含谚文、英文含拉丁字母）。
         guard Self.detectedLanguage(for: trimmed) == language else { return }
         // 过短结果不参与仲裁：错配语言的通道常吐 1 个假名 / 1 个字母的乱码
-        // （实测英语语音下日语通道只给出「あ」），这类结果一旦被接受就会把错误语言锁成当前语言，
-        // 并不断刷新 lastAcceptedAt，把正确语言的输出一直挡在切换冷静期之外。
+        // （实测英语语音下日语通道只给出「あ」），一旦被接受就会把错误语言锁成当前语言。
         guard Self.isSubstantial(trimmed) else { return }
-        // 置信度过滤：错配语言的通道会输出低置信度的“乱码”。
-        if let confidence = Self.averageConfidence(of: attributed), confidence < Self.minimumConfidence {
-            return
-        }
 
-        if !isFinal {
-            let now = Date()
-            arbitrationLock.lock()
-            let canAccept: Bool
-            if let active = activeLanguage, active != language {
-                canAccept = now.timeIntervalSince(lastAcceptedAt) >= Self.languageSwitchGrace
-            } else {
-                canAccept = true
-            }
-            if canAccept {
-                activeLanguage = language
-                lastAcceptedAt = now
-            }
-            arbitrationLock.unlock()
-            guard canAccept else { return }
-        } else {
-            arbitrationLock.lock()
-            activeLanguage = language
-            lastAcceptedAt = Date()
-            arbitrationLock.unlock()
-        }
+        let measured = Self.averageConfidence(of: attributed)
+        let confidence = measured ?? Self.neutralConfidence
+        guard arbitrate(
+            language: language,
+            confidence: confidence,
+            isFinal: isFinal,
+            hasMeasuredConfidence: measured != nil
+        ) else { return }
 
         onResult?(language, trimmed, isFinal)
+    }
+
+    /// 决定这次结果是否采信、是否切换当前语言。
+    /// 思路：当前语言「宽进」（刷新活跃时间即可继续沿用），换语言「严出」——
+    /// 新语言要置信度更高且连续多次一致，或当前语言已经停说，才允许切换。
+    /// 这样英语语音下日语 / 韩语通道的偶尔乱码（低置信度）就无法抢占当前语言。
+    private func arbitrate(
+        language: SourceLanguage,
+        confidence: Double,
+        isFinal: Bool,
+        hasMeasuredConfidence: Bool
+    ) -> Bool {
+        let now = Date()
+        arbitrationLock.lock()
+        defer { arbitrationLock.unlock() }
+
+        // 1) 就是当前语言：按较低门槛沿用，按时刷新活跃时间与置信度。
+        if activeLanguage == language {
+            guard confidence >= Self.keepConfidence || isFinal else { return false }
+            challenger = nil
+            challengerCount = 0
+            activeLastAt = now
+            activeConfidence = activeConfidence == 0
+                ? confidence
+                : activeConfidence * 0.6 + confidence * 0.4
+            return true
+        }
+
+        // 2) 首次判定或切换：要求更高的置信度。
+        guard confidence >= Self.switchConfidence else { return false }
+        let activeAge = now.timeIntervalSince(activeLastAt)
+        let activeFresh = activeLanguage != nil && activeAge < Self.activeFreshness
+        let hasAdvantage = !hasMeasuredConfidence || confidence >= activeConfidence + Self.switchAdvantage
+        // 当前语言仍在持续产出可信结果、新语言又没明显更高置信度：视为错配通道的干扰。
+        guard !activeFresh || hasAdvantage else {
+            challenger = nil
+            challengerCount = 0
+            return false
+        }
+
+        if challenger == language, now.timeIntervalSince(challengerLastAt) < Self.challengerWindow {
+            challengerCount += 1
+        } else {
+            challenger = language
+            challengerCount = 1
+        }
+        challengerLastAt = now
+
+        // 首次判定只需一次高置信结果；切换需要连续两次一致（读不到置信度时三次），
+        // 但当前语言已停说且新语言置信度很高时，一次即可接管。
+        let needed = activeLanguage == nil ? 1 : (hasMeasuredConfidence ? 2 : 3)
+        let strongTakeover = !activeFresh && hasMeasuredConfidence && confidence >= 0.8
+        guard challengerCount >= needed || strongTakeover else { return false }
+
+        activeLanguage = language
+        activeConfidence = confidence
+        activeLastAt = now
+        challenger = nil
+        challengerCount = 0
+        return true
     }
 
     /// 平均整段文本的每词置信度（0-1）；读不到置信度时返回 nil（交给字符特征仲裁兜底）。
@@ -207,6 +266,8 @@ final class AutoSourceTranscriber {
     }
 
     /// 根据字符特征判断一段文本属于哪种外语；无法判断时返回 nil。
+    /// 按主导文字系统判断，句子里夹少量外来词不影响结论：
+    /// 例如英语句子里混进一个假名时，仍判为英语而不是日语。
     static func detectedLanguage(for text: String) -> SourceLanguage? {
         var han = 0, kana = 0, hangul = 0, latin = 0
         for scalar in text.unicodeScalars {
@@ -219,9 +280,9 @@ final class AutoSourceTranscriber {
             default: break
             }
         }
-        if hangul > 0, hangul >= max(han, latin) { return .korean }
-        if kana > 0 { return .japanese }
-        if latin > 0, latin >= han { return .english }
+        if hangul >= 2, hangul >= max(han, latin) { return .korean }
+        if kana >= 2, kana + han >= latin { return .japanese }
+        if latin >= 4, latin > han + kana + hangul { return .english }
         return nil
     }
 }
