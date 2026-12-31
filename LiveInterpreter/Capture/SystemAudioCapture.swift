@@ -36,17 +36,6 @@ final class SystemAudioCapture: NSObject {
     private var didReceiveAudio = false
     private let recoveryLimit = 3
 
-    // MARK: 长时间无音源自动结束
-    // 被采集 App 被关闭时系统可能不上报任何采集错误、只是不再有有效音频；
-    // 连续 `silenceTimeout` 秒没有超过阈值的音频就按正常结束通知上层结束同传。
-    /// 无有效音源的判定时长（秒）。取较长值，避免正常的台词停顿 / 短暂无声被误判。
-    private static let silenceTimeout: TimeInterval = 60
-    /// 有效音频峰值阈值（约 -54 dBFS）：低于它视为静音（含全零静音缓冲）。
-    private static let audiblePeak: Float = 0.002
-    private var silenceTimer: DispatchSourceTimer?
-    private var lastAudibleAt: Date?
-    private var silenceWatchdogSuspended = false
-
     // MARK: - 生命周期
 
     /// 弹出系统共享面板（屏幕 + 音频）。用户确认后才会真正开始采集。
@@ -70,7 +59,6 @@ final class SystemAudioCapture: NSObject {
     func stop() async {
         startGeneration &+= 1
         if Self.activePresenter === self { Self.activePresenter = nil }
-        disarmSilenceWatchdog()
         recoveryTask?.cancel()
         recoveryTask = nil
         lastFilter = nil
@@ -150,7 +138,6 @@ final class SystemAudioCapture: NSObject {
                     return
                 }
                 self.stream = newStream
-                armSilenceWatchdog()
                 if !isRecovery {
                     onStarted?()
                 }
@@ -272,79 +259,6 @@ final class SystemAudioCapture: NSObject {
         }
     }
 
-    // MARK: - 静音看门狗
-
-    /// 采集流真正跑起来后启动 / 重置看门狗（都在音频串行队列上操作，避免与音频回调竞争）。
-    private func armSilenceWatchdog() {
-        audioQueue.async { [weak self] in
-            guard let self else { return }
-            self.silenceTimer?.cancel()
-            self.lastAudibleAt = Date()
-            let timer = DispatchSource.makeTimerSource(queue: self.audioQueue)
-            timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
-            timer.setEventHandler { [weak self] in
-                self?.checkSilenceTimeout()
-            }
-            timer.resume()
-            self.silenceTimer = timer
-        }
-    }
-
-    private func disarmSilenceWatchdog() {
-        audioQueue.async { [weak self] in
-            guard let self else { return }
-            self.silenceTimer?.cancel()
-            self.silenceTimer = nil
-            self.lastAudibleAt = nil
-        }
-    }
-
-    /// 暂停同传时挂起看门狗（源音视频本就暂停，不能算静音超时）；恢复时重新计时。
-    func setSilenceWatchdogSuspended(_ suspended: Bool) {
-        audioQueue.async { [weak self] in
-            guard let self else { return }
-            self.silenceWatchdogSuspended = suspended
-            if !suspended, self.silenceTimer != nil {
-                self.lastAudibleAt = Date()
-            }
-        }
-    }
-
-    private func checkSilenceTimeout() {
-        guard !silenceWatchdogSuspended, let last = lastAudibleAt else { return }
-        guard Date().timeIntervalSince(last) >= Self.silenceTimeout else { return }
-        silenceTimer?.cancel()
-        silenceTimer = nil
-        lastAudibleAt = nil
-        log("长时间无有效音源（\(Int(Self.silenceTimeout)) 秒），自动结束同传")
-        onStopped?(nil)
-    }
-
-    /// 音频缓冲峰值（0~1）；读不到采样时按 0 处理。
-    private static func peakLevel(of buffer: AVAudioPCMBuffer) -> Float {
-        let frameCount = Int(buffer.frameLength)
-        guard frameCount > 0 else { return 0 }
-        if let channels = buffer.floatChannelData {
-            let samples = channels[0]
-            var peak: Float = 0
-            for index in 0..<frameCount {
-                let value = abs(samples[index])
-                if value > peak { peak = value }
-            }
-            return peak
-        }
-        if let channels = buffer.int16ChannelData {
-            let samples = channels[0]
-            var peak = 0
-            for index in 0..<frameCount {
-                let value = abs(Int(samples[index]))
-                if value > peak { peak = value }
-            }
-            return Float(peak) / 32768
-        }
-        return 0
-    }
-
     private func startCapture(_ stream: SCStream) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             stream.startCapture { error in
@@ -393,9 +307,6 @@ extension SystemAudioCapture: SCStreamOutput {
         if !didReceiveAudio {
             didReceiveAudio = true
             recoveryAttempts = 0
-        }
-        if Self.peakLevel(of: buffer) >= Self.audiblePeak {
-            lastAudibleAt = Date()
         }
         onBuffer?(buffer)
     }
