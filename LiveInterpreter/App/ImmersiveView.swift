@@ -20,6 +20,8 @@ struct ImmersiveView: View {
     @State private var page: Page = .home
     @State private var showHelp = false
     @State private var showDiagnostics = false
+    /// 设置页语言方向：当前展开底部选择弹层的一侧。
+    @State private var languagePickerSide: LanguagePickerSide?
 
     var body: some View {
         ZStack {
@@ -42,6 +44,21 @@ struct ImmersiveView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .sheet(isPresented: $showHelp) { helpSheet }
+        .sheet(item: $languagePickerSide) { side in
+            LanguagePickerSheet(
+                title: side == .source ? "选择源语言" : "选择译文语言",
+                subtitle: side == .source ? "左侧为要识别的说话语言" : "右侧为翻译后播出的语言",
+                options: side == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases,
+                selected: side == .source ? interpreter.sourceChoice : interpreter.targetChoice,
+                onSelect: { choice in
+                    if side == .source {
+                        interpreter.selectSourceLanguage(choice)
+                    } else {
+                        interpreter.selectTargetLanguage(choice)
+                    }
+                }
+            )
+        }
         .sheet(isPresented: $showDiagnostics) {
             PipDiagnosticsSheet(
                 log: immersive.pip.diagnosticLog,
@@ -377,10 +394,10 @@ struct ImmersiveView: View {
     private var languageRow: some View {
         HStack(spacing: 10) {
             languagePill(
+                side: .source,
                 choice: interpreter.sourceChoice,
-                options: LanguageChoice.sourceCases,
                 accessibilityName: "源语言"
-            ) { interpreter.selectSourceLanguage($0) }
+            )
 
             Button {
                 interpreter.direction = interpreter.direction.isReverse
@@ -399,31 +416,20 @@ struct ImmersiveView: View {
             .accessibilityLabel("切换翻译方向")
 
             languagePill(
+                side: .target,
                 choice: interpreter.targetChoice,
-                options: LanguageChoice.allCases,
                 accessibilityName: "译文语言"
-            ) { interpreter.selectTargetLanguage($0) }
+            )
         }
     }
 
     private func languagePill(
+        side: LanguagePickerSide,
         choice: LanguageChoice,
-        options: [LanguageChoice],
-        accessibilityName: String,
-        onSelect: @escaping (LanguageChoice) -> Void
+        accessibilityName: String
     ) -> some View {
-        Menu {
-            ForEach(options) { option in
-                Button {
-                    onSelect(option)
-                } label: {
-                    if option == choice {
-                        Label(option.displayName, systemImage: "checkmark")
-                    } else {
-                        Text(option.displayName)
-                    }
-                }
-            }
+        Button {
+            languagePickerSide = side
         } label: {
             HStack(spacing: 5) {
                 Text(choice.displayName)

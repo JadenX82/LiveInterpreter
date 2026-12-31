@@ -7,6 +7,9 @@ struct ConversationView: View {
     @ObservedObject var conversation: ConversationController
     let onBack: () -> Void
 
+    /// 当前展开语言选择弹层的一侧；nil 表示未展开。
+    @State private var languagePickerSide: LanguagePickerSide?
+
     var body: some View {
         ZStack {
             background
@@ -25,6 +28,21 @@ struct ConversationView: View {
         .safeAreaInset(edge: .bottom) {
             controlBar
         }
+        .sheet(item: $languagePickerSide) { side in
+            LanguagePickerSheet(
+                title: side == .source ? "选择我的语言" : "选择对方语言",
+                subtitle: side == .source ? "我说话时使用、并翻译成对方语言" : "对方说话时使用、并翻译成我的语言",
+                options: LanguageChoice.conversationCases,
+                selected: side == .source ? conversation.myChoice : conversation.otherChoice,
+                onSelect: { choice in
+                    if side == .source {
+                        conversation.selectMyLanguage(choice)
+                    } else {
+                        conversation.selectOtherLanguage(choice)
+                    }
+                }
+            )
+        }
     }
 
     // MARK: - 背景
@@ -38,18 +56,8 @@ struct ConversationView: View {
 
     private var languageBar: some View {
         HStack(spacing: 12) {
-            Menu {
-                ForEach(LanguageChoice.conversationCases) { choice in
-                    Button {
-                        conversation.selectMyLanguage(choice)
-                    } label: {
-                        if choice == conversation.myChoice {
-                            Label(choice.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(choice.displayName)
-                        }
-                    }
-                }
+            Button {
+                languagePickerSide = .source
             } label: {
                 languageLabel(
                     conversation.myLanguage.displayName,
@@ -62,24 +70,14 @@ struct ConversationView: View {
             .disabled(conversation.isBusy)
             .opacity(conversation.isBusy ? 0.55 : 1)
             .accessibilityLabel("我的语言：\(conversation.myLanguage.displayName)")
-            .accessibilityHint("点按打开下拉菜单选择我的语言")
+            .accessibilityHint("点按打开语言选择面板")
 
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            Menu {
-                ForEach(LanguageChoice.conversationCases) { choice in
-                    Button {
-                        conversation.selectOtherLanguage(choice)
-                    } label: {
-                        if choice == conversation.otherChoice {
-                            Label(choice.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(choice.displayName)
-                        }
-                    }
-                }
+            Button {
+                languagePickerSide = .target
             } label: {
                 languageLabel(
                     conversation.otherLanguage.displayName,
@@ -92,7 +90,7 @@ struct ConversationView: View {
             .disabled(conversation.isBusy)
             .opacity(conversation.isBusy ? 0.55 : 1)
             .accessibilityLabel("对方语言：\(conversation.otherLanguage.displayName)")
-            .accessibilityHint("点按打开下拉菜单选择对方语言")
+            .accessibilityHint("点按打开语言选择面板")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

@@ -189,6 +189,165 @@ struct GlassCircleButton: View {
 /// 功能页顶部的语言方向栏：左「源语言」、中间可点按切换方向、右「译文语言」。
 /// 两侧标签都是下拉菜单（源语言可选：自动识别 / 中文 / 英语 / 日语 / 韩语；译文语言不含自动识别），
 /// 用户可直接选择翻译方向；同声传译、沉浸式翻译与对话翻译共用同一套下拉样式。
+/// 底部弹层选择语言时，标记当前选的是源语言还是译文语言。
+enum LanguagePickerSide: String, Identifiable {
+    case source
+    case target
+
+    var id: String { rawValue }
+}
+
+/// 语言选择底部弹层：标题 + 说明 + 带彩色字标的语言列表 + 取消。
+/// 同传方向栏与沉浸式设置页共用。
+struct LanguagePickerSheet: View {
+    let title: String
+    let subtitle: String
+    let options: [LanguageChoice]
+    let selected: LanguageChoice
+    let onSelect: (LanguageChoice) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(title)
+                .font(.system(size: 16, weight: .bold))
+                .padding(.top, 22)
+
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
+
+            VStack(spacing: 2) {
+                ForEach(options) { option in
+                    Button {
+                        onSelect(option)
+                        dismiss()
+                    } label: {
+                        row(option)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+
+            Spacer(minLength: 12)
+
+            Button {
+                dismiss()
+            } label: {
+                Text("取消")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.82))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(
+                        Color(uiColor: .secondarySystemFill),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+        }
+        .presentationDetents([.height(CGFloat(options.count) * 58 + 190)])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(24)
+        .presentationBackground(Color(uiColor: .systemBackground))
+    }
+
+    private func row(_ option: LanguageChoice) -> some View {
+        let isSelected = option == selected
+        return HStack(spacing: 12) {
+            icon(option)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(option.displayName)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(caption(for: option))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            if isSelected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Palette.teal)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(isSelected ? Palette.teal.opacity(0.10) : Color.clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func caption(for option: LanguageChoice) -> String {
+        option == .auto ? "英语 / 日语 / 韩语 自动判断" : option.nativeName
+    }
+
+    private func icon(_ option: LanguageChoice) -> some View {
+        ZStack {
+            if option == .auto {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Palette.teal, Palette.blue],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "sparkles")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+            } else {
+                Circle().fill(iconColor(for: option))
+                Text(glyph(for: option))
+                    .font(.system(size: glyphSize(for: option), weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 36, height: 36)
+        .accessibilityHidden(true)
+    }
+
+    private func iconColor(for option: LanguageChoice) -> Color {
+        switch option {
+        case .auto: return Palette.teal
+        case .chinese: return Color(red: 0.94, green: 0.42, blue: 0.35)
+        case .english: return Color(red: 0.25, green: 0.48, blue: 0.88)
+        case .japanese: return Color(red: 0.89, green: 0.42, blue: 0.66)
+        case .korean: return Color(red: 0.55, green: 0.44, blue: 0.88)
+        }
+    }
+
+    private func glyph(for option: LanguageChoice) -> String {
+        switch option {
+        case .auto: return "自"
+        case .chinese: return "文"
+        case .english: return "EN"
+        case .japanese: return "あ"
+        case .korean: return "한"
+        }
+    }
+
+    private func glyphSize(for option: LanguageChoice) -> CGFloat {
+        switch option {
+        case .auto: return 12
+        case .chinese, .japanese: return 14
+        case .english: return 11.5
+        case .korean: return 12.5
+        }
+    }
+}
+
 struct LanguageDirectionBar: View {
     /// 当前源语言（说话语言）。
     let source: LanguageChoice
@@ -200,14 +359,16 @@ struct LanguageDirectionBar: View {
     let onSelectTarget: (LanguageChoice) -> Void
     let onSwap: () -> Void
 
+    /// 当前展开语言选择弹层的一侧；nil 表示未展开。
+    @State private var activePicker: LanguagePickerSide?
+
     var body: some View {
         HStack(spacing: 12) {
             chip(
                 choice: source,
                 emphasized: true,
                 accessibilityName: "源语言",
-                isLocked: isLocked,
-                action: onSelectSource
+                isLocked: isLocked
             )
 
             Button(action: onSwap) {
@@ -226,34 +387,37 @@ struct LanguageDirectionBar: View {
                 choice: target,
                 emphasized: false,
                 accessibilityName: "译文语言",
-                isLocked: isLocked,
-                action: onSelectTarget
+                isLocked: isLocked
             )
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .cardSurface()
+        .sheet(item: $activePicker) { side in
+            LanguagePickerSheet(
+                title: side == .source ? "选择源语言" : "选择译文语言",
+                subtitle: side == .source ? "左侧为要识别的说话语言" : "右侧为翻译后播出的语言",
+                options: side == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases,
+                selected: side == .source ? source : target,
+                onSelect: { choice in
+                    if side == .source {
+                        onSelectSource(choice)
+                    } else {
+                        onSelectTarget(choice)
+                    }
+                }
+            )
+        }
     }
 
     private func chip(
         choice: LanguageChoice,
         emphasized: Bool,
         accessibilityName: String,
-        isLocked: Bool,
-        action: @escaping (LanguageChoice) -> Void
+        isLocked: Bool
     ) -> some View {
-        Menu {
-            ForEach(emphasized ? LanguageChoice.sourceCases : LanguageChoice.allCases) { option in
-                Button {
-                    action(option)
-                } label: {
-                    if option == choice {
-                        Label(option.displayName, systemImage: "checkmark")
-                    } else {
-                        Text(option.displayName)
-                    }
-                }
-            }
+        Button {
+            activePicker = emphasized ? .source : .target
         } label: {
             VStack(spacing: 2) {
                 HStack(spacing: 4) {
@@ -281,7 +445,7 @@ struct LanguageDirectionBar: View {
         .disabled(isLocked)
         .opacity(isLocked ? 0.55 : 1)
         .accessibilityLabel("\(accessibilityName)：\(choice.displayName)")
-        .accessibilityHint("点按打开下拉菜单选择语言")
+        .accessibilityHint("点按打开语言选择面板")
     }
 }
 
