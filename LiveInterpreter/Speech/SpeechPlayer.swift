@@ -58,8 +58,8 @@ final class SpeechPlayer: NSObject {
     /// 英文播报口音（仅当待播报内容为英文时生效）。
     var englishAccent: EnglishAccent = .american
 
-    /// 待播队列上限：超过就丢最旧的，避免译文越积越晚。
-    private let maxPending = 2
+    /// 待播队列上限：增量播报按片段入队，适当放大避免片段密集时丢内容；超过仍丢最旧的，避免越积越晚。
+    private let maxPending = 6
 
     override init() {
         super.init()

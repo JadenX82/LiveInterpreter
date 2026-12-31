@@ -139,6 +139,14 @@ final class Interpreter: ObservableObject {
     private var speculativeTranslation: String?
     private var speculativeTranslationKey = ""
 
+    /// 同声增量播报：把 volatile 实时原文按“稳定前缀”切成片段，边识别边翻译边播报，不等整句 final。
+    /// 字幕仍按整句显示；`partialTranslator` 专用于片段翻译，串行任务保证片段顺序。
+    private var partialTranslator: TranslationEngine?
+    private var partialTask: Task<Void, Never>?
+    private var partialLastVolatile = ""
+    private var partialCommittedSource = ""
+    private var partialGeneration = 0
+
     var isBusy: Bool {
         switch status {
         case .preparing, .listening, .paused:
@@ -210,6 +218,7 @@ final class Interpreter: ObservableObject {
         errorMessage = nil
         liveSource = ""
         resetSpeculativeTranslation()
+        resetPartialPlayback()
 
         let language = sourceLanguage
         let currentDirection = direction
@@ -233,6 +242,7 @@ final class Interpreter: ObservableObject {
             engine = transcription
             translator = TranslationEngine(source: language, direction: currentDirection)
             speculativeTranslator = TranslationEngine(source: language, direction: currentDirection)
+            partialTranslator = TranslationEngine(source: language, direction: currentDirection)
             targetSpeechLanguage = SpeechLanguage(direction: currentDirection, foreign: language)
 
             // 已定稿的句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
@@ -297,6 +307,7 @@ final class Interpreter: ObservableObject {
         liveSource = ""
         flushPendingFinal()
         resetSpeculativeTranslation()
+        resetPartialPlayback()
         await liveActivity.setPaused(true)
     }
 
@@ -361,9 +372,11 @@ final class Interpreter: ObservableObject {
         // 送入翻译的仍是识别原文本（保留繁体/粤语用字，避免粤语→普通话词表失配）。
         liveSource = subtitleSourceText(text)
         if isFinal {
+            flushPartialOnFinal(text)
             enqueueFinal(text)
         } else {
             scheduleSpeculativeTranslation(for: text)
+            advancePartialPlayback(for: text)
         }
     }
 
@@ -440,7 +453,6 @@ final class Interpreter: ObservableObject {
                     guard !translation.isEmpty else { break }
                     self.speculativeTranslation = translation
                     self.speculativeTranslationKey = key
-                    self.prewarmNeuralVoiceIfNeeded(translation)
                 } catch {
                     break
                 }
@@ -451,13 +463,138 @@ final class Interpreter: ObservableObject {
         }
     }
 
-    /// 预翻译结果若会走神经语音播报，提前后台合成并缓存：定稿命中预翻译时可直接出声，省去整句合成等待。
-    private func prewarmNeuralVoiceIfNeeded(_ translation: String) {
-        guard targetSpeechLanguage == .chinese else { return }
-        let text = SpeechRepeatFilter.collapse(translation.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !text.isEmpty, !SpeechPlayer.isPredominantlyEnglish(text), NeuralVoiceEngine.hasModel(for: voiceStyle) else { return }
-        let speed = max(0.5, min(2.0, speechRate.neuralSpeed * voiceStyle.rate))
-        NeuralVoiceEngine.shared.prewarm(text: text, style: voiceStyle, speed: speed)
+    // MARK: - 同声增量播报（不等整句 final，边说边翻译边播）
+
+    /// 片段最小长度（感知字数：中文按字、英文按词）：攒够才切，避免过碎过频的合成/播报。
+    private static let partialMinLength = 8
+    /// 片段最大长度（感知字数）：没有标点时强制切分的上限，避免一大段迟迟不播。
+    private static let partialMaxLength = 22
+    /// 可安全切分的标点：在这些标点之后立刻成段，语义更完整。
+    private static let partialPunctuation: Set<Character> = [
+        "，", "。", "！", "？", "；", "：", "、", "…", ",", ".", "!", "?", ";", ":", "\n"
+    ]
+
+    /// volatile 文本推进：取连续两版实时原文的最长公共前缀作为“已稳定”部分，
+    /// 在稳定前缀里按标点 / 长度切出片段，送翻译并立即播报，不等整句 final。
+    private func advancePartialPlayback(for text: String) {
+        let previous = partialLastVolatile
+        partialLastVolatile = text
+        guard !previous.isEmpty else { return }
+
+        let chars = Array(text)
+        let stableCount = Self.commonPrefixCount(previous, text)
+        guard stableCount > 0 else { return }
+        let stableText = String(chars.prefix(stableCount))
+
+        let committed = partialCommittedSource
+        let committedCount: Int
+        if stableText.hasPrefix(committed) {
+            committedCount = committed.count
+        } else {
+            // 识别修正了已播前缀：从新文本的公共前缀处重新记录，避免重复播报。
+            committedCount = Self.commonPrefixCount(committed, stableText)
+            partialCommittedSource = String(stableText.prefix(committedCount))
+        }
+        guard stableCount > committedCount else { return }
+
+        let pending = String(chars[committedCount..<stableCount])
+        guard Self.perceivedLength(pending) >= Self.partialMinLength else { return }
+
+        let cut = Self.partialCutIndex(
+            in: chars,
+            committedCount: committedCount,
+            stableCount: stableCount
+        )
+        guard cut > committedCount else { return }
+        let chunk = String(chars[committedCount..<cut])
+        partialCommittedSource = String(chars[..<cut])
+        enqueuePartialSpeech(chunk)
+    }
+
+    /// 在已稳定区间里选切点：优先标点后（语义完整），否则攒到最大长度强制切（英文尽量切在空格）。
+    private static func partialCutIndex(
+        in chars: [Character],
+        committedCount: Int,
+        stableCount: Int
+    ) -> Int {
+        let text = String(chars[committedCount..<stableCount])
+        var punctuationCut = 0
+        var index = committedCount
+        while index < stableCount {
+            if partialPunctuation.contains(chars[index]) {
+                let cut = index + 1
+                if perceivedLength(String(chars[committedCount..<cut])) >= partialMinLength {
+                    punctuationCut = cut
+                }
+            }
+            index += 1
+        }
+        if punctuationCut > committedCount { return punctuationCut }
+
+        guard perceivedLength(text) >= partialMaxLength else { return committedCount }
+        if containsCJK(text) {
+            return min(stableCount, committedCount + partialMaxLength)
+        }
+        if let space = chars[committedCount..<stableCount].lastIndex(of: " "), space > committedCount {
+            return space
+        }
+        return stableCount
+    }
+
+    /// final 到来时，把还没播过的剩余原文作为最后一段送翻译播报，并清空本句增量状态。
+    private func flushPartialOnFinal(_ text: String) {
+        let committed = partialCommittedSource
+        let remaining: String
+        if committed.isEmpty {
+            remaining = text
+        } else if text.hasPrefix(committed) {
+            remaining = String(text.dropFirst(committed.count))
+        } else {
+            // 识别修正了已播前缀：从公共前缀之后继续，避免重复播报已播内容。
+            let common = Self.commonPrefixCount(committed, text)
+            remaining = String(text.dropFirst(common))
+        }
+        partialLastVolatile = ""
+        partialCommittedSource = ""
+        enqueuePartialSpeech(remaining)
+    }
+
+    /// 片段串行翻译并立即播报（走独立的 partialTranslator，顺序由链式任务保证）。
+    private func enqueuePartialSpeech(_ text: String) {
+        let chunk = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !chunk.isEmpty else { return }
+        let generation = partialGeneration
+        let previous = partialTask
+        partialTask = Task { [weak self] in
+            await previous?.value
+            guard let self, self.partialGeneration == generation,
+                  self.status == .listening, let translator = self.partialTranslator
+            else { return }
+            guard let translation = try? await translator.translate(chunk),
+                  !translation.isEmpty,
+                  self.partialGeneration == generation,
+                  self.status == .listening
+            else { return }
+            self.player.speak(translation, language: self.targetSpeechLanguage)
+        }
+    }
+
+    /// 丢弃在途的增量片段任务并清空本句增量状态（暂停、结束、重新开始时调用）。
+    private func resetPartialPlayback() {
+        partialGeneration &+= 1
+        partialTask?.cancel()
+        partialTask = nil
+        partialLastVolatile = ""
+        partialCommittedSource = ""
+    }
+
+    private static func commonPrefixCount(_ lhs: String, _ rhs: String) -> Int {
+        let left = Array(lhs)
+        let right = Array(rhs)
+        let limit = min(left.count, right.count)
+        var count = 0
+        while count < limit, left[count] == right[count] { count += 1 }
+        return count
     }
 
     /// 优先复用 volatile 阶段的预翻译结果（含仍在进行的预翻译任务），未命中再走正式翻译。
@@ -642,14 +779,14 @@ final class Interpreter: ObservableObject {
                 lines.removeFirst(lines.count - 60)
             }
 
-            let traceID = diagnostics.record(
+            // 字幕按整句显示与诊断；播报已由增片段路径（advancePartialPlayback / flushPartialOnFinal）完成，
+            // 这里不再重复播报整句。
+            _ = diagnostics.record(
                 source: sentence.text,
                 translation: translation,
                 finalizedAt: sentence.finalizedAt,
                 translatedAt: translatedAt
             )
-
-            player.speak(translation, id: traceID, language: targetSpeechLanguage)
         } catch {
             diagnostics.noteDrop()
             errorMessage = "翻译失败：\(error.localizedDescription)"
@@ -661,6 +798,7 @@ final class Interpreter: ObservableObject {
     private func cleanup() async {
         flushPendingFinal()
         resetSpeculativeTranslation()
+        resetPartialPlayback()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
         capture.onStarted = nil
@@ -679,6 +817,7 @@ final class Interpreter: ObservableObject {
         engine = nil
         translator = nil
         speculativeTranslator = nil
+        partialTranslator = nil
 
         player.stop()
         player.deactivateSession()
