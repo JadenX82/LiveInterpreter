@@ -82,21 +82,13 @@ struct ImmersiveView: View {
                 .lineLimit(1)
 
             HStack(spacing: 0) {
-                Button {
+                HeaderXButton(accessibilityLabel: page == .home ? "关闭" : "返回") {
                     if page == .home {
                         onBack()
                     } else {
                         withAnimation(.easeInOut(duration: 0.24)) { page = .home }
                     }
-                } label: {
-                    Image(systemName: page == .home ? "xmark" : "chevron.left")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(page == .home ? "关闭" : "返回")
 
                 Spacer(minLength: 0)
 
@@ -136,6 +128,7 @@ struct ImmersiveView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, progress in
@@ -303,6 +296,7 @@ struct ImmersiveView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, progress in
@@ -678,6 +672,7 @@ struct ImmersiveView: View {
                 .padding(20)
             }
             .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -1017,6 +1012,7 @@ struct PipDiagnosticsSheet: View {
                     }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("画中画诊断")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

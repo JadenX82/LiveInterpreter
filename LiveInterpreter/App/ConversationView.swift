@@ -144,6 +144,7 @@ struct ConversationView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 16)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
             } action: { _, progress in

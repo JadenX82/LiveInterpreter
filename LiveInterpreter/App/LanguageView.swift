@@ -33,6 +33,7 @@ struct LanguageView: View {
             moreSection
         }
         .listStyle(.insetGrouped)
+        .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, progress in

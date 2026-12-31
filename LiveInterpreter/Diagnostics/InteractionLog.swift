@@ -63,6 +63,7 @@ struct InteractionLogSheet: View {
                     }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("卡片交互诊断")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

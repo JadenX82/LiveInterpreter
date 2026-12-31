@@ -184,6 +184,24 @@ struct GlassCircleButton: View {
     }
 }
 
+/// 顶部栏左上角关闭 / 返回按钮：统一的「×」样式（与沉浸式翻译页一致）。
+struct HeaderXButton: View {
+    var accessibilityLabel: String = "关闭"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
 // MARK: - 翻译方向栏（源语言 ⇄ 译文语言）
 
 /// 功能页顶部的语言方向栏：左「源语言」、中间可点按切换方向、右「译文语言」。
@@ -603,12 +621,12 @@ struct PageHeader: View {
                 .lineLimit(1)
 
             HStack {
-                GlassCircleButton(systemImage: "chevron.left", accessibilityLabel: "返回", action: onBack)
+                HeaderXButton(accessibilityLabel: "关闭", action: onBack)
                 Spacer(minLength: 0)
             }
         }
         .frame(height: 44)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 8)
     }
 }
 

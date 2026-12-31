@@ -84,6 +84,7 @@ struct RootView: View {
                 .padding(.bottom, 32)
             }
             .scrollDisabled(dragKind != nil)
+            .scrollBounceBehavior(.basedOnSize)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
             } action: { _, progress in

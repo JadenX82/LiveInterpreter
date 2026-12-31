@@ -49,6 +49,7 @@ struct VoicePickerView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 28)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
             .navigationTitle("音色与语速")
             .navigationBarTitleDisplayMode(.inline)
@@ -58,11 +59,11 @@ struct VoicePickerView: View {
                         preview.stop()
                         dismiss()
                     } label: {
-                        Image(systemName: "chevron.left")
+                        Image(systemName: "xmark")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
                     }
-                    .accessibilityLabel("返回")
+                    .accessibilityLabel("关闭")
                 }
             }
             .onChange(of: speechRate) { _, _ in stopPreviewIfPlaying() }

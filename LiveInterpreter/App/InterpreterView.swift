@@ -33,6 +33,7 @@ struct InterpreterView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 28)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
             } action: { _, progress in
@@ -472,6 +473,7 @@ struct InterpreterDiagnosticsSheet: View {
                     }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("同传诊断日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
