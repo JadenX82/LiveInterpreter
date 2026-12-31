@@ -29,8 +29,12 @@ struct ImmersiveView: View {
 
     @State private var page: Page = .home
     @State private var screenTab: ScreenTab = .selection
-    /// 屏幕内容翻译选区（归一化 0...1，相对共享画面）。
-    @State private var selectionRect: CGRect = ScreenSelectionStore.load()
+    /// 选区参考方向（竖屏 / 横屏）与对应选区（归一化 0...1，相对共享画面），两种方向各自保存。
+    @State private var selectionOrientation: ScreenOrientation = ScreenSelectionStore.loadOrientation()
+    @State private var selectionRect: CGRect = ScreenSelectionStore.load(ScreenSelectionStore.loadOrientation())
+    /// 顶部胶囊与横竖屏切换的滑块动画命名空间。
+    @Namespace private var screenTabIndicator
+    @Namespace private var orientationIndicator
     /// 设置页进入进度：0 = 完全在屏幕右侧外，1 = 完全进入（与全 App 推入转场一致）。
     @State private var settingsProgress: CGFloat = 0
     /// 是否正在通过左边缘右滑返回首页。
@@ -364,9 +368,9 @@ struct ImmersiveView: View {
                 if let error = immersive.errorMessage, !error.isEmpty {
                     errorBanner(error)
                 }
-                previewCard
-                languageRow
-                settingsCard
+                previewCard()
+                languageRow()
+                settingsCard()
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -411,11 +415,12 @@ struct ImmersiveView: View {
 
     // MARK: - 浮窗效果预览
 
-    private var previewCard: some View {
+    private func previewCard(compact: Bool = false) -> some View {
         let appearance = immersive.pip.appearance
         let isDark = appearance.theme.resolvedIsDark
         let sample = previewSample
-        let textSize = previewTextSize(for: appearance.fontSize)
+        let textSize = previewTextSize(for: appearance.fontSize) - (compact ? 1 : 0)
+        let cornerRadius: CGFloat = compact ? 16 : 18
         return VStack(alignment: .leading, spacing: 6) {
             if appearance.showSource {
                 Text(sample.source)
@@ -431,8 +436,8 @@ struct ImmersiveView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 164, alignment: .topLeading)
+        .padding(compact ? 13 : 16)
+        .frame(maxWidth: .infinity, minHeight: compact ? 130 : 164, alignment: .topLeading)
         .background(
             LinearGradient(
                 colors: isDark
@@ -441,13 +446,13 @@ struct ImmersiveView: View {
                 startPoint: .top,
                 endPoint: .bottom
             ),
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(Color.primary.opacity(isDark ? 0.08 : 0.05), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(0.05), radius: compact ? 8 : 10, x: 0, y: 4)
         .animation(.easeInOut(duration: 0.2), value: appearance)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("浮窗效果预览")
@@ -484,12 +489,13 @@ struct ImmersiveView: View {
         immersive.isBusy || interpreter.isBusy || screen.isBusy
     }
 
-    private var languageRow: some View {
-        HStack(spacing: 10) {
+    private func languageRow(compact: Bool = false) -> some View {
+        HStack(spacing: compact ? 8 : 10) {
             languagePill(
                 side: .source,
                 choice: interpreter.sourceChoice,
-                accessibilityName: "源语言"
+                accessibilityName: "源语言",
+                compact: compact
             )
 
             Button {
@@ -498,9 +504,9 @@ struct ImmersiveView: View {
                     : .chineseToForeign
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: compact ? 15 : 16, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 36, height: 44)
+                    .frame(width: compact ? 32 : 36, height: compact ? 40 : 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -511,7 +517,8 @@ struct ImmersiveView: View {
             languagePill(
                 side: .target,
                 choice: interpreter.targetChoice,
-                accessibilityName: "译文语言"
+                accessibilityName: "译文语言",
+                compact: compact
             )
         }
     }
@@ -519,14 +526,16 @@ struct ImmersiveView: View {
     private func languagePill(
         side: LanguagePickerSide,
         choice: LanguageChoice,
-        accessibilityName: String
+        accessibilityName: String,
+        compact: Bool = false
     ) -> some View {
-        Button {
+        let cornerRadius: CGFloat = compact ? 12 : 14
+        return Button {
             languagePickerSide = side
         } label: {
             HStack(spacing: 5) {
                 Text(choice.displayName)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: compact ? 14 : 15, weight: .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Image(systemName: "chevron.down")
@@ -535,17 +544,17 @@ struct ImmersiveView: View {
             }
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
-            .frame(height: 46)
+            .frame(height: compact ? 42 : 46)
             .background(
                 Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isDirectionLocked)
@@ -555,30 +564,30 @@ struct ImmersiveView: View {
 
     // MARK: - 浮窗设置卡片
 
-    private var settingsCard: some View {
+    private func settingsCard(compact: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Toggle("显示原文", isOn: showSourceBinding)
-                .font(.system(size: 15))
+                .font(.system(size: compact ? 14 : 15))
                 .tint(Palette.blue)
-                .frame(minHeight: 32)
+                .frame(minHeight: compact ? 28 : 32)
 
             Text("背景色")
-                .font(.system(size: 14))
+                .font(.system(size: compact ? 13 : 14))
                 .foregroundStyle(.primary)
-                .padding(.top, 18)
-                .padding(.bottom, 10)
+                .padding(.top, compact ? 14 : 18)
+                .padding(.bottom, compact ? 8 : 10)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ForEach(PipTheme.allCases) { theme in
-                    themeOption(theme)
+                    themeOption(theme, compact: compact)
                 }
             }
 
             Text("译文字号")
-                .font(.system(size: 14))
+                .font(.system(size: compact ? 13 : 14))
                 .foregroundStyle(.primary)
-                .padding(.top, 18)
-                .padding(.bottom, 10)
+                .padding(.top, compact ? 14 : 18)
+                .padding(.bottom, compact ? 8 : 10)
 
             Picker("译文字号", selection: fontSizeBinding) {
                 ForEach(PipFontSize.allCases) { size in
@@ -587,25 +596,25 @@ struct ImmersiveView: View {
             }
             .pickerStyle(.segmented)
         }
-        .padding(16)
+        .padding(compact ? 13 : 16)
         .immersiveCard()
     }
 
-    private func themeOption(_ theme: PipTheme) -> some View {
+    private func themeOption(_ theme: PipTheme, compact: Bool = false) -> some View {
         let selected = immersive.pip.appearance.theme == theme
         return Button {
             immersive.pip.appearance.theme = theme
         } label: {
-            VStack(spacing: 8) {
+            VStack(spacing: compact ? 6 : 8) {
                 ThemeSwatch(theme: theme)
                 Text(theme.title)
-                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .font(.system(size: compact ? 12 : 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Palette.blue : Color.primary.opacity(0.75))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 76)
+            .frame(height: compact ? 64 : 76)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(selected ? Palette.blue.opacity(0.07) : Color.clear)
@@ -689,15 +698,36 @@ struct ImmersiveView: View {
     private var screenPage: some View {
         VStack(spacing: 0) {
             screenTabPicker
-                .padding(.top, 6)
-                .padding(.bottom, 10)
-            switch screenTab {
-            case .selection:
-                screenSelectionTab
-            case .settings:
-                screenSettingsTab
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+            ZStack(alignment: .top) {
+                switch screenTab {
+                case .selection:
+                    screenSelectionTab
+                        .transition(screenTabTransition(edge: .leading))
+                case .settings:
+                    screenSettingsTab
+                        .transition(screenTabTransition(edge: .trailing))
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            startBar(
+                isBusy: screen.isBusy,
+                onStart: { beginScreenTranslation() },
+                onStop: { Task { await screen.stop() } }
+            )
+        }
+    }
+
+    /// 顶部胶囊切换页面时的左右平滑入场 / 出场转场（选区在左、设置在右）。
+    private func screenTabTransition(edge: Edge) -> AnyTransition {
+        .asymmetric(
+            insertion: .move(edge: edge).combined(with: .opacity),
+            removal: .move(edge: edge).combined(with: .opacity)
+        )
     }
 
     private var screenTabPicker: some View {
@@ -705,20 +735,21 @@ struct ImmersiveView: View {
             ForEach(ScreenTab.allCases) { tab in
                 let selected = screenTab == tab
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(.easeInOut(duration: 0.28)) {
                         screenTab = tab
                     }
                 } label: {
                     Text(tab.title)
-                        .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Palette.blue : Color.secondary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(height: 32)
                         .background {
                             if selected {
                                 Capsule()
                                     .fill(Color(uiColor: .secondarySystemGroupedBackground))
                                     .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 1)
+                                    .matchedGeometryEffect(id: "screenTab", in: screenTabIndicator)
                             }
                         }
                         .contentShape(Capsule())
@@ -729,28 +760,29 @@ struct ImmersiveView: View {
             }
         }
         .padding(3)
-        .frame(width: 220)
+        .frame(width: 200)
         .background(Color.primary.opacity(0.06), in: Capsule())
     }
 
-    /// 选区页：可拖动选区框的手机示意 + 语言方向（参考图 1 布局）。
+    /// 选区页：可拖动选区框的手机示意 + 横竖屏切换 + 语言方向（参考图 1 布局，整体紧凑一档）。
     private var screenSelectionTab: some View {
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
                 if let error = screen.errorMessage, !error.isEmpty {
                     errorBanner(error)
                 }
-                ScreenSelectionEditor(selection: $selectionRect) { rect in
-                    ScreenSelectionStore.save(rect)
+                ScreenSelectionEditor(selection: $selectionRect, orientation: selectionOrientation) { rect in
+                    ScreenSelectionStore.save(rect, for: selectionOrientation)
                     if screen.isBusy {
                         screen.updateSelection(rect)
                     }
                 }
-                languageRow
+                orientationSwitch
+                languageRow(compact: true)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 14)
+            .padding(.top, 2)
+            .padding(.bottom, 16)
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
@@ -758,30 +790,74 @@ struct ImmersiveView: View {
             headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, progress in
             headerProgress = progress
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            startBar(
-                isBusy: screen.isBusy,
-                onStart: { beginScreenTranslation() },
-                onStop: { Task { await screen.stop() } }
-            )
         }
     }
 
-    /// 设置页：复用音视频翻译的浮窗效果预览、语言方向与显示偏好设置。
+    /// 手机示意下方：竖屏 / 横屏切换。
+    private var orientationSwitch: some View {
+        HStack(spacing: 0) {
+            ForEach(ScreenOrientation.allCases) { mode in
+                let selected = selectionOrientation == mode
+                Button {
+                    switchOrientation(to: mode)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: mode.symbolName)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(mode.title)
+                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    }
+                    .foregroundStyle(selected ? Palette.blue : Color.secondary)
+                    .frame(width: 82, height: 32)
+                    .background {
+                        if selected {
+                            Capsule()
+                                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 1)
+                                .matchedGeometryEffect(id: "orientation", in: orientationIndicator)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(mode.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .frame(maxWidth: .infinity)
+    }
+
+    /// 切换横屏 / 竖屏：各自恢复该方向上次的选区；运行中立即按新选区重新识别。
+    private func switchOrientation(to mode: ScreenOrientation) {
+        guard mode != selectionOrientation else { return }
+        ScreenSelectionStore.save(selectionRect, for: selectionOrientation)
+        let rect = ScreenSelectionStore.load(mode)
+        withAnimation(.easeInOut(duration: 0.26)) {
+            selectionOrientation = mode
+            selectionRect = rect
+        }
+        ScreenSelectionStore.saveOrientation(mode)
+        if screen.isBusy {
+            screen.updateSelection(rect)
+        }
+    }
+
+    /// 设置页：复用音视频翻译的浮窗效果预览、语言方向与显示偏好设置（整体紧凑一档）。
     private var screenSettingsTab: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 if let error = screen.errorMessage, !error.isEmpty {
                     errorBanner(error)
                 }
-                previewCard
-                languageRow
-                settingsCard
+                previewCard(compact: true)
+                languageRow(compact: true)
+                settingsCard(compact: true)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 14)
+            .padding(.top, 2)
+            .padding(.bottom, 16)
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
@@ -789,13 +865,6 @@ struct ImmersiveView: View {
             headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, progress in
             headerProgress = progress
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            startBar(
-                isBusy: screen.isBusy,
-                onStart: { beginScreenTranslation() },
-                onStop: { Task { await screen.stop() } }
-            )
         }
     }
 
@@ -903,9 +972,9 @@ struct ImmersiveView: View {
 
     @ViewBuilder
     private var screenHelpSteps: some View {
-        helpStep(1, "选择翻译区", "在「屏幕内容翻译」页的「选区」中拖动矩形框，框选要翻译的区域；也可切到「设置」调整浮窗样式与语言方向。")
+        helpStep(1, "选择翻译区", "在「屏幕内容翻译」页的「选区」中拖动矩形框，框选要翻译的区域；下方可切换「竖屏 / 横屏」，也可切到「设置」调整浮窗样式与语言方向。")
         helpStep(2, "选择共享内容", "点「快捷开启」或「立即开启」，在系统共享面板中选择正在浏览的网页、文章、文档、短信、邮件等。")
-        helpStep(3, "查看译文", "画中画浮窗会显示所选区域的原文与译文，并随内容变化自动更新；可拖动位置、调整大小。")
+        helpStep(3, "查看译文", "切到要翻译的内容后自动开始识别，画中画浮窗显示所选区域的原文与译文并随内容变化更新；停留在本 App 时暂不识别，浮窗会提示不要遮挡识别区域。")
         helpStep(4, "结束翻译", "关闭浮窗，或在页面 / 首页点「停止」即可结束屏幕共享。")
         Text("提示：本功能只采集你选择的屏幕内容，在本机完成文字识别与翻译，不读取声音，也不会上传内容。")
             .font(.footnote)
@@ -938,7 +1007,8 @@ struct ImmersiveView: View {
             screen.errorMessage = "屏幕内容翻译暂不支持自动识别，请在语言栏选择英语、日语或韩语。"
             return
         }
-        ScreenSelectionStore.save(selectionRect)
+        ScreenSelectionStore.save(selectionRect, for: selectionOrientation)
+        ScreenSelectionStore.saveOrientation(selectionOrientation)
         // 浮窗外观与音视频翻译保持一致（两处设置共用同一份偏好）。
         screen.pip.appearance = immersive.pip.appearance
         screen.begin(

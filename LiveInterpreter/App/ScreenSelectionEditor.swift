@@ -2,17 +2,26 @@ import SwiftUI
 
 /// 「屏幕内容翻译 · 选区」页的手机示意选区编辑器：
 /// 在示意屏幕上拖动矩形框移动选区、拖动四角 / 四边中点手柄调整大小；
-/// 选区以归一化坐标（0...1，相对共享画面）保存，供 ScreenContentInterpreter 裁切 OCR 使用。
+/// 支持竖屏 / 横屏两种示意画布，选区以归一化坐标（0...1，相对共享画面）保存，
+/// 供 ScreenContentInterpreter 裁切 OCR 使用。
 struct ScreenSelectionEditor: View {
     @Binding var selection: CGRect
+    var orientation: ScreenOrientation = .portrait
     /// 一次拖动结束时回调（用于持久化与通知运行中的识别引擎）。
     var onCommit: (CGRect) -> Void = { _ in }
 
     /// 拖动起始时的选区：拖动过程中基于它叠加位移，避免累计误差。
     @State private var dragStart: CGRect?
     private let minSide: CGFloat = ScreenSelectionStore.minimumSide
-    /// 示意屏幕内容区（手机内屏）尺寸。
-    private let screenSize = CGSize(width: 218, height: 458)
+
+    /// 示意屏幕内容区（手机内屏）尺寸：随竖屏 / 横屏切换（横屏宽度控制在一屏内不溢出）。
+    private var screenSize: CGSize {
+        orientation == .portrait
+            ? CGSize(width: 180, height: 378)
+            : CGSize(width: 328, height: 158)
+    }
+
+    private var isLandscape: Bool { orientation == .landscape }
 
     private enum Handle: CaseIterable {
         case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
@@ -47,14 +56,14 @@ struct ScreenSelectionEditor: View {
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: isLandscape ? 24 : 32, style: .continuous))
 
             // 灵动岛
             VStack {
                 Capsule()
                     .fill(Color.black)
-                    .frame(width: 68, height: 20)
-                    .padding(.top, 12)
+                    .frame(width: isLandscape ? 50 : 60, height: isLandscape ? 14 : 18)
+                    .padding(.top, isLandscape ? 8 : 10)
                 Spacer(minLength: 0)
             }
             .allowsHitTesting(false)
@@ -64,25 +73,25 @@ struct ScreenSelectionEditor: View {
                 Spacer(minLength: 0)
                 Capsule()
                     .fill(Color.black.opacity(0.82))
-                    .frame(width: 72, height: 4)
-                    .padding(.bottom, 7)
+                    .frame(width: isLandscape ? 56 : 64, height: 4)
+                    .padding(.bottom, isLandscape ? 5 : 6)
             }
             .allowsHitTesting(false)
         }
         .frame(width: screenSize.width, height: screenSize.height)
-        .padding(9)
+        .padding(8)
         .background(
-            RoundedRectangle(cornerRadius: 46, style: .continuous)
+            RoundedRectangle(cornerRadius: isLandscape ? 32 : 40, style: .continuous)
                 .fill(Color(red: 0.07, green: 0.075, blue: 0.085))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 46, style: .continuous)
+            RoundedRectangle(cornerRadius: isLandscape ? 32 : 40, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.18), radius: 14, x: 0, y: 8)
+        .shadow(color: Color.black.opacity(0.18), radius: 12, x: 0, y: 7)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "翻译选区示意，当前选区占画面 \(Int((ScreenSelectionStore.clamped(selection).width * 100).rounded()))% 宽、\(Int((ScreenSelectionStore.clamped(selection).height * 100).rounded()))% 高"
+            "翻译选区示意（\(orientation.title)），当前选区占画面 \(Int((ScreenSelectionStore.clamped(selection).width * 100).rounded()))% 宽、\(Int((ScreenSelectionStore.clamped(selection).height * 100).rounded()))% 高"
         )
     }
 
@@ -90,15 +99,15 @@ struct ScreenSelectionEditor: View {
     private var hint: some View {
         VStack {
             Spacer(minLength: 0)
-            Text("拖动绘制矩形框调整需要\n翻译的区域")
-                .font(.system(size: 12))
+            Text(isLandscape ? "拖动选区框调整需要翻译的区域" : "拖动绘制矩形框调整需要\n翻译的区域")
+                .font(.system(size: isLandscape ? 10.5 : 11.5))
                 .foregroundStyle(Color(red: 0.62, green: 0.64, blue: 0.68))
                 .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .padding(.horizontal, 16)
+                .lineSpacing(2)
+                .padding(.horizontal, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, 30)
+        .padding(.bottom, isLandscape ? 10 : 22)
         .allowsHitTesting(false)
     }
 
@@ -144,7 +153,7 @@ struct ScreenSelectionEditor: View {
                     .fill(Palette.blue)
                     .frame(width: 10, height: 10)
                     .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .named("screen"))

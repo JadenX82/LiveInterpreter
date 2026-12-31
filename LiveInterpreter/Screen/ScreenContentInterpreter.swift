@@ -38,6 +38,20 @@ final class ScreenContentInterpreter: ObservableObject {
     private var lastRecognizedText = ""
     /// 选区清空 / 切换时自增，丢弃在途的过期识别与翻译结果。
     private var generation = 0
+    /// 是否处于后台（App 已最小化）。只有 App 在后台时才识别：
+    /// 前台时共享画面里会包含本 App 界面与画中画浮窗，识别结果会被自身界面干扰。
+    private var isAppInBackground = false
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private static let foregroundHintTitle = "暂不识别内容"
+    private static let foregroundHintSubtitle = "为保证翻译效果，请将浮窗始终置于识别区域外"
+
+    private var foregroundHintState: PipEmptyState {
+        .regionSelection(title: Self.foregroundHintTitle, subtitle: Self.foregroundHintSubtitle)
+    }
+
+    private var recognizingEmptyState: PipEmptyState {
+        .regionSelection(title: "选择翻译区", subtitle: "正在识别所选区域…")
+    }
 
     init() {
         // 画中画启动失败时转发到本对象，让界面能显示具体错误。
@@ -76,6 +90,7 @@ final class ScreenContentInterpreter: ObservableObject {
         pendingFrame = nil
         lastRecognizedText = ""
         generation &+= 1
+        startObservingAppLifecycle()
         pip.resetSubtitles()
         pip.setEmptyState(.regionSelection(title: "选择翻译区", subtitle: "拖动选区框，框选要翻译的内容"))
 
@@ -213,8 +228,74 @@ final class ScreenContentInterpreter: ObservableObject {
         guard status == .preparing else { return }
         status = .listening
         keepAlive.start()
-        pip.setEmptyState(.regionSelection(title: "选择翻译区", subtitle: "正在识别所选区域…"))
-        pip.log("屏幕采集已开始（后台保活已启动）")
+        pendingFrame = nil
+        lastRecognizedText = ""
+        generation &+= 1
+        if isAppInBackground {
+            pip.setEmptyState(recognizingEmptyState)
+            pip.log("屏幕采集已开始（后台保活已启动），应用已在后台，开始识别")
+        } else {
+            pip.setEmptyState(foregroundHintState)
+            pip.log("屏幕采集已开始（后台保活已启动），应用在前台暂不识别；切到要翻译的 App 后自动开始")
+        }
+    }
+
+    // MARK: - 前后台切换（App 最小化后才识别）
+
+    private func startObservingAppLifecycle() {
+        stopObservingAppLifecycle()
+        isAppInBackground = UIApplication.shared.applicationState == .background
+        let center = NotificationCenter.default
+        lifecycleObservers.append(center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.appDidEnterBackground()
+            }
+        })
+        lifecycleObservers.append(center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.appWillEnterForeground()
+            }
+        })
+    }
+
+    private func stopObservingAppLifecycle() {
+        let center = NotificationCenter.default
+        lifecycleObservers.forEach { center.removeObserver($0) }
+        lifecycleObservers.removeAll()
+    }
+
+    /// App 进入后台（最小化）：开始识别屏幕内容，浮窗切回识别状态。
+    private func appDidEnterBackground() {
+        isAppInBackground = true
+        guard status == .listening else { return }
+        pendingFrame = nil
+        lastRecognizedText = ""
+        generation &+= 1
+        pip.log("应用进入后台，开始识别屏幕内容")
+        pip.setEmptyState(recognizingEmptyState)
+        pip.updateLiveSource("")
+        pip.updateLiveTranslation("", forSource: "")
+    }
+
+    /// App 回到前台（未最小化）：暂停识别，浮窗显示提示文案。
+    private func appWillEnterForeground() {
+        isAppInBackground = false
+        guard status == .listening else { return }
+        pendingFrame = nil
+        lastRecognizedText = ""
+        generation &+= 1
+        pip.log("应用回到前台，暂停识别屏幕内容")
+        pip.setEmptyState(foregroundHintState)
+        pip.updateLiveSource("")
+        pip.updateLiveTranslation("", forSource: "")
     }
 
     private func captureDidStop(_ error: Error?) async {
@@ -243,7 +324,8 @@ final class ScreenContentInterpreter: ObservableObject {
     // MARK: - 画面帧 → 选区裁切 → OCR → 翻译 → 浮窗
 
     private func handleFrame(_ image: CGImage) {
-        guard status == .listening else { return }
+        // 只识别后台（已最小化）时的画面；前台时直接丢弃，画中画保持提示文案。
+        guard status == .listening, isAppInBackground else { return }
         if isProcessingFrame {
             pendingFrame = image
             return
@@ -253,7 +335,7 @@ final class ScreenContentInterpreter: ObservableObject {
             await self?.processFrame(image)
             guard let self else { return }
             self.isProcessingFrame = false
-            if let next = self.pendingFrame, self.status == .listening {
+            if let next = self.pendingFrame, self.status == .listening, self.isAppInBackground {
                 self.pendingFrame = nil
                 self.handleFrame(next)
             } else {
@@ -264,13 +346,14 @@ final class ScreenContentInterpreter: ObservableObject {
 
     private func processFrame(_ image: CGImage) async {
         guard status == .listening,
+              isAppInBackground,
               let translator,
               let cropped = crop(image, to: selection)
         else { return }
         let started = Date()
         let languages = ScreenTextRecognizer.recognitionLanguages(for: sourceLanguage, direction: direction)
         let recognized = await ScreenTextRecognizer.recognizeText(in: cropped, languages: languages)
-        guard status == .listening else { return }
+        guard status == .listening, isAppInBackground else { return }
         let text = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty {
             // 选区里暂时没有文字：清掉旧译文，浮窗回到「选择翻译区」引导。
@@ -288,6 +371,7 @@ final class ScreenContentInterpreter: ObservableObject {
         do {
             let translation = try await translator.translate(text)
             guard status == .listening,
+                  isAppInBackground,
                   generation == currentGeneration,
                   !translation.isEmpty
             else { return }
@@ -332,6 +416,7 @@ final class ScreenContentInterpreter: ObservableObject {
         pip.stop()
         warmupTask?.cancel()
         warmupTask = nil
+        stopObservingAppLifecycle()
         generation &+= 1
         isProcessingFrame = false
         pendingFrame = nil
