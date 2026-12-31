@@ -89,6 +89,27 @@ final class SpeechPlayer: NSObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    // MARK: - 暂停 / 恢复源音视频（借用音频会话中断）
+
+    /// 暂停同传时调用：以非混音配置独占音频会话，系统会中断其他 App 的音频，
+    /// 正在播放的视频 / 画中画 / 音乐随之被暂停。清掉会话标志，恢复后按标准配置重新激活。
+    func suspendOtherAudio() {
+        isSessionActive = false
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+    }
+
+    /// 恢复同传时调用：还原混音 + 压低配置，先取消激活并通知其他 App（系统通知其恢复播放），
+    /// 再以混音配置重新激活，供保活与后续译文播报使用。
+    func resumeOtherAudio() {
+        isSessionActive = false
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setActive(true)
+    }
+
     /// 播报前兜底：若会话因画中画 / 后台被系统或视频 App 抢占（标志被置 false），重新激活。
     /// 这样每次出声前都保证 duckOthers 生效，且不会出现“有字幕无声音”。
     private func ensureSessionActive() {

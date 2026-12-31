@@ -287,12 +287,20 @@ final class Interpreter: ObservableObject {
         status = .paused
         liveSource = ""
         resetPartialPlayback()
+        // 暂停同时暂停源音视频：挂起静音看门狗（暂停期间不计超时），
+        // 并以独占音频会话中断其他 App，让正在播放的视频 / 画中画 / 音乐随之暂停。
+        capture.setSilenceWatchdogSuspended(true)
+        player.suspendOtherAudio()
         await liveActivity.setPaused(true)
     }
 
     func resume() async {
         guard status == .paused else { return }
         status = .listening
+        // 归还音频会话并通知源 App 恢复播放；再以混音配置激活，重启静音保活与看门狗计时。
+        player.resumeOtherAudio()
+        keepAlive.restartAfterSessionReset()
+        capture.setSilenceWatchdogSuspended(false)
         await liveActivity.setPaused(false)
     }
 

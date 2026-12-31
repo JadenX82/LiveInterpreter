@@ -61,6 +61,12 @@ final class AudioKeepAlive {
         player = nil
     }
 
+    /// 外部重置过音频会话（如恢复同传时归还会话再重新激活）后，重新起播静音保活。
+    func restartAfterSessionReset() {
+        stop()
+        start()
+    }
+
     /// 生成一段 16-bit、单声道、全零采样的 PCM WAV（纯静音，无底噪）。
     private static func silentWAV(seconds: Double, sampleRate: Int) -> Data {
         let numChannels: UInt16 = 1
