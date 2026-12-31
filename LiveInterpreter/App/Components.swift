@@ -455,15 +455,11 @@ struct LanguageDirectionBar: View {
 /// 子页面不走 NavigationStack 的推入转场，避免系统转场把上一页横向推走。
 struct PageHeader: View {
     let title: String
-    var showsBarBackground: Bool = false
     let onBack: () -> Void
 
     var body: some View {
-        if showsBarBackground {
-            content.background(.bar)
-        } else {
-            content
-        }
+        // 固定顶部栏始终带磨砂背景：内容向上滑动时从栏下穿过，不会与标题、按钮文字重叠。
+        content.background(.bar)
     }
 
     private var content: some View {

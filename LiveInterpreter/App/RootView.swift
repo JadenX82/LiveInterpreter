@@ -75,7 +75,6 @@ struct RootView: View {
             background
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    header
                     featureGrid
                     VStack(alignment: .leading, spacing: 12) {
                         tipCard
@@ -83,10 +82,18 @@ struct RootView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 10)
+                .padding(.top, 4)
                 .padding(.bottom, 32)
             }
             .scrollDisabled(dragKind != nil)
+        }
+        // 顶部信息栏固定在滚动区域之外，带磨砂背景：内容上滑时从栏下穿过，不会与标题、按钮重叠。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            header
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+                .background(.bar)
         }
     }
 

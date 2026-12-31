@@ -111,6 +111,8 @@ struct ImmersiveView: View {
         }
         .frame(height: 44)
         .padding(.horizontal, 8)
+        // 固定顶部栏加磨砂背景：页面内容上滑时从栏下穿过，不会与标题、按钮文字重叠。
+        .background(.bar)
     }
 
     // MARK: - 首页

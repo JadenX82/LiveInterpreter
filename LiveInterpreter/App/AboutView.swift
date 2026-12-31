@@ -83,7 +83,7 @@ struct AboutView: View {
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "关于", showsBarBackground: true, onBack: onBack)
+            PageHeader(title: "关于", onBack: onBack)
         }
     }
 
