@@ -54,6 +54,7 @@ final class Interpreter: ObservableObject {
     }
 
     private static let sourceLanguageKey = "interpreter.sourceLanguage"
+    private static let sourceAutoDetectKey = "interpreter.sourceAutoDetect"
     private static let directionKey = "interpreter.direction"
     private static let voiceStyleKey = "interpreter.voiceStyle"
     private static let speechRateKey = "interpreter.speechRate"
@@ -64,7 +65,7 @@ final class Interpreter: ObservableObject {
     @Published private(set) var liveSource = ""
     @Published var errorMessage: String?
 
-    /// 所选外语：英语 / 日语 / 韩语 / 粤语。切换后持久化。
+    /// 所选外语：英语 / 日语 / 韩语。切换后持久化。
     @Published var sourceLanguage: SourceLanguage {
         didSet {
             guard sourceLanguage != oldValue else { return }
@@ -72,11 +73,20 @@ final class Interpreter: ObservableObject {
         }
     }
 
-    /// 翻译方向：正向「外语 → 中文」，反向「中文 → 所选外语」。全局共用，切换后持久化。
+    /// 源语言「自动识别」：仅在外语 → 中文方向生效，自动区分英语 / 日语 / 韩语。切换后持久化。
+    @Published var sourceAutoDetect: Bool {
+        didSet {
+            guard sourceAutoDetect != oldValue else { return }
+            UserDefaults.standard.set(sourceAutoDetect, forKey: Self.sourceAutoDetectKey)
+        }
+    }
+
+    /// 翻译方向：正向「外语 → 中文」（含自动识别），反向「中文 → 所选外语」。全局共用，切换后持久化。
     /// 同传进行中不能切换（语言包与引擎在开始时按当前方向建立）。
     @Published var direction: TranslationDirection {
         didSet {
             guard direction != oldValue else { return }
+            if direction == .chineseToForeign { sourceAutoDetect = false }
             UserDefaults.standard.set(direction.rawValue, forKey: Self.directionKey)
         }
     }
@@ -116,8 +126,13 @@ final class Interpreter: ObservableObject {
     private let liveActivity = LiveActivityController()
     let diagnostics = DiagnosticsStore()
 
-    private var translator: TranslationEngine?
+    /// 各源语言对应的翻译引擎（自动识别时按识别出的语言取用；手动选择时只有一个）。
+    private var translators: [SourceLanguage: TranslationEngine] = [:]
     private var engine: TranscriptionEngine?
+    /// 源语言自动识别时的多语言并行识别器。
+    private var autoEngine: AutoSourceTranscriber?
+    /// 自动识别当前生效的语言（切换时重置增量播报状态）。
+    private var autoDetectLanguage: SourceLanguage?
     /// 本次同传的译文播报语言（开始时按方向固定，播报时透传给 SpeechPlayer）。
     private var targetSpeechLanguage: SpeechLanguage = .chinese
 
@@ -143,6 +158,7 @@ final class Interpreter: ObservableObject {
     init() {
         let savedLanguage = UserDefaults.standard.string(forKey: Self.sourceLanguageKey)
             .flatMap(SourceLanguage.init(rawValue:)) ?? .english
+        let savedAutoDetect = UserDefaults.standard.bool(forKey: Self.sourceAutoDetectKey)
         let savedDirection = UserDefaults.standard.string(forKey: Self.directionKey)
             .flatMap(TranslationDirection.init(rawValue:)) ?? .foreignToChinese
         let savedVoice = SpeechVoiceStyle.resolveSaved(
@@ -156,6 +172,7 @@ final class Interpreter: ObservableObject {
         )
 
         self.sourceLanguage = savedLanguage
+        self.sourceAutoDetect = savedAutoDetect && savedDirection == .foreignToChinese
         self.direction = savedDirection
         self.voiceStyle = savedVoice
         self.speechRate = savedRate
@@ -221,45 +238,79 @@ final class Interpreter: ObservableObject {
 
         let language = sourceLanguage
         let currentDirection = direction
+        let autoDetect = sourceAutoDetect && currentDirection == .foreignToChinese
         diagnostics.log(
-            "开始同传：\(language.displayName) \(currentDirection == .foreignToChinese ? "外→中" : "中→外") · \(AppInfo.versionDisplay)"
+            "开始同传：\(autoDetect ? "自动识别" : language.displayName) \(currentDirection == .foreignToChinese ? "外→中" : "中→外") · \(AppInfo.versionDisplay)"
         )
         do {
             try await ensureSpeechAuthorization()
-            try await ensureTranslationAvailable(for: language, direction: currentDirection)
+            if autoDetect {
+                // 自动识别需要同时具备英 / 日 / 韩 → 中文的语言包。
+                for candidate in SourceLanguage.autoDetectCandidates {
+                    try await ensureTranslationAvailable(for: candidate, direction: currentDirection)
+                }
+            } else {
+                try await ensureTranslationAvailable(for: language, direction: currentDirection)
+            }
 
-            // 按当前方向建转写与翻译引擎：正向 外语→中文，反向 中文→所选外语。
             // fastResults：低延迟模式，实时原文与定稿更早吐出，缩短播报等待（沉浸式同款）。
-            let transcription = try await TranscriptionEngine.make(
-                speechLocaleIdentifiers: language.sourceSpeechLocaleIdentifierCandidates(direction: currentDirection),
-                displayName: language.sourceDisplayName(direction: currentDirection),
-                fastResults: true
-            )
-            transcription.onResult = { [weak self] text, isFinal in
-                Task { @MainActor [weak self] in
-                    self?.handleTranscript(text, isFinal: isFinal)
+            let warmupTranslator: TranslationEngine?
+            if autoDetect {
+                let auto = AutoSourceTranscriber(languages: SourceLanguage.autoDetectCandidates, fastResults: true)
+                auto.onResult = { [weak self] detected, text, isFinal in
+                    Task { @MainActor [weak self] in
+                        self?.handleAutoTranscript(detected, text: text, isFinal: isFinal)
+                    }
+                }
+                try await auto.prepare()
+                autoEngine = auto
+                engine = nil
+                var map: [SourceLanguage: TranslationEngine] = [:]
+                for candidate in SourceLanguage.autoDetectCandidates {
+                    map[candidate] = TranslationEngine(source: candidate, direction: .foreignToChinese)
+                }
+                translators = map
+                targetSpeechLanguage = .chinese
+                warmupTranslator = map[.english]
+                capture.onBuffer = { buffer in
+                    auto.append(buffer)
+                }
+            } else {
+                // 按当前方向建转写与翻译引擎：正向 外语→中文，反向 中文→所选外语。
+                let transcription = try await TranscriptionEngine.make(
+                    speechLocaleIdentifiers: language.sourceSpeechLocaleIdentifierCandidates(direction: currentDirection),
+                    displayName: language.sourceDisplayName(direction: currentDirection),
+                    fastResults: true
+                )
+                transcription.onResult = { [weak self] text, isFinal in
+                    Task { @MainActor [weak self] in
+                        self?.handleTranscript(text, isFinal: isFinal, language: language)
+                    }
+                }
+                try await transcription.prepare()
+                engine = transcription
+                autoEngine = nil
+                let translation = TranslationEngine(source: language, direction: currentDirection)
+                translators = [language: translation]
+                targetSpeechLanguage = SpeechLanguage(direction: currentDirection, foreign: language)
+                warmupTranslator = translation
+                capture.onBuffer = { buffer in
+                    transcription.append(buffer)
                 }
             }
-            try await transcription.prepare()
-            engine = transcription
-            translator = TranslationEngine(source: language, direction: currentDirection)
-            targetSpeechLanguage = SpeechLanguage(direction: currentDirection, foreign: language)
 
             // 后台预热翻译会话：用户确认共享内容的空档先跑一次固定短语翻译，把本地翻译模型
             // 首次调用的冷启动提前，缩短第一段译文到播报的等待。挂在串行翻译链起点，
             // 首段翻译自然排在它之后，不会并发调用同一个会话。
             let warmupText = currentDirection == .foreignToChinese ? "Hello." : "你好。"
             partialTask = Task { [weak self] in
-                guard let translator = self?.translator else { return }
+                guard let translator = warmupTranslator else { return }
                 _ = try? await translator.translate(warmupText)
             }
 
             // 播报译文时压低其他 App；仅在本 App 真正发声时生效。
             try player.activateSession()
 
-            capture.onBuffer = { buffer in
-                transcription.append(buffer)
-            }
             capture.onStarted = { [weak self] in
                 Task { @MainActor [weak self] in
                     await self?.captureDidStart()
@@ -341,7 +392,7 @@ final class Interpreter: ObservableObject {
         // 灵动岛 / 锁屏显示当前状态（同传中 / 已暂停）。
         await liveActivity.start(
             feature: .simultaneous,
-            languagePair: sourceLanguage.pairTitle(direction: direction)
+            languagePair: languagePairTitle
         )
     }
 
@@ -367,7 +418,7 @@ final class Interpreter: ObservableObject {
 
     // MARK: - 转写 → 翻译 → 播报
 
-    private func handleTranscript(_ raw: String, isFinal: Bool) {
+    private func handleTranscript(_ raw: String, isFinal: Bool, language: SourceLanguage) {
         // 暂停 / 失败 / 空闲时不再刷新实时字幕，避免界面和状态对不上。
         switch status {
         case .preparing, .listening:
@@ -379,15 +430,24 @@ final class Interpreter: ObservableObject {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
-        // 粤语识别结果可能输出繁体 / 简繁混排，实时字幕统一显示简体中文；
-        // 送入翻译的仍是识别原文本（保留繁体/粤语用字，避免粤语→普通话词表失配）。
-        liveSource = subtitleSourceText(text)
+        liveSource = text
         if isFinal {
             diagnostics.log("识别定稿 len=\(text.count)")
-            flushPartialOnFinal(text)
+            flushPartialOnFinal(text, language: language)
         } else {
-            advancePartialPlayback(for: text)
+            advancePartialPlayback(for: text, language: language)
         }
+    }
+
+    /// 自动识别出说话语言：语言与当前生效的不一致时记录并清空上一句增量状态，从新语言重新开始。
+    private func handleAutoTranscript(_ language: SourceLanguage, text: String, isFinal: Bool) {
+        if autoDetectLanguage != language {
+            resetPartialPlayback()
+            autoDetectLanguage = language
+            diagnostics.log("自动识别语言：\(language.displayName)")
+            liveSource = ""
+        }
+        handleTranscript(text, isFinal: isFinal, language: language)
     }
 
     // MARK: - 同声增量播报（不等整句 final，边说边翻译边播）
@@ -420,7 +480,7 @@ final class Interpreter: ObservableObject {
 
     /// volatile 文本推进：取连续两版实时原文的最长公共前缀作为“已稳定”部分，
     /// 在稳定前缀里按标点 / 长度切出片段，送翻译并立即播报，不等整句 final。
-    private func advancePartialPlayback(for text: String) {
+    private func advancePartialPlayback(for text: String, language: SourceLanguage) {
         let previous = partialLastVolatile
         partialLastVolatile = text
         guard !previous.isEmpty else { return }
@@ -456,7 +516,7 @@ final class Interpreter: ObservableObject {
         let chunk = String(chars[committedCount..<cut])
         partialCommittedSource = String(chars[..<cut])
         diagnostics.log("切片\(isFirstSegment ? "（首段）" : "")：\(chunk)")
-        enqueuePartialSpeech(chunk)
+        enqueuePartialSpeech(chunk, language: language)
     }
 
     /// 在已稳定区间里选切点：优先标点后（语义完整），否则攒到最大长度强制切（英文尽量切在空格）。
@@ -491,7 +551,7 @@ final class Interpreter: ObservableObject {
     }
 
     /// final 到来时，把还没播过的剩余原文作为最后一段送翻译播报，并清空本句增量状态。
-    private func flushPartialOnFinal(_ text: String) {
+    private func flushPartialOnFinal(_ text: String, language: SourceLanguage) {
         let committed = partialCommittedSource
         let remaining: String
         if committed.isEmpty {
@@ -505,24 +565,26 @@ final class Interpreter: ObservableObject {
         }
         partialLastVolatile = ""
         partialCommittedSource = ""
-        enqueuePartialSpeech(remaining)
+        enqueuePartialSpeech(remaining, language: language)
     }
 
     /// 片段串行翻译 → 生成字幕行并入播报队列（顺序由链式任务保证）。
     /// 字幕行先挂在 `pendingLines`，等该片段真正起播（SpeechPlayer.onStart）时才上屏，
     /// 保证字幕与语音一一对应、同步出现；片段在队列里被丢弃时其字幕也不会提前出现。
-    private func enqueuePartialSpeech(_ text: String) {
+    private func enqueuePartialSpeech(_ text: String, language: SourceLanguage) {
         let chunk = Self.strippingLeadingPunctuation(text)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !chunk.isEmpty else { return }
         let generation = partialGeneration
         let finalizedAt = Date()
+        let segmentLanguage = language
         diagnostics.log("翻译开始：\(chunk)")
         let previous = partialTask
         partialTask = Task { [weak self] in
             await previous?.value
             guard let self, self.partialGeneration == generation,
-                  self.status == .listening, let translator = self.translator
+                  self.status == .listening,
+                  let translator = self.translators[segmentLanguage]
             else { return }
             guard let translation = try? await translator.translate(chunk),
                   !translation.isEmpty,
@@ -537,17 +599,10 @@ final class Interpreter: ObservableObject {
             self.diagnostics.log(
                 "翻译完成 +\(Int(translatedAt.timeIntervalSince(finalizedAt) * 1000))ms：\(translation)"
             )
-            // 粤语播报（中文 → 粤语）：字幕显示简体原文，粤语译文只用于语音播报。
-            let subtitleTranslation: String
-            if self.targetSpeechLanguage == .foreign(.cantonese) {
-                subtitleTranslation = CantoneseFallbackTranslator.simplified(chunk)
-            } else {
-                subtitleTranslation = translation
-            }
             let sourceSpeech: SpeechLanguage
             switch self.targetSpeechLanguage {
             case .chinese:
-                sourceSpeech = .foreign(self.sourceLanguage)
+                sourceSpeech = .foreign(segmentLanguage)
             case .foreign:
                 sourceSpeech = .chinese
             }
@@ -564,8 +619,8 @@ final class Interpreter: ObservableObject {
                 translatedAt: translatedAt
             )
             self.pendingLines[traceID] = Line(
-                source: self.subtitleSourceText(chunk),
-                translation: subtitleTranslation,
+                source: chunk,
+                translation: translation,
                 sourceDuration: revealDuration,
                 translationDuration: revealDuration
             )
@@ -589,6 +644,7 @@ final class Interpreter: ObservableObject {
         partialTask = nil
         partialLastVolatile = ""
         partialCommittedSource = ""
+        autoDetectLanguage = nil
         pendingLines.removeAll()
     }
 
@@ -643,17 +699,11 @@ final class Interpreter: ObservableObject {
             case .english:
                 let words = trimmed.split(whereSeparator: { $0.isWhitespace }).count
                 base = Double(words) / 2.6
-            case .japanese, .korean, .cantonese:
+            case .japanese, .korean:
                 base = Double(max(cjkCount, 1)) / 4.2
             }
         }
         return min(max(base / speed, 0.35), 30)
-    }
-
-    /// 字幕里显示的原文：粤语识别（外语 → 中文）时统一转成简体中文。
-    private func subtitleSourceText(_ text: String) -> String {
-        guard sourceLanguage == .cantonese, direction == .foreignToChinese else { return text }
-        return CantoneseFallbackTranslator.simplified(text)
     }
 
     private static func isCJK(_ scalar: UnicodeScalar) -> Bool {
@@ -683,7 +733,9 @@ final class Interpreter: ObservableObject {
 
         await engine?.finish()
         engine = nil
-        translator = nil
+        await autoEngine?.finish()
+        autoEngine = nil
+        translators.removeAll()
 
         player.stop()
         player.deactivateSession()
@@ -712,9 +764,6 @@ final class Interpreter: ObservableObject {
 
     private func ensureTranslationAvailable(for language: SourceLanguage, direction: TranslationDirection) async throws {
         let pair = language.pairTitle(direction: direction)
-        await TranslationLanguageCatalog.refresh()
-        // Apple 不向第三方 App 提供粤语模型时，改用内置离线转换，不阻断同传。
-        if TranslationLanguageCatalog.usesLocalFallback(for: language, direction: direction) { return }
         let source = language.resolvedTranslationSourceLanguage(direction: direction)
         let target = language.resolvedTranslationTargetLanguage(direction: direction)
         // 系统偶发在模型已安装时仍返回 .supported（翻译守护进程未就绪或模型正在刷新），
@@ -751,9 +800,20 @@ final class Interpreter: ObservableObject {
 
     // MARK: - 方向栏下拉选择
 
+    /// 是否处于「自动识别」（仅外语 → 中文方向有效）。
+    var isAutoDetectingSource: Bool {
+        sourceAutoDetect && direction == .foreignToChinese
+    }
+
+    /// 当前语言对描述，例如「英语 → 中文」「自动识别 → 中文」或「中文 → 英语」。
+    var languagePairTitle: String {
+        isAutoDetectingSource ? "自动识别 → \(TranslationDirection.chineseDisplayName)" : sourceLanguage.pairTitle(direction: direction)
+    }
+
     /// 当前方向栏左侧（源语言）。
     var sourceChoice: LanguageChoice {
-        direction == .foreignToChinese
+        if isAutoDetectingSource { return .auto }
+        return direction == .foreignToChinese
             ? LanguageChoice(sourceLanguage: sourceLanguage)
             : .chinese
     }
@@ -765,21 +825,27 @@ final class Interpreter: ObservableObject {
             : LanguageChoice(sourceLanguage: sourceLanguage)
     }
 
-    /// 从下拉菜单选择源语言：选中文即「中文 → 外语」，选外语即「该外语 → 中文」。
+    /// 从下拉菜单选择源语言：选自动识别 / 外语即「外语 → 中文」，选中文即「中文 → 外语」。
     func selectSourceLanguage(_ choice: LanguageChoice) {
         guard !isBusy else { return }
-        if let foreign = choice.sourceLanguage {
+        if choice == .auto {
+            sourceAutoDetect = true
+            direction = .foreignToChinese
+        } else if let foreign = choice.sourceLanguage {
+            sourceAutoDetect = false
             sourceLanguage = foreign
             direction = .foreignToChinese
         } else {
+            sourceAutoDetect = false
             direction = .chineseToForeign
         }
     }
 
     /// 从下拉菜单选择译文语言：选中文即「外语 → 中文」，选外语即「中文 → 该外语」。
     func selectTargetLanguage(_ choice: LanguageChoice) {
-        guard !isBusy else { return }
+        guard !isBusy, choice != .auto else { return }
         if let foreign = choice.sourceLanguage {
+            sourceAutoDetect = false
             sourceLanguage = foreign
             direction = .chineseToForeign
         } else {

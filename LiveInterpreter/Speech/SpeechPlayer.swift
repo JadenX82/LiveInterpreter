@@ -20,7 +20,7 @@ enum SpeechLanguage: Equatable, Sendable {
 ///
 /// 中文译文优先用端侧神经网络音色（`NeuralVoiceEngine`，原生 AI 女声）离线合成，
 /// 再用 AVAudioPlayer 播出；英文内容、模型缺失或合成失败时回退到系统 `AVSpeechSynthesizer`。
-/// 反向翻译（中文 → 外语）时按目标外语选择系统 TTS 音色（英 / 日 / 韩 / 粤）。
+/// 反向翻译（中文 → 外语）时按目标外语选择系统 TTS 音色（英 / 日 / 韩）。
 @MainActor
 final class SpeechPlayer: NSObject {
     private struct Pending {
@@ -55,6 +55,8 @@ final class SpeechPlayer: NSObject {
     /// 当前正在播放的神经语音块的响度包络（每 ~40ms 一个 0~1 电平）与电平轮询任务。
     private var chunkEnvelope: [Float] = []
     private var levelTask: Task<Void, Never>?
+    /// 上报给灵动岛的平滑后电平：每次更新只向上次靠拢一部分，避免柱高骤起骤落像“闪”。
+    private var smoothedLevels: [Float] = [0, 0, 0, 0]
     private static let silentLevels: [Float] = [0, 0, 0, 0]
     /// 系统语音无法读取真实电平，播报期间用固定起伏图案近似“正在说话”。
     private static let systemSpeechPattern: [[Float]] = [
@@ -263,6 +265,7 @@ final class SpeechPlayer: NSObject {
         neuralChunks = NeuralVoiceEngine.speechChunks(for: text)
         neuralChunkIndex = 0
         neuralStarted = false
+        smoothedLevels = Self.silentLevels
         requestNeuralChunk(token: neuralToken)
     }
 
@@ -321,12 +324,12 @@ final class SpeechPlayer: NSObject {
 
     // MARK: - 播报声音电平（驱动灵动岛声波）
 
-    /// 起播后每 0.35 秒读取一次当前实际输出电平并回调，让灵动岛声波随真实声音起伏。
+    /// 起播后每 0.3 秒读取一次当前实际输出电平并回调，让灵动岛声波随真实声音起伏。
     private func startLevelLoop() {
         levelTask?.cancel()
         levelTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled, let self else { break }
                 self.emitVoiceLevels()
             }
@@ -336,36 +339,49 @@ final class SpeechPlayer: NSObject {
     private func stopLevelLoop() {
         levelTask?.cancel()
         levelTask = nil
+        smoothedLevels = Self.silentLevels
         onVoiceLevel?(Self.silentLevels)
     }
 
     private func emitVoiceLevels() {
         guard let onVoiceLevel else { return }
+        let target: [Float]
         if let player = neuralPlayer {
-            onVoiceLevel(currentNeuralLevels(player))
+            target = currentNeuralLevels(player)
         } else if synthesizer.isSpeaking {
             // 系统语音读不到电平：播报期间用起伏图案近似“正在说话”。
             systemLevelPhase = (systemLevelPhase + 1) % Self.systemSpeechPattern.count
-            onVoiceLevel(Self.systemSpeechPattern[systemLevelPhase])
+            target = Self.systemSpeechPattern[systemLevelPhase]
         } else {
-            onVoiceLevel(Self.silentLevels)
+            target = Self.silentLevels
         }
+        var next = Self.silentLevels
+        for index in 0..<4 {
+            let old = smoothedLevels[index]
+            let new = index < target.count ? target[index] : 0
+            // 起音稍快、回落稍慢，单次变化不超过电平差的一半左右，柱高过渡更平顺。
+            let factor: Float = new > old ? 0.55 : 0.40
+            next[index] = old + (new - old) * factor
+        }
+        smoothedLevels = next
+        onVoiceLevel(next)
     }
 
-    /// 按当前播放进度从响度包络取 4 个相邻时间点（约 -160ms ~ +200ms），作为 4 根声波柱的高度。
+    /// 按当前播放进度从响度包络取 4 个相邻时间点（约 -80ms ~ +80ms），作为 4 根声波柱的高度。
     private func currentNeuralLevels(_ player: AVAudioPlayer) -> [Float] {
         let env = chunkEnvelope
         guard !env.isEmpty, player.duration > 0 else { return Self.silentLevels }
         let progress = min(1, max(0, player.currentTime / player.duration))
         let center = Int(progress * Double(env.count))
-        let offsets = [-4, -1, 2, 5]
+        let offsets = [-2, -1, 1, 2]
         return offsets.map { offset in
             let index = min(env.count - 1, max(0, center + offset))
             return env[index]
         }
     }
 
-    /// 从 WAV（`makeWAV` 生成的 16 位单声道 PCM，44 字节头）计算每 ~40ms 的响度包络（0~1）。
+    /// 从 WAV（`makeWAV` 生成的 16 位单声道 PCM，44 字节头）计算每 ~40ms 的响度包络（0~1）：
+    /// 取每帧 RMS 并做相邻帧平滑，再按整段 90 分位响度归一化并压缩动态，避免电平频繁顶满 / 触底。
     private static func envelopeLevels(of wav: Data) -> [Float] {
         guard wav.count > 44 else { return [] }
         let rawRate = wav.withUnsafeBytes { raw in
@@ -376,23 +392,40 @@ final class SpeechPlayer: NSObject {
         let sampleCount = (wav.count - 44) / 2
         guard sampleCount > 0 else { return [] }
 
-        var levels: [Float] = []
-        levels.reserveCapacity(sampleCount / window + 1)
-        wav.withUnsafeBytes { raw in
+        var rawLevels: [Float] = []
+        rawLevels.reserveCapacity(sampleCount / window + 1)
+        wav.withUnsafeBytes { bytes in
             var index = 0
             while index < sampleCount {
                 let end = min(index + window, sampleCount)
-                var sum: Float = 0
+                var sumSquares: Float = 0
                 for i in index..<end {
-                    let value = raw.loadUnaligned(fromByteOffset: 44 + i * 2, as: Int16.self)
-                    sum += abs(Float(value))
+                    let value = Float(bytes.loadUnaligned(fromByteOffset: 44 + i * 2, as: Int16.self)) / 32767
+                    sumSquares += value * value
                 }
-                let mean = sum / Float(end - index) / 32767
-                levels.append(Float(min(1.0, sqrt(Double(mean) * 6.0))))
+                rawLevels.append(sqrt(sumSquares / Float(end - index)))
                 index = end
             }
         }
-        return levels
+        guard !rawLevels.isEmpty else { return [] }
+
+        // 相邻 3 帧加权平滑，避免辅音 / 爆破音造成单帧尖峰。
+        var smoothed = rawLevels
+        if rawLevels.count >= 3 {
+            for i in 1..<(rawLevels.count - 1) {
+                smoothed[i] = rawLevels[i - 1] * 0.25 + rawLevels[i] * 0.5 + rawLevels[i + 1] * 0.25
+            }
+        }
+        // 用整段 90 分位响度归一化（不同句子响度差异大），并保留基础高度，
+        // 让柱高在 0.2~1 之间柔和起伏，不会频繁触底缩成小点。
+        let sorted = rawLevels.sorted()
+        let reference = max(sorted[Int(Double(sorted.count - 1) * 0.9)], 0.01)
+        let floor: Float = 0.2
+        return smoothed.map { value in
+            let normalized = min(1, max(0, value / reference))
+            let shaped = Float(pow(Double(normalized), 0.8))
+            return floor + (1 - floor) * shaped
+        }
     }
 
     private func speakWithSystem(_ text: String, language: SpeechLanguage) {
@@ -400,6 +433,7 @@ final class SpeechPlayer: NSObject {
         neuralChunkIndex = 0
         neuralStarted = false
         chunkEnvelope = []
+        smoothedLevels = Self.silentLevels
         let utterance = AVSpeechUtterance(string: text)
         switch language {
         case .chinese:
@@ -411,10 +445,6 @@ final class SpeechPlayer: NSObject {
                 // 英文内容按「英文播报口音」选音色（美式 / 英式），音高保持原样。
                 utterance.voice = VoiceCatalog.englishVoice(for: englishAccent, style: style)
                     ?? AVSpeechSynthesisVoice(language: englishAccent.languageIdentifier)
-            case .cantonese:
-                // 粤语译文用系统粤语（zh-HK / yue）离线语音，兼容不同系统版本的语音标识。
-                utterance.voice = VoiceCatalog.cantoneseVoice()
-                    ?? AVSpeechSynthesisVoice(language: foreign.speechSynthesisLocaleIdentifier)
             case .japanese, .korean:
                 // 日 / 韩译文用系统对应语言的离线语音，音高保持原样。
                 utterance.voice = AVSpeechSynthesisVoice(language: foreign.speechSynthesisLocaleIdentifier)

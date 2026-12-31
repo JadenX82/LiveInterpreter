@@ -118,7 +118,7 @@ final class LiveActivityController {
         guard feature == .simultaneous, !isPaused, activity != nil else { return }
         guard levels.count == 4 else { return }
         let clamped = levels.map { min(1, max(0, $0)) }
-        let changed = zip(clamped, waveLevels).contains { abs($0 - $1) >= 0.04 }
+        let changed = zip(clamped, waveLevels).contains { abs($0 - $1) >= 0.025 }
         guard changed else { return }
         waveLevels = clamped
         scheduleWaveUpdate()

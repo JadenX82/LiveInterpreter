@@ -124,7 +124,11 @@ struct ImmersiveView: View {
                 runningControl
             } else {
                 Button {
-                    immersive.begin(sourceLanguage: interpreter.sourceLanguage, direction: interpreter.direction)
+                    immersive.begin(
+                        sourceLanguage: interpreter.sourceLanguage,
+                        direction: interpreter.direction,
+                        autoDetect: interpreter.isAutoDetectingSource
+                    )
                 } label: {
                     Label("快捷开启", systemImage: "pip.enter")
                 }

@@ -202,28 +202,6 @@ enum VoiceCatalog {
         englishCache[accent.rawValue] ?? AVSpeechSynthesisVoice(language: accent.languageIdentifier)
     }
 
-    /// 粤语系统播报语音：不同系统版本可能把粤语标成 `zh-HK` / `yue-HK` / `yue-Hant-HK`，
-    /// 先按语言代码在已装语音里找，找不到再回退 `AVSpeechSynthesisVoice(language:)`。
-    private static let cantoneseVoiceCache: AVSpeechSynthesisVoice? = makeCantoneseVoice()
-
-    private static func makeCantoneseVoice() -> AVSpeechSynthesisVoice? {
-        let cantonese = AVSpeechSynthesisVoice.speechVoices().filter { voice in
-            let language = voice.language.lowercased()
-            return language.hasPrefix("yue") || language == "zh-hk" || language == "zh-hant-hk"
-        }
-        let preferred = cantonese.first { $0.quality == .premium }
-            ?? cantonese.first { $0.quality == .enhanced }
-            ?? cantonese.first
-        if let preferred { return preferred }
-        return AVSpeechSynthesisVoice(language: "zh-HK")
-            ?? AVSpeechSynthesisVoice(language: "yue-HK")
-            ?? AVSpeechSynthesisVoice(language: "yue-Hant-HK")
-    }
-
-    static func cantoneseVoice() -> AVSpeechSynthesisVoice? {
-        cantoneseVoiceCache
-    }
-
     static func voice(for style: SpeechVoiceStyle) -> AVSpeechSynthesisVoice? {
         resolved.female ?? AVSpeechSynthesisVoice(language: "zh-CN")
     }

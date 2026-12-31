@@ -187,8 +187,8 @@ struct GlassCircleButton: View {
 // MARK: - 翻译方向栏（源语言 ⇄ 译文语言）
 
 /// 功能页顶部的语言方向栏：左「源语言」、中间可点按切换方向、右「译文语言」。
-/// 两侧标签都是下拉菜单（中文 / 英语 / 日语 / 韩语 / 粤语），用户可直接选择翻译方向；
-/// 同声传译、沉浸式翻译与对话翻译共用同一套下拉样式。
+/// 两侧标签都是下拉菜单（源语言可选：自动识别 / 中文 / 英语 / 日语 / 韩语；译文语言不含自动识别），
+/// 用户可直接选择翻译方向；同声传译、沉浸式翻译与对话翻译共用同一套下拉样式。
 struct LanguageDirectionBar: View {
     /// 当前源语言（说话语言）。
     let source: LanguageChoice
@@ -243,7 +243,7 @@ struct LanguageDirectionBar: View {
         action: @escaping (LanguageChoice) -> Void
     ) -> some View {
         Menu {
-            ForEach(LanguageChoice.allCases) { option in
+            ForEach(emphasized ? LanguageChoice.sourceCases : LanguageChoice.allCases) { option in
                 Button {
                     action(option)
                 } label: {

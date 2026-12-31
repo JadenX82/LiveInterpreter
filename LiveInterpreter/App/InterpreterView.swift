@@ -374,9 +374,9 @@ struct InterpreterView: View {
         }
     }
 
-    /// 当前语言对描述，例如「英语 → 中文」或「中文 → 英语」。
+    /// 当前语言对描述，例如「英语 → 中文」「自动识别 → 中文」或「中文 → 英语」。
     private var sourceDescription: String {
-        interpreter.sourceLanguage.pairTitle(direction: interpreter.direction)
+        interpreter.languagePairTitle
     }
 
     /// 播报音色摘要：中文译文用神经女声，反向（外语译文）用系统外语语音。

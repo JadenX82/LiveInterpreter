@@ -40,14 +40,13 @@ final class NeuralVoiceEngine {
     private let cacheLock = NSLock()
 
     /// 把一段待播报文本切成“边合成边播”的块：
-    /// - 每块尽量止于标点（语义完整、韵律自然）；首块压缩到约 5 字以内，合成完立即起播；
-    ///   后续块约 6~18 字，在前一块播放期间后台合成。
-    /// - 缺标点的长句按长度硬切（尽量不切断英文单词 / 数字）。
-    /// - 很短的文本（≤ 8 字）整段一块，不做拆分。
+    /// - 只在标点处切分，不把句子从词中间硬切开，每块语调完整自然；
+    /// - 首块取第一个分句（尽快起播），后续块把多个分句合并到约 24 字再合成，减少块边界；
+    /// - 短文本（≤ 12 字）整句一块；没有标点的句子也整句一块（仅超长无标点片段按长度兜底）。
     static func speechChunks(for text: String) -> [String] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        if trimmed.count <= 8 { return [trimmed] }
+        if trimmed.count <= 12 { return [trimmed] }
 
         let boundary: Set<Character> = [
             "，", "、", "。", "；", "：", "！", "？", "…", "—",
@@ -64,14 +63,14 @@ final class NeuralVoiceEngine {
         }
         if !current.isEmpty { atoms.append(current) }
 
-        // 过长的无标点片段硬切，避免单块一次合成耗时太久。
-        let maxAtomLength = 12
+        // 仅对超长无标点片段兜底硬切，避免单块合成耗时过久；切点尽量落在空格 / 词边界。
+        let hardLimit = 28
         var pieces: [String] = []
         for atom in atoms {
             var rest = atom
-            while rest.count > maxAtomLength {
+            while rest.count > hardLimit {
                 let chars = Array(rest)
-                var cut = maxAtomLength
+                var cut = hardLimit
                 if let space = chars[0..<cut].lastIndex(where: { $0.isWhitespace }) {
                     cut = space + 1
                 } else {
@@ -85,42 +84,29 @@ final class NeuralVoiceEngine {
             }
             if !rest.isEmpty { pieces.append(rest) }
         }
+        guard pieces.count > 1 else { return [trimmed] }
 
-        // 合并短语成播报块：首块到最小可播长度就收（尽快出声），后续块合并到约 18 字上限。
+        // 合并分句成播报块：首块一个完整分句就收（尽快出声），后续块合并到约 24 字上限。
         var chunks: [String] = []
         var buffer = ""
         for piece in pieces {
-            let limit = chunks.isEmpty ? 10 : 18
+            let limit = chunks.isEmpty ? 14 : 24
             if !buffer.isEmpty && buffer.count + piece.count > limit {
                 chunks.append(buffer)
                 buffer = ""
             }
             buffer += piece
-            let minSize = chunks.isEmpty ? 3 : 6
-            if buffer.count >= minSize {
+            if chunks.isEmpty {
+                if buffer.count >= 3 {
+                    chunks.append(buffer)
+                    buffer = ""
+                }
+            } else if buffer.count >= 24 {
                 chunks.append(buffer)
                 buffer = ""
             }
         }
-        if !buffer.isEmpty {
-            if let last = chunks.popLast(), last.count + buffer.count <= 24 {
-                chunks.append(last + buffer)
-            } else {
-                chunks.append(buffer)
-            }
-        }
-        // 首块再压到 ≤5 字：合成最快，起播最早；剩余的并入第二块（在首块播放期间后台合成）。
-        if let first = chunks.first, first.count > 5 {
-            let chars = Array(first)
-            var cut = 5
-            while cut > 1 && isWordCharacter(chars[cut - 1]) && isWordCharacter(chars[cut]) {
-                cut -= 1
-            }
-            if cut >= 2, cut < chars.count {
-                chunks[0] = String(chars[..<cut])
-                chunks.insert(String(chars[cut...]), at: 1)
-            }
-        }
+        if !buffer.isEmpty { chunks.append(buffer) }
         return chunks.isEmpty ? [trimmed] : chunks
     }
 
@@ -379,7 +365,17 @@ final class NeuralVoiceEngine {
         let start = max(0, first - pad)
         let end = min(samples.count, last + 1 + pad)
         guard start > 0 || end < samples.count else { return samples }
-        return Array(samples[start..<end])
+        var trimmed = Array(samples[start..<end])
+        // 块首尾做 4ms 淡入淡出，避免多块拼接处出现“咔”的突变。
+        let fade = min(trimmed.count / 4, max(1, sampleRate * 4 / 1000))
+        if fade > 1 {
+            for i in 0..<fade {
+                let gain = Float(i) / Float(fade)
+                trimmed[i] *= gain
+                trimmed[trimmed.count - 1 - i] *= gain
+            }
+        }
+        return trimmed
     }
 
     // MARK: - WAV

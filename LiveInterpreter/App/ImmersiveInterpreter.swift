@@ -21,7 +21,7 @@ final class ImmersiveInterpreter: ObservableObject {
     @Published private(set) var status: Status = .idle
     /// 实时（未定稿）原文，浮窗里跟手显示。
     @Published private(set) var liveSource = ""
-    /// 未转简的实时原文，供临时翻译使用（保持粤语识别原文，避免词表失配）。
+    /// 实时原文（未去重/未处理），供临时翻译使用。
     private var liveRawSource = ""
     @Published var errorMessage: String?
 
@@ -29,23 +29,28 @@ final class ImmersiveInterpreter: ObservableObject {
     let pip = SubtitlePipController()
     /// 灵动岛 / 锁屏状态卡片（只显示状态，不显示字幕）。
     private let liveActivity = LiveActivityController()
-    /// 本次会话的语言方向，供采集开始后在灵动岛显示。
+    /// 本次会话的语言方向描述，供采集开始后在灵动岛显示。
     private var activeLanguagePair = ""
-    /// 本次会话的源语言与方向（粤语识别结果需转简体显示）。
-    private var activeSourceLanguage: SourceLanguage = .english
-    private var activeDirection: TranslationDirection = .foreignToChinese
+    /// 是否启用源语言自动识别（仅外语 → 中文）。
+    private var activeAutoDetect = false
+    /// 自动识别当前生效的语言（临时翻译按它取对应翻译引擎）。
+    private var activeDetectedLanguage: SourceLanguage = .english
 
     private let capture = SystemAudioCapture()
     /// 后台静音保活：只混音、不压低正在播放的原声；避免切到其他 App 后本 App 被挂起导致转写中断。
     /// 会话模式与画中画保持一致（moviePlayback），不切换 spokenAudio，避免让其他播放中的音频被暂停。
     private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers], sessionMode: .default)
     private var engine: TranscriptionEngine?
-    private var translator: TranslationEngine?
-    /// 实时原文预览翻译专用引擎：与定稿翻译分开，避免临时请求堵塞定稿队列、也避免同一会话并发调用。
-    private var previewTranslator: TranslationEngine?
+    /// 自动识别时的多语言并行识别器。
+    private var autoEngine: AutoSourceTranscriber?
+    /// 各源语言对应的定稿翻译引擎。
+    private var translators: [SourceLanguage: TranslationEngine] = [:]
+    /// 各源语言对应的实时原文预览翻译引擎：与定稿翻译分开，避免临时请求堵塞定稿队列、也避免同一会话并发调用。
+    private var previewTranslators: [SourceLanguage: TranslationEngine] = [:]
     private var pipelineTask: Task<Void, Never>?
-    private var sentenceContinuation: AsyncStream<String>.Continuation?
+    private var sentenceContinuation: AsyncStream<(language: SourceLanguage, text: String)>.Continuation?
     private var pendingFinalText = ""
+    private var pendingFinalLanguage: SourceLanguage = .english
     /// cleanup 是否正在执行，避免画中画关闭回调与采集停止回调并发重入。
     private var isCleaningUp = false
     /// 最近一次收到识别文本的时间：用于识别「切换到新的音视频」。
@@ -115,13 +120,14 @@ final class ImmersiveInterpreter: ObservableObject {
     /// 若在画中画启动途中弹出共享面板 / 授权弹窗，App 会切到 inactive，导致画中画启动被系统
     /// 拒绝（表现就是“开关开了但浮窗不出现”）。因此这里先同步拉起画中画，等它真正启动成功
     /// （didStart 回调）后再弹共享面板；启动失败则不弹面板、直接透出错误。
-    func begin(sourceLanguage: SourceLanguage, direction: TranslationDirection = .foreignToChinese) {
+    func begin(sourceLanguage: SourceLanguage, direction: TranslationDirection = .foreignToChinese, autoDetect: Bool = false) {
         guard !isBusy else { return }
         status = .preparing
         errorMessage = nil
-        activeLanguagePair = sourceLanguage.pairTitle(direction: direction)
-        activeSourceLanguage = sourceLanguage
-        activeDirection = direction
+        let auto = autoDetect && direction == .foreignToChinese
+        activeAutoDetect = auto
+        activeDetectedLanguage = sourceLanguage
+        activeLanguagePair = auto ? "自动识别 → \(TranslationDirection.chineseDisplayName)" : sourceLanguage.pairTitle(direction: direction)
         liveSource = ""
         liveRawSource = ""
         currentTranslation = ""
@@ -177,38 +183,76 @@ final class ImmersiveInterpreter: ObservableObject {
 
     /// 异步完成剩余初始化：授权 → 建引擎 → 弹共享面板选音源。
     private func prepareAndPresent(sourceLanguage: SourceLanguage, direction: TranslationDirection) async {
-        pip.log("准备音视频翻译：\(sourceLanguage.pairTitle(direction: direction))")
+        pip.log("准备音视频翻译：\(activeLanguagePair)")
         do {
             try await ensureSpeechAuthorization()
-            try await ensureTranslationAvailable(for: sourceLanguage, direction: direction)
-
-            let transcription = try await TranscriptionEngine.make(
-                speechLocaleIdentifiers: sourceLanguage.sourceSpeechLocaleIdentifierCandidates(direction: direction),
-                displayName: sourceLanguage.sourceDisplayName(direction: direction),
-                fastResults: true
-            )
-            transcription.onResult = { [weak self] text, isFinal in
-                Task { @MainActor [weak self] in
-                    self?.handleTranscript(text, isFinal: isFinal)
+            if activeAutoDetect {
+                for candidate in SourceLanguage.autoDetectCandidates {
+                    try await ensureTranslationAvailable(for: candidate, direction: .foreignToChinese)
                 }
-            }
-            try await transcription.prepare()
-            engine = transcription
-            translator = TranslationEngine(source: sourceLanguage, direction: direction)
-            previewTranslator = TranslationEngine(source: sourceLanguage, direction: direction)
-            pip.log("语音识别与翻译引擎就绪")
 
-            // 定稿句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
-            let (stream, continuation) = AsyncStream.makeStream(of: String.self)
-            sentenceContinuation = continuation
-            pipelineTask = Task { [weak self] in
-                for await sentence in stream {
-                    await self?.translateAndShow(sentence)
+                let auto = AutoSourceTranscriber(languages: SourceLanguage.autoDetectCandidates, fastResults: true)
+                auto.onResult = { [weak self] detected, text, isFinal in
+                    Task { @MainActor [weak self] in
+                        self?.handleTranscript(text, isFinal: isFinal, language: detected)
+                    }
                 }
-            }
+                try await auto.prepare()
+                autoEngine = auto
+                engine = nil
+                var map: [SourceLanguage: TranslationEngine] = [:]
+                var previewMap: [SourceLanguage: TranslationEngine] = [:]
+                for candidate in SourceLanguage.autoDetectCandidates {
+                    map[candidate] = TranslationEngine(source: candidate, direction: .foreignToChinese)
+                    previewMap[candidate] = TranslationEngine(source: candidate, direction: .foreignToChinese)
+                }
+                translators = map
+                previewTranslators = previewMap
+                pip.log("语音识别（自动识别：英语 / 日语 / 韩语）与翻译引擎就绪")
 
-            capture.onBuffer = { buffer in
-                transcription.append(buffer)
+                // 定稿句子按顺序进入翻译队列（AsyncStream 保证 FIFO），携带对应语言的翻译引擎。
+                let (stream, continuation) = AsyncStream.makeStream(of: (language: SourceLanguage, text: String).self)
+                sentenceContinuation = continuation
+                pipelineTask = Task { [weak self] in
+                    for await item in stream {
+                        await self?.translateAndShow(item.text, language: item.language)
+                    }
+                }
+
+                capture.onBuffer = { buffer in
+                    auto.append(buffer)
+                }
+            } else {
+                try await ensureTranslationAvailable(for: sourceLanguage, direction: direction)
+                let transcription = try await TranscriptionEngine.make(
+                    speechLocaleIdentifiers: sourceLanguage.sourceSpeechLocaleIdentifierCandidates(direction: direction),
+                    displayName: sourceLanguage.sourceDisplayName(direction: direction),
+                    fastResults: true
+                )
+                transcription.onResult = { [weak self] text, isFinal in
+                    Task { @MainActor [weak self] in
+                        self?.handleTranscript(text, isFinal: isFinal, language: sourceLanguage)
+                    }
+                }
+                try await transcription.prepare()
+                engine = transcription
+                autoEngine = nil
+                translators = [sourceLanguage: TranslationEngine(source: sourceLanguage, direction: direction)]
+                previewTranslators = [sourceLanguage: TranslationEngine(source: sourceLanguage, direction: direction)]
+                pip.log("语音识别与翻译引擎就绪")
+
+                // 定稿句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
+                let (stream, continuation) = AsyncStream.makeStream(of: (language: SourceLanguage, text: String).self)
+                sentenceContinuation = continuation
+                pipelineTask = Task { [weak self] in
+                    for await item in stream {
+                        await self?.translateAndShow(item.text, language: item.language)
+                    }
+                }
+
+                capture.onBuffer = { buffer in
+                    transcription.append(buffer)
+                }
             }
             capture.onCaptureStarting = { [weak self] in
                 let other = AVAudioSession.sharedInstance().isOtherAudioPlaying
@@ -298,7 +342,7 @@ final class ImmersiveInterpreter: ObservableObject {
 
     // MARK: - 转写 → 翻译 → 浮窗
 
-    private func handleTranscript(_ raw: String, isFinal: Bool) {
+    private func handleTranscript(_ raw: String, isFinal: Bool, language: SourceLanguage) {
         switch status {
         case .preparing, .listening: break
         case .idle, .failed: return
@@ -316,29 +360,33 @@ final class ImmersiveInterpreter: ObservableObject {
         }
         lastTranscriptAt = now
 
-        // 粤语识别结果可能是繁体 / 简繁混排，浮窗字幕统一显示简体中文；
-        // 送入翻译的仍是识别原文本（保留繁体/粤语用字，避免词表失配）。
-        let displayText = displaySourceText(text)
+        if language != activeDetectedLanguage {
+            activeDetectedLanguage = language
+            if activeAutoDetect {
+                pip.log("自动识别语言：\(language.displayName)")
+            }
+            cancelProvisionalTranslation()
+        }
         liveRawSource = text
-        liveSource = displayText
+        liveSource = text
         if isFinal {
             // 定稿：临时译文作废（世代自增丢弃在途结果），由定稿翻译队列负责最终译文。
             provisionalGeneration += 1
             provisionalDirty = false
             lastProvisionalSource = ""
-            pip.log("转写定稿（\(text.count)字）：\(Self.preview(displayText))")
+            pip.log("转写定稿（\(text.count)字）：\(Self.preview(text))")
             if pip.isActive {
-                pip.updateLiveSource(displayText)
+                pip.updateLiveSource(text)
             }
-            enqueueFinal(text)
+            enqueueFinal(text, language: language)
         } else {
             if !didLogFirstVolatile {
                 didLogFirstVolatile = true
-                pip.log("收到实时原文：\(Self.preview(displayText))")
+                pip.log("收到实时原文：\(Self.preview(text))")
             }
             // 未定稿：原文立即进原文区，并异步翻译出临时译文进译文区，不等整句定稿。
             if pip.isActive {
-                pip.updateLiveSource(displayText)
+                pip.updateLiveSource(text)
                 scheduleProvisionalTranslation()
             }
         }
@@ -346,7 +394,7 @@ final class ImmersiveInterpreter: ObservableObject {
 
     /// 把 final 文本并入待翻译缓冲：句末标点或足够长的句子立即翻译，短碎句等一个合并窗口。
     /// 与同传同策略，保证翻译准确率；浮窗不播报，合并窗口略短，出译文更快。
-    private func enqueueFinal(_ text: String) {
+    private func enqueueFinal(_ text: String, language: SourceLanguage) {
         let merged: String
         if pendingFinalText.isEmpty {
             merged = text
@@ -354,6 +402,7 @@ final class ImmersiveInterpreter: ObservableObject {
             merged = Self.mergeText(pendingFinalText, text)
         }
         pendingFinalText = merged
+        pendingFinalLanguage = language
 
         flushTask?.cancel()
         if Self.hasSentenceEnding(text) || Self.perceivedLength(merged) >= Self.flushLengthThreshold {
@@ -371,9 +420,10 @@ final class ImmersiveInterpreter: ObservableObject {
         flushTask?.cancel()
         flushTask = nil
         let text = pendingFinalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let language = pendingFinalLanguage
         pendingFinalText = ""
         guard !text.isEmpty else { return }
-        sentenceContinuation?.yield(text)
+        sentenceContinuation?.yield((language: language, text: text))
     }
 
     private func flushPendingFinal() {
@@ -397,10 +447,11 @@ final class ImmersiveInterpreter: ObservableObject {
                 guard self.provisionalGeneration == generation, self.provisionalDirty else { break }
                 self.provisionalDirty = false
                 let source = self.liveRawSource
+                let sourceLanguage = self.activeDetectedLanguage
                 guard self.status == .listening,
                       !source.isEmpty,
                       source != self.lastProvisionalSource,
-                      let previewTranslator = self.previewTranslator
+                      let previewTranslator = self.previewTranslators[sourceLanguage]
                 else { continue }
                 self.lastProvisionalSource = source
                 do {
@@ -408,11 +459,12 @@ final class ImmersiveInterpreter: ObservableObject {
                     guard !translation.isEmpty,
                           !Task.isCancelled,
                           self.provisionalGeneration == generation,
-                          self.status == .listening
+                          self.status == .listening,
+                          self.activeDetectedLanguage == sourceLanguage
                     else { continue }
                     // 仅当实时原文仍是这段文本时才更新，避免过期的临时译文盖住新句子。
                     if self.liveRawSource == source {
-                        self.pip.updateLiveTranslation(translation, forSource: self.displaySourceText(source))
+                        self.pip.updateLiveTranslation(translation, forSource: source)
                     }
                 } catch {
                     // 临时翻译失败不提示用户，等定稿翻译兜底。
@@ -443,28 +495,15 @@ final class ImmersiveInterpreter: ObservableObject {
         provisionalTask = nil
     }
 
-    /// 浮窗原文显示：粤语识别（外语 → 中文）时统一转成简体中文。
-    private func displaySourceText(_ text: String) -> String {
-        guard activeSourceLanguage == .cantonese, activeDirection == .foreignToChinese else { return text }
-        return CantoneseFallbackTranslator.simplified(text)
-    }
-
-    private func translateAndShow(_ sentence: String) async {
-        guard status == .listening, let translator else { return }
+    private func translateAndShow(_ sentence: String, language: SourceLanguage) async {
+        guard status == .listening, let translator = translators[language] else { return }
         do {
             let translation = try await translator.translate(sentence)
             guard !translation.isEmpty, status == .listening else { return }
-            // 粤语播报（中文 → 粤语）：浮窗字幕直接显示简体中文，粤语转换文本只用于播报。
-            let subtitleTranslation: String
-            if activeDirection == .chineseToForeign, activeSourceLanguage == .cantonese {
-                subtitleTranslation = CantoneseFallbackTranslator.simplified(sentence)
-            } else {
-                subtitleTranslation = translation
-            }
-            currentTranslation = subtitleTranslation
+            currentTranslation = translation
             // 逐句追加：旧句自动向上滚动，最新一句在底部。
-            pip.appendSentence(source: displaySourceText(sentence), translation: subtitleTranslation)
-            pip.log("翻译完成：\(Self.preview(subtitleTranslation))")
+            pip.appendSentence(source: sentence, translation: translation)
+            pip.log("翻译完成：\(Self.preview(translation))")
         } catch {
             pip.log("翻译失败：\(error.localizedDescription)")
             errorMessage = "翻译失败：\(error.localizedDescription)"
@@ -503,8 +542,10 @@ final class ImmersiveInterpreter: ObservableObject {
 
         await engine?.finish()
         engine = nil
-        translator = nil
-        previewTranslator = nil
+        await autoEngine?.finish()
+        autoEngine = nil
+        translators.removeAll()
+        previewTranslators.removeAll()
         keepAlive.stop()
 
         liveSource = ""
@@ -532,9 +573,6 @@ final class ImmersiveInterpreter: ObservableObject {
 
     private func ensureTranslationAvailable(for language: SourceLanguage, direction: TranslationDirection) async throws {
         let pair = language.pairTitle(direction: direction)
-        await TranslationLanguageCatalog.refresh()
-        // Apple 不向第三方 App 提供粤语模型时，改用内置离线转换，不阻断同传。
-        if TranslationLanguageCatalog.usesLocalFallback(for: language, direction: direction) { return }
         let status = await LanguageAvailability().status(
             from: language.resolvedTranslationSourceLanguage(direction: direction),
             to: language.resolvedTranslationTargetLanguage(direction: direction)

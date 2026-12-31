@@ -20,8 +20,6 @@ struct LanguageView: View {
         case available
         /// 用户已在 App 内删除（系统语言包由 iOS 统一管理，App 内按未下载处理）。
         case removed
-        /// Apple 不向第三方 App 提供该语言模型，使用 App 内置离线转换。
-        case builtIn
         case unsupported
     }
 
@@ -99,7 +97,7 @@ struct LanguageView: View {
         } footer: {
             Text(interpreter.isBusy
                  ? "同传进行中，暂停或结束后才能管理语言包。"
-                 : "语言包为系统本机翻译模型，下载后可离线使用；已下载的可随时删除。粤语在系统未提供模型时使用 App 内置离线转换。")
+                 : "语言包为系统本机翻译模型，下载后可离线使用；已下载的可随时删除。源语言选「自动识别」时需同时安装英语、日语、韩语三个语言包。")
         }
     }
 
@@ -113,8 +111,6 @@ struct LanguageView: View {
             return "尚未下载"
         case .removed:
             return "已删除，可重新下载"
-        case .builtIn:
-            return "使用 App 内置的离线粤语转换，无需下载"
         case .unsupported:
             return "当前系统不支持"
         }
@@ -149,10 +145,6 @@ struct LanguageView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(interpreter.isBusy || preparingLanguage != nil)
-            case .builtIn:
-                Text("已内置")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             case .unsupported:
                 Text("不支持")
                     .font(.caption)
@@ -208,16 +200,10 @@ struct LanguageView: View {
 
     @MainActor
     private func refreshPackStates() async {
-        await TranslationLanguageCatalog.refresh()
         let availability = LanguageAvailability()
         let direction = interpreter.direction
         var result: [SourceLanguage: PackState] = [:]
         for language in SourceLanguage.allCases {
-            // 粤语没有 Apple 模型时走 App 内置离线转换，直接按「已内置」展示。
-            if TranslationLanguageCatalog.usesLocalFallback(for: language, direction: direction) {
-                result[language] = .builtIn
-                continue
-            }
             let status = await availability.status(
                 from: language.resolvedTranslationSourceLanguage(direction: direction),
                 to: language.resolvedTranslationTargetLanguage(direction: direction)

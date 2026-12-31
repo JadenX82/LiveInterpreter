@@ -63,7 +63,7 @@ final class TranscriptionEngine {
     /// 解析出设备支持的指定语音识别语言资源，再创建引擎。
     /// - Parameters:
     ///   - speechLocaleIdentifiers: 语音区域标识候选（按优先级排列），
-    ///     例如 ["en-US"]、["ja-JP"]、["yue-CN", "yue-Hant-HK", ...]。
+    ///     例如 ["en-US"]、["ja-JP"]。
     ///     取第一个被设备支持的；都不支持才报错。
     ///   - displayName: 报错时展示的语言名，例如「中文」「英语」。
     ///   - fastResults: 是否启用低延迟模式（实时字幕推荐开启）。
@@ -80,8 +80,7 @@ final class TranscriptionEngine {
                 break
             }
         }
-        // 兜底：直接在系统支持列表里按标识 / 语言代码匹配，
-        // 兼容粤语在不同系统版本上的写法差异（yue-CN / yue-Hant-HK / yue-HK / zh-yue 等）。
+        // 兜底：直接在系统支持列表里按标识 / 语言代码匹配，兼容不同的区域写法。
         if resolved == nil {
             let supported = await SpeechTranscriber.supportedLocales
             for identifier in speechLocaleIdentifiers {
@@ -98,7 +97,7 @@ final class TranscriptionEngine {
                 for identifier in speechLocaleIdentifiers {
                     let language = Locale.Language(identifier: identifier)
                     let code = (language.languageCode?.identifier ?? "").lowercased()
-                    // 中文只在明确地区精确匹配，避免把粤语候选误配到普通话模型。
+                    // 中文只在明确地区精确匹配，避免误配到其他中文变体模型。
                     guard !code.isEmpty, code != "zh" else { continue }
                     if let match = supported.first(where: { locale in
                         let supportedCode = (locale.language.languageCode?.identifier ?? "").lowercased()
