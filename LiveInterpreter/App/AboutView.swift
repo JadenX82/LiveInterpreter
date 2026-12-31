@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「关于」详情页：应用信息、隐私说明、设备兼容性与链接。
+/// 「关于」详情页：应用信息、简介、设备与版本、权限说明、隐私与链接。
 struct AboutView: View {
     let onBack: () -> Void
 
@@ -21,9 +21,6 @@ struct AboutView: View {
                     Text("LiveInterpreter")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Text(AppInfo.versionDisplay)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
@@ -42,11 +39,19 @@ struct AboutView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("设备与系统") {
-                Label("支持 iPhone，系统要求 \(AppInfo.minimumSystem) 及以上", systemImage: "iphone")
-                    .font(.subheadline)
-                Label("灵动岛需要 iPhone 14 Pro 及以上；其他机型在锁屏实时活动显示状态", systemImage: "capsule")
-                    .font(.subheadline)
+            Section {
+                infoRow("当前设备", value: AppInfo.currentDeviceDescription, icon: "iphone")
+                infoRow("系统要求", value: "\(AppInfo.minimumSystem) 及以上", icon: "gearshape.2")
+                infoRow("支持的设备", value: AppInfo.supportedDevicesShort, icon: "checkmark.seal")
+                infoRow("灵动岛", value: "实时状态 · 锁屏同步", icon: "capsule")
+                infoRow("当前版本", value: AppInfo.versionDisplay, icon: "tag")
+            } header: {
+                Text("设备与版本")
+            } footer: {
+                Text("灵动岛需 iPhone 14 Pro 及以上；其他机型在锁屏实时活动显示状态。")
+            }
+
+            Section("权限与功能") {
                 Label("采集其他 App 音频需要允许「屏幕与音频录制」（系统弹窗）", systemImage: "rectangle.inset.filled.and.person.filled")
                     .font(.subheadline)
                 Label("视频可切到画中画播放：后台继续采集与翻译，灵动岛同步显示状态", systemImage: "pip")
@@ -92,6 +97,28 @@ struct AboutView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             PageHeader(title: "关于", onBack: onBack, backdrop: .grouped, scrollProgress: headerProgress)
+        }
+    }
+
+    private func infoRow(_ title: String, value: String, icon: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Palette.teal)
+                .frame(width: 28, height: 28)
+                .background(
+                    Palette.teal.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
         }
     }
 

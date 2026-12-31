@@ -47,7 +47,7 @@
 | 同声传译 | 语言方向栏、状态卡片、操作卡片、播报音色卡片（更换入口）、实时字幕与历史记录、同传诊断日志 | 开始同传 / 暂停 / 继续 / 结束 |
 | 对话翻译 | 顶部左右语言块（我的语言 / 对方语言）、左右气泡实时字幕、底部圆形麦克风按钮 | 开始对话 / 结束对话 |
 | 沉浸式翻译 | 首页功能卡片 → 音视频翻译设置页（浮窗预览、语言方向、显示原文 / 背景色 / 字号）→ 画中画浮窗字幕 | 快捷开启 / 去设置 / 立即开启 / 停止 |
-| 设置 | 品牌与版本、外观（浅色 / 深色 / 跟随系统）、语言包、设备与版本、检测更新、关于与帮助 | 进入语言包 / 关于；检测更新 |
+| 设置 | 品牌与版本、外观（浅色 / 深色 / 跟随系统）、语言包、检测更新、关于与帮助（简介、设备与版本、权限与功能、隐私、链接、致谢） | 进入语言包 / 关于；检测更新 |
 
 ## 查看翻译状态
 
@@ -128,7 +128,7 @@ LiveInterpreter/
 | 实时活动 | `LiveInterpreter/LiveActivity/LiveActivityController.swift`、`Shared/TranslationActivityAttributes.swift`、`Shared/LiveActivityControl.swift`、`Shared/LiveActivityIntents.swift` | 开始 / 暂停 / 结束实时活动；状态含功能类型、是否暂停、语言方向、开始时间；灵动岛与锁屏按钮通过 `LiveActivityIntent` 发送暂停 / 继续 / 结束指令；声波由播报电平驱动，静默时轻微呼吸 |
 | 实时活动界面 | `LiveInterpreterLiveActivity/TranslationLiveActivity.swift` | `ActivityConfiguration`：灵动岛展开 / 紧凑 / 最小 + 锁屏卡片；只显示状态、声波与计时，不显示字幕；同传带暂停 / 继续，全部功能带结束 |
 | 首页与导航 | `App/RootView.swift`、`App/Components.swift`、`App/PushNavigation.swift`、`App/Theme.swift` | 无底部导航：顶部品牌 + 右上角齿轮「设置」；2×2 功能卡片（同声传译 / 对话翻译 / 沉浸式翻译 / 文档翻译占位），长按抖动后可拖动换位并持久化顺序（不支持删除）；同传、对话、沉浸式三个实例提升在根视图，切页不中断；二级页用自建横向推入转场与左缘右滑返回；顶部栏固定，停靠顶部时透明、向上滚动时渐显与页面一致的底色；语言选择统一为底部弹层列表（彩色圆形字标 + 本地语名 + 选中勾） |
-| 设置与关于 | `App/ProfileView.swift`、`App/LanguageView.swift`、`App/AboutView.swift`、`App/VoicePickerView.swift` | 设置（品牌与版本、外观 浅色 / 深色 / 跟随系统、语言包入口、设备与版本、检测更新、关于与帮助）；语言包页（各语言状态、下载与删除）；关于；音色与语速（试听、四档语速、英文播报口音） |
+| 设置与关于 | `App/ProfileView.swift`、`App/LanguageView.swift`、`App/AboutView.swift`、`App/VoicePickerView.swift` | 设置（品牌与版本、外观 浅色 / 深色 / 跟随系统、语言包入口、检测更新、关于与帮助）；语言包页（各语言状态、下载与删除）；关于（简介、设备与版本、权限与功能、隐私、链接、致谢）；音色与语速（试听、四档语速、英文播报口音） |
 | 更新检测 | `App/UpdateChecker.swift`、`App/AppInfo.swift` | 读取 `releases/latest`，语义比较版本；展示用版本号取自工程配置（当前 `0.3.1`） |
 | 诊断 | `Diagnostics/DiagnosticsStore.swift`、`Diagnostics/InteractionLog.swift` | 同传事件日志（内存最近 300 条，可复制 / 清空）与每句四段时间戳（最近 20 句）；首页卡片交互日志（落盘最近 300 条，可复制 / 清空）；沉浸式画中画诊断在页面内展示 |
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「设置」页：语言包入口、设备与版本信息、检测更新、关于入口。
+/// 「设置」页：外观、语言包入口、检测更新、关于入口。
 struct ProfileView: View {
     @ObservedObject var interpreter: Interpreter
     @Environment(\.dismiss) private var dismiss
@@ -36,7 +36,6 @@ struct ProfileView: View {
             brandSection
             appearanceSection
             languageSection
-            deviceSection
             updateSection
             aboutSection
         }
@@ -128,28 +127,6 @@ struct ProfileView: View {
             Text("语言")
         } footer: {
             Text("管理离线翻译语言包的下载与删除。")
-        }
-    }
-
-    // MARK: - 设备与版本
-
-    private var deviceSection: some View {
-        Section("设备与版本") {
-            infoRow("支持的设备", value: AppInfo.supportedDevicesShort)
-            infoRow("系统要求", value: "\(AppInfo.minimumSystem) 及以上")
-            infoRow("灵动岛", value: "实时状态 · 锁屏同步")
-            infoRow("当前设备", value: AppInfo.currentDeviceDescription)
-            infoRow("当前版本", value: AppInfo.versionDisplay)
-        }
-    }
-
-    private func infoRow(_ title: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-            Spacer(minLength: 12)
-            Text(value)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
         }
     }
 
