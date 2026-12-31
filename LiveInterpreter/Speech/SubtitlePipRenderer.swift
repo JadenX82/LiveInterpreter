@@ -77,6 +77,12 @@ struct PipSubtitleLine: Equatable {
     var translation: String
 }
 
+/// 浮窗空态样式：音频聆听引导 / 屏幕内容翻译的「选择翻译区」引导。
+enum PipEmptyState: Equatable {
+    case audio
+    case regionSelection(title: String, subtitle: String)
+}
+
 /// 把字幕行列表渲染成画中画视频帧（CMSampleBuffer）。
 ///
 /// 版面为上下两个独立区域：上方原文、下方译文。每个区域是一个「从左上角开始、从左到右逐词出现、
@@ -174,13 +180,15 @@ final class SubtitlePipRenderer {
     ///   - appearance: 主题 / 字号 / 是否显示原文。
     ///   - size: 渲染像素尺寸（已是显示尺寸的若干倍，缩小显示后依然清晰）。
     ///   - pts: 该帧的展示时间戳，需单调递增。
+    ///   - emptyState: 尚无文字时显示的引导样式（音频聆听 / 屏幕内容翻译的选择翻译区）。
     func makeFrame(
         lines: [PipSubtitleLine],
         liveSource: String,
         liveTranslation: String,
         appearance: PipAppearance,
         size: CGSize,
-        pts: CMTime
+        pts: CMTime,
+        emptyState: PipEmptyState = .audio
     ) -> CMSampleBuffer? {
         guard size.width > 0, size.height > 0 else { return nil }
         guard let image = renderImage(
@@ -188,7 +196,8 @@ final class SubtitlePipRenderer {
             liveSource: liveSource,
             liveTranslation: liveTranslation,
             appearance: appearance,
-            size: size
+            size: size,
+            emptyState: emptyState
         ),
         let pixelBuffer = makePixelBuffer(from: image, size: size)
         else { return nil }
@@ -202,7 +211,8 @@ final class SubtitlePipRenderer {
         liveSource: String,
         liveTranslation: String,
         appearance: PipAppearance,
-        size: CGSize
+        size: CGSize,
+        emptyState: PipEmptyState
     ) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -254,7 +264,7 @@ final class SubtitlePipRenderer {
                 translationScroll = ScrollChannel()
                 hasRendered = false
                 isAnimating = false
-                drawEmptyState(in: contentRect, colors: colors, size: size)
+                drawEmptyState(in: contentRect, colors: colors, size: size, state: emptyState)
                 return
             }
 
@@ -992,28 +1002,124 @@ final class SubtitlePipRenderer {
         return min(revealUnitInterval, max(revealMinUnitInterval, paced))
     }
 
-    /// 空态：还没听到音频内容时的占位引导。
-    private func drawEmptyState(in rect: CGRect, colors: PipColors, size: CGSize) {
-        let titleSize = max(15, size.height * 0.105)
-        let subSize = max(10, size.height * 0.056)
+    /// 空态：音频聆听引导 / 屏幕内容翻译的「选择翻译区」引导。
+    private func drawEmptyState(in rect: CGRect, colors: PipColors, size: CGSize, state: PipEmptyState) {
+        switch state {
+        case .audio:
+            let titleSize = max(15, size.height * 0.105)
+            let subSize = max(10, size.height * 0.056)
+            let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText, alignment: .center)
+            let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText, alignment: .center)
+            let title = "正在聆听音频" as NSString
+            let sub = "播放视频 / 播客 / 直播即可" as NSString
+            let titleHeight = cappedHeight("正在聆听音频", attrs: titleAttrs, width: rect.width, maxLines: 2, fontSize: titleSize)
+            let subHeight = cappedHeight("播放视频 / 播客 / 直播即可", attrs: subAttrs, width: rect.width, maxLines: 2, fontSize: subSize)
+            let spacing = max(6, size.height * 0.032)
+            let total = titleHeight + spacing + subHeight
+            var y = rect.minY + max(0, (rect.height - total) / 2)
+
+            title.draw(
+                with: CGRect(x: rect.minX, y: y, width: rect.width, height: titleHeight),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: titleAttrs,
+                context: nil
+            )
+            y += titleHeight + spacing
+            sub.draw(
+                with: CGRect(x: rect.minX, y: y, width: rect.width, height: subHeight),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: subAttrs,
+                context: nil
+            )
+        case .regionSelection(let title, let subtitle):
+            drawRegionGuide(in: rect, colors: colors, size: size, title: title, subtitle: subtitle)
+        }
+    }
+
+    /// 屏幕内容翻译空态：标题 + 虚线选区框（四角与四边中点手柄）+ 提示文字。
+    private func drawRegionGuide(
+        in rect: CGRect,
+        colors: PipColors,
+        size: CGSize,
+        title: String,
+        subtitle: String
+    ) {
+        let titleSize = max(15, size.height * 0.100)
+        let subSize = max(10, size.height * 0.052)
+        let labelSize = max(9, size.height * 0.046)
         let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText, alignment: .center)
         let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText, alignment: .center)
-        let title = "正在聆听音频" as NSString
-        let sub = "播放视频 / 播客 / 直播即可" as NSString
-        let titleHeight = cappedHeight("正在聆听音频", attrs: titleAttrs, width: rect.width, maxLines: 2, fontSize: titleSize)
-        let subHeight = cappedHeight("播放视频 / 播客 / 直播即可", attrs: subAttrs, width: rect.width, maxLines: 2, fontSize: subSize)
-        let spacing = max(6, size.height * 0.032)
-        let total = titleHeight + spacing + subHeight
+        let labelAttrs = textAttributes(size: labelSize, weight: .medium, color: colors.accent, alignment: .center)
+        let titleHeight = cappedHeight(title, attrs: titleAttrs, width: rect.width, maxLines: 1, fontSize: titleSize)
+        let subHeight = cappedHeight(subtitle, attrs: subAttrs, width: rect.width, maxLines: 2, fontSize: subSize)
+        let spacing = max(6, size.height * 0.028)
+        let availableBoxHeight = max(24, rect.height - titleHeight - subHeight - spacing * 2)
+        let boxWidth = rect.width * 0.78
+        let boxHeight = min(max(rect.height * 0.38, 24), availableBoxHeight)
+        let total = titleHeight + spacing + boxHeight + spacing + subHeight
         var y = rect.minY + max(0, (rect.height - total) / 2)
 
-        title.draw(
+        (title as NSString).draw(
             with: CGRect(x: rect.minX, y: y, width: rect.width, height: titleHeight),
             options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
             attributes: titleAttrs,
             context: nil
         )
         y += titleHeight + spacing
-        sub.draw(
+
+        let boxRect = CGRect(x: rect.midX - boxWidth / 2, y: y, width: boxWidth, height: boxHeight)
+        let corner = max(4, size.height * 0.018)
+        let path = UIBezierPath(roundedRect: boxRect, cornerRadius: corner)
+        colors.accent.withAlphaComponent(0.12).setFill()
+        path.fill()
+        colors.accent.setStroke()
+        path.lineWidth = max(1.5, size.height * 0.006)
+        path.setLineDash([max(6, size.height * 0.020), max(4, size.height * 0.012)], count: 2, phase: 0)
+        path.stroke()
+
+        let label = "待翻译区域" as NSString
+        let labelHeight = cappedHeight("待翻译区域", attrs: labelAttrs, width: boxRect.width, maxLines: 1, fontSize: labelSize)
+        label.draw(
+            with: CGRect(x: boxRect.minX, y: boxRect.midY - labelHeight / 2, width: boxRect.width, height: labelHeight),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: labelAttrs,
+            context: nil
+        )
+
+        // 四角 + 四边中点手柄：白色外圈 + 主题色内圆（与 App 内选区编辑器一致）。
+        let handleRadius = max(4, size.height * 0.016)
+        let points: [CGPoint] = [
+            CGPoint(x: boxRect.minX, y: boxRect.minY),
+            CGPoint(x: boxRect.midX, y: boxRect.minY),
+            CGPoint(x: boxRect.maxX, y: boxRect.minY),
+            CGPoint(x: boxRect.maxX, y: boxRect.midY),
+            CGPoint(x: boxRect.maxX, y: boxRect.maxY),
+            CGPoint(x: boxRect.midX, y: boxRect.maxY),
+            CGPoint(x: boxRect.minX, y: boxRect.maxY),
+            CGPoint(x: boxRect.minX, y: boxRect.midY)
+        ]
+        for point in points {
+            let outer = UIBezierPath(ovalIn: CGRect(
+                x: point.x - handleRadius,
+                y: point.y - handleRadius,
+                width: handleRadius * 2,
+                height: handleRadius * 2
+            ))
+            UIColor.white.setFill()
+            outer.fill()
+            let innerRadius = handleRadius * 0.68
+            let inner = UIBezierPath(ovalIn: CGRect(
+                x: point.x - innerRadius,
+                y: point.y - innerRadius,
+                width: innerRadius * 2,
+                height: innerRadius * 2
+            ))
+            colors.accent.setFill()
+            inner.fill()
+        }
+
+        y = boxRect.maxY + spacing
+        (subtitle as NSString).draw(
             with: CGRect(x: rect.minX, y: y, width: rect.width, height: subHeight),
             options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
             attributes: subAttrs,

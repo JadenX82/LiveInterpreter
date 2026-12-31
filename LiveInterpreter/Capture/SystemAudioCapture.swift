@@ -1,13 +1,31 @@
 import AVFoundation
+import CoreImage
 import CoreMedia
 import Foundation
+import QuartzCore
 import ScreenCaptureKit
 
-/// iOS 27：用系统共享面板拿到 SCContentFilter，再以 SCStream 采集其他 App 的音频。
+/// iOS 27：用系统共享面板拿到 SCContentFilter，再以 SCStream 采集其他 App 的音频 / 屏幕画面。
 /// 采集跑在 App 自己的进程里，不需要 Broadcast Extension，也没有 50 MB 内存上限。
 final class SystemAudioCapture: NSObject {
+    enum Mode {
+        /// 采集其他 App 的音频（音视频翻译 / 同传）。
+        case audio
+        /// 只采集屏幕画面帧（屏幕内容翻译，不采集声音）。
+        case screen
+    }
+
+    let mode: Mode
+
+    init(mode: Mode = .audio) {
+        self.mode = mode
+        super.init()
+    }
+
     /// 每个音频块回调一次，回调发生在内部串行队列上。
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+    /// 每个屏幕画面帧回调一次（已节流），回调发生在内部串行队列上。
+    var onFrame: ((CGImage) -> Void)?
     /// 即将调用 startCapture（用户已在系统面板确认选择）；用于记录此刻其他音频状态。
     var onCaptureStarting: (() -> Void)?
     /// 系统性采集真正开始（用户已在系统面板确认）。
@@ -27,6 +45,11 @@ final class SystemAudioCapture: NSObject {
     fileprivate static var sharedObserver: PickerObserver?
     fileprivate static var activePresenter: SystemAudioCapture?
     private let audioQueue = DispatchQueue(label: "com.example.liveinterpreter.audio", qos: .userInitiated)
+    private let videoQueue = DispatchQueue(label: "com.example.liveinterpreter.video", qos: .userInitiated)
+    private let ciContext = CIContext()
+    /// 屏幕帧节流间隔：OCR 不需要逐帧处理，间隔内的帧直接丢弃。
+    private let frameMinInterval: CFTimeInterval = 0.8
+    private var lastFrameTime: CFTimeInterval = 0
     /// 每次 stop / 重新选择都会自增，用来识别“启动途中被取消”的采集流。
     private var startGeneration = 0
     /// 最近一次选定的采集过滤器：系统在视频切画中画等场景停流时用它自动恢复采集。
@@ -64,6 +87,7 @@ final class SystemAudioCapture: NSObject {
         lastFilter = nil
         recoveryAttempts = 0
         didReceiveAudio = false
+        lastFrameTime = 0
         guard let stream else { return }
         self.stream = nil
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -124,9 +148,11 @@ final class SystemAudioCapture: NSObject {
             }
             prepareAttempt?(attempt)
 
-            let newStream = SCStream(filter: filter, configuration: makeConfiguration(), delegate: self)
+            let newStream = SCStream(filter: filter, configuration: makeConfiguration(for: filter), delegate: self)
             do {
-                try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
+                let outputType: SCStreamOutputType = mode == .audio ? .audio : .screen
+                let outputQueue = mode == .audio ? audioQueue : videoQueue
+                try newStream.addStreamOutput(self, type: outputType, sampleHandlerQueue: outputQueue)
                 if attempt == 0 {
                     onCaptureStarting?()
                 }
@@ -166,14 +192,30 @@ final class SystemAudioCapture: NSObject {
         }
     }
 
-    private func makeConfiguration() -> SCStreamConfiguration {
+    private func makeConfiguration(for filter: SCContentFilter) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
-        configuration.capturesAudio = true
-        // 关键：排除本 App 的声音，否则自己播的译文 TTS 会被再次采回来形成回环。
-        configuration.excludesCurrentProcessAudio = true
-        configuration.sampleRate = 48_000
-        configuration.channelCount = 1
+        switch mode {
+        case .audio:
+            configuration.capturesAudio = true
+            // 关键：排除本 App 的声音，否则自己播的译文 TTS 会被再次采回来形成回环。
+            configuration.excludesCurrentProcessAudio = true
+            configuration.sampleRate = 48_000
+            configuration.channelCount = 1
+        case .screen:
+            // 只采画面、不采声音；输出尺寸取共享内容的逻辑尺寸 × 像素倍率。
+            configuration.capturesAudio = false
+            let scale = CGFloat(filter.pointPixelScale)
+            let rect = filter.contentRect
+            configuration.width = max(1, Int((rect.width * scale).rounded()))
+            configuration.height = max(1, Int((rect.height * scale).rounded()))
+        }
         return configuration
+    }
+
+    /// CVPixelBuffer（屏幕帧，BGRA）→ CGImage。
+    private func makeCGImage(from pixelBuffer: CVPixelBuffer) -> CGImage? {
+        let image = CIImage(cvPixelBuffer: pixelBuffer)
+        return ciContext.createCGImage(image, from: image.extent)
     }
 
     private func log(_ message: String) {
@@ -301,14 +343,26 @@ final class SystemAudioCapture: NSObject {
 
 extension SystemAudioCapture: SCStreamOutput {
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio,
-              let buffer = Self.makePCMBuffer(from: sampleBuffer)
-        else { return }
-        if !didReceiveAudio {
-            didReceiveAudio = true
-            recoveryAttempts = 0
+        switch mode {
+        case .audio:
+            guard type == .audio,
+                  let buffer = Self.makePCMBuffer(from: sampleBuffer)
+            else { return }
+            if !didReceiveAudio {
+                didReceiveAudio = true
+                recoveryAttempts = 0
+            }
+            onBuffer?(buffer)
+        case .screen:
+            guard type == .screen,
+                  let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
+            else { return }
+            let now = CACurrentMediaTime()
+            guard now - lastFrameTime >= frameMinInterval else { return }
+            lastFrameTime = now
+            guard let frame = makeCGImage(from: pixelBuffer) else { return }
+            onFrame?(frame)
         }
-        onBuffer?(buffer)
     }
 }
 

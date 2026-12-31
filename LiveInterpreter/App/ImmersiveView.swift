@@ -1,23 +1,36 @@
 import SwiftUI
 import UIKit
 
-/// 「沉浸式翻译」页（音视频翻译）：参考简洁卡片式模板重新设计。
-/// 首页两张功能卡片（音视频翻译 / 屏幕内容翻译）→「去设置」进入音视频翻译设置页
-/// （功能说明 + 浮窗效果预览 + 语言方向 + 显示原文 / 背景色 / 字号）→ 底部「立即开启」。
-/// 只采集视频 / 播客 / 直播等正在播放的声音（不采集屏幕画面），本页只负责交互编排，
-/// 链路复用 ImmersiveInterpreter。
+/// 「沉浸式翻译」页（音视频翻译 / 屏幕内容翻译）：参考简洁卡片式模板重新设计。
+/// 首页两张功能卡片（音视频翻译 / 屏幕内容翻译）→「去设置」进入各自设置页：
+/// 音视频翻译（功能说明 + 浮窗效果预览 + 语言方向 + 显示原文 / 背景色 / 字号）→ 底部「立即开启」；
+/// 屏幕内容翻译（顶部「选区 / 设置」分段：选区页拖动选区框，设置页复用音视频翻译的浮窗与语言设置）。
 struct ImmersiveView: View {
     @ObservedObject var immersive: ImmersiveInterpreter
     @ObservedObject var interpreter: Interpreter
+    @ObservedObject var screen: ScreenContentInterpreter
     let onBack: () -> Void
 
-    /// 页面内两段：功能首页 ↔ 音视频翻译设置页。
+    /// 页面内三段：功能首页 ↔ 音视频翻译设置页 / 屏幕内容翻译页。
     private enum Page {
         case home
         case settings
+        case screen
+    }
+
+    /// 屏幕内容翻译页内的两段：选区 ↔ 设置。
+    private enum ScreenTab: String, CaseIterable, Identifiable {
+        case selection
+        case settings
+
+        var id: String { rawValue }
+        var title: String { self == .selection ? "选区" : "设置" }
     }
 
     @State private var page: Page = .home
+    @State private var screenTab: ScreenTab = .selection
+    /// 屏幕内容翻译选区（归一化 0...1，相对共享画面）。
+    @State private var selectionRect: CGRect = ScreenSelectionStore.load()
     /// 设置页进入进度：0 = 完全在屏幕右侧外，1 = 完全进入（与全 App 推入转场一致）。
     @State private var settingsProgress: CGFloat = 0
     /// 是否正在通过左边缘右滑返回首页。
@@ -40,29 +53,33 @@ struct ImmersiveView: View {
 
                 homePage
                     .overlay {
-                        if page == .settings {
+                        if page != .home {
                             Color.black
                                 .opacity(0.12 * settingsProgress)
                                 .ignoresSafeArea()
                                 .allowsHitTesting(false)
                         }
                     }
-                    .offset(x: page == .settings ? -width * 0.30 * settingsProgress : 0)
+                    .offset(x: page == .home ? 0 : -width * 0.30 * settingsProgress)
                     .allowsHitTesting(page == .home)
 
                 if page == .settings {
                     settingsPage
                         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                         .overlay(alignment: .leading) {
-                            // 设置页左边缘投影，随页面一起移动（与 PushNavigation 推入观感一致）。
-                            LinearGradient(
-                                colors: [Color.black.opacity(0.02), Color.black.opacity(0.20)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            .frame(width: 14)
-                            .offset(x: -14)
-                            .allowsHitTesting(false)
+                            // 页面左边缘投影，随页面一起移动（与 PushNavigation 推入观感一致）。
+                            pushShadow
+                        }
+                        .offset(x: width * (1 - settingsProgress))
+                        .allowsHitTesting(settingsProgress >= 0.999 && !isDraggingBack)
+                        .zIndex(1)
+                }
+
+                if page == .screen {
+                    screenPage
+                        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                        .overlay(alignment: .leading) {
+                            pushShadow
                         }
                         .offset(x: width * (1 - settingsProgress))
                         .allowsHitTesting(settingsProgress >= 0.999 && !isDraggingBack)
@@ -73,11 +90,17 @@ struct ImmersiveView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .onAppear {
-            nestedNavigation.consumesEdgeBack = page == .settings
+            nestedNavigation.consumesEdgeBack = page != .home
         }
         .onChange(of: page) { _, newPage in
-            nestedNavigation.consumesEdgeBack = newPage == .settings
+            nestedNavigation.consumesEdgeBack = newPage != .home
             headerProgress = 0
+        }
+        .onChange(of: immersive.pip.appearance) { _, newValue in
+            // 音视频与屏幕内容翻译的浮窗共用同一套外观偏好（显示原文 / 背景色 / 字号）。
+            if screen.pip.appearance != newValue {
+                screen.pip.appearance = newValue
+            }
         }
         .onDisappear {
             nestedNavigation.consumesEdgeBack = false
@@ -90,6 +113,7 @@ struct ImmersiveView: View {
             options: { $0 == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases },
             selected: { $0 == .source ? interpreter.sourceChoice : interpreter.targetChoice },
             onSelect: { side, choice in
+                screen.errorMessage = nil
                 if side == .source {
                     interpreter.selectSourceLanguage(choice)
                 } else {
@@ -108,9 +132,29 @@ struct ImmersiveView: View {
 
     // MARK: - 顶部栏
 
+    private var headerTitle: String {
+        switch page {
+        case .home: return "沉浸式翻译"
+        case .settings: return "音视频翻译"
+        case .screen: return "屏幕内容翻译"
+        }
+    }
+
+    /// 推入页（设置页 / 屏幕内容翻译页）左边缘投影。
+    private var pushShadow: some View {
+        LinearGradient(
+            colors: [Color.black.opacity(0.02), Color.black.opacity(0.20)],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(width: 14)
+        .offset(x: -14)
+        .allowsHitTesting(false)
+    }
+
     private var header: some View {
         ZStack {
-            Text(page == .home ? "沉浸式翻译" : "音视频翻译")
+            Text(headerTitle)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -122,7 +166,7 @@ struct ImmersiveView: View {
                     if page == .home {
                         onBack()
                     } else {
-                        closeSettings()
+                        closePage()
                     }
                 }
 
@@ -164,6 +208,9 @@ struct ImmersiveView: View {
             if let error = immersive.errorMessage, !error.isEmpty {
                 errorBanner(error)
             }
+            if let error = screen.errorMessage, !error.isEmpty {
+                errorBanner(error)
+            }
             audioVideoCard(mockupScale: mockupScale)
             screenContentCard(mockupScale: mockupScale)
             diagnosticsButton
@@ -192,14 +239,14 @@ struct ImmersiveView: View {
                 .accessibilityHidden(true)
 
             if immersive.isBusy {
-                runningStrip
+                runningStrip(onStop: { Task { await immersive.stop() } })
                     .frame(height: 40)
             } else {
                 actionRow(
                     primaryTitle: "快捷开启",
                     isEnabled: true,
                     onSettings: {
-                        openSettings()
+                        openPage(.settings)
                     },
                     onPrimary: { beginTranslation() }
                 )
@@ -210,23 +257,13 @@ struct ImmersiveView: View {
         .immersiveCard()
     }
 
-    // MARK: - 屏幕内容翻译卡片（占位，暂未开放）
+    // MARK: - 屏幕内容翻译卡片
 
     private func screenContentCard(mockupScale: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("屏幕内容翻译")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text("即将上线")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.secondary.opacity(0.12), in: Capsule())
-                Spacer(minLength: 0)
-            }
+            Text("屏幕内容翻译")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.primary)
             Text("框选区域，实时翻译屏幕文本内容")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -238,12 +275,19 @@ struct ImmersiveView: View {
                 .padding(.bottom, 6)
                 .accessibilityHidden(true)
 
-            actionRow(
-                primaryTitle: "快捷开启",
-                isEnabled: false,
-                onSettings: {},
-                onPrimary: {}
-            )
+            if screen.isBusy {
+                runningStrip(onStop: { Task { await screen.stop() } })
+                    .frame(height: 40)
+            } else {
+                actionRow(
+                    primaryTitle: "快捷开启",
+                    isEnabled: true,
+                    onSettings: {
+                        openPage(.screen)
+                    },
+                    onPrimary: { beginScreenTranslation() }
+                )
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -288,7 +332,7 @@ struct ImmersiveView: View {
     }
 
     /// 翻译运行中的状态条：首页卡片内与设置页底部共用。
-    private var runningStrip: some View {
+    private func runningStrip(onStop: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(Palette.teal)
@@ -299,9 +343,7 @@ struct ImmersiveView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 6)
-            Button {
-                Task { await immersive.stop() }
-            } label: {
+            Button(action: onStop) {
                 Text("停止")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
@@ -337,7 +379,13 @@ struct ImmersiveView: View {
         } action: { _, progress in
             headerProgress = progress
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { startBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            startBar(
+                isBusy: immersive.isBusy,
+                onStart: { beginTranslation() },
+                onStop: { Task { await immersive.stop() } }
+            )
+        }
     }
 
     private var introBanner: some View {
@@ -433,7 +481,7 @@ struct ImmersiveView: View {
     // MARK: - 语言方向（设置页）
 
     private var isDirectionLocked: Bool {
-        immersive.isBusy || interpreter.isBusy
+        immersive.isBusy || interpreter.isBusy || screen.isBusy
     }
 
     private var languageRow: some View {
@@ -591,10 +639,14 @@ struct ImmersiveView: View {
 
     // MARK: - 底部「立即开启」
 
-    private var startBar: some View {
+    private func startBar(
+        isBusy: Bool,
+        onStart: @escaping () -> Void,
+        onStop: @escaping () -> Void
+    ) -> some View {
         Group {
-            if immersive.isBusy {
-                runningStrip
+            if isBusy {
+                runningStrip(onStop: onStop)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(
@@ -605,9 +657,7 @@ struct ImmersiveView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
             } else {
-                Button {
-                    beginTranslation()
-                } label: {
+                Button(action: onStart) {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
                             .font(.system(size: 13, weight: .bold))
@@ -632,6 +682,121 @@ struct ImmersiveView: View {
             Color(uiColor: .systemGroupedBackground)
                 .ignoresSafeArea(edges: .bottom)
         )
+    }
+
+    // MARK: - 屏幕内容翻译页（选区 / 设置）
+
+    private var screenPage: some View {
+        VStack(spacing: 0) {
+            screenTabPicker
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+            switch screenTab {
+            case .selection:
+                screenSelectionTab
+            case .settings:
+                screenSettingsTab
+            }
+        }
+    }
+
+    private var screenTabPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(ScreenTab.allCases) { tab in
+                let selected = screenTab == tab
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        screenTab = tab
+                    }
+                } label: {
+                    Text(tab.title)
+                        .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Palette.blue : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                    .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 1)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .frame(width: 220)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+    }
+
+    /// 选区页：可拖动选区框的手机示意 + 语言方向（参考图 1 布局）。
+    private var screenSelectionTab: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                if let error = screen.errorMessage, !error.isEmpty {
+                    errorBanner(error)
+                }
+                ScreenSelectionEditor(selection: $selectionRect) { rect in
+                    ScreenSelectionStore.save(rect)
+                    if screen.isBusy {
+                        screen.updateSelection(rect)
+                    }
+                }
+                languageRow
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, progress in
+            headerProgress = progress
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            startBar(
+                isBusy: screen.isBusy,
+                onStart: { beginScreenTranslation() },
+                onStop: { Task { await screen.stop() } }
+            )
+        }
+    }
+
+    /// 设置页：复用音视频翻译的浮窗效果预览、语言方向与显示偏好设置。
+    private var screenSettingsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let error = screen.errorMessage, !error.isEmpty {
+                    errorBanner(error)
+                }
+                previewCard
+                languageRow
+                settingsCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, progress in
+            headerProgress = progress
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            startBar(
+                isBusy: screen.isBusy,
+                onStart: { beginScreenTranslation() },
+                onStop: { Task { await screen.stop() } }
+            )
+        }
     }
 
     // MARK: - 诊断（次要入口）
@@ -694,15 +859,19 @@ struct ImmersiveView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    helpStep(1, "开启翻译", "在「沉浸式翻译」页点「快捷开启」，或在设置页点「立即开启」。")
-                    helpStep(2, "选择音源", "在系统弹出的共享面板中，选择正在播放视频、播客或直播的 App。")
-                    helpStep(3, "查看字幕", "字幕浮窗会悬浮在屏幕上，上方为原文、下方为译文；可拖动位置、调整大小。")
-                    helpStep(4, "结束翻译", "关闭浮窗，或在页面 / 灵动岛点「停止」即可结束翻译。")
-                    Text("提示：本功能只采集音视频的声音，不采集画面；音频与识别翻译均在本机完成，不会上传。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
+                    if page == .screen {
+                        screenHelpSteps
+                    } else {
+                        helpStep(1, "开启翻译", "在「沉浸式翻译」页点「快捷开启」，或在设置页点「立即开启」。")
+                        helpStep(2, "选择音源", "在系统弹出的共享面板中，选择正在播放视频、播客或直播的 App。")
+                        helpStep(3, "查看字幕", "字幕浮窗会悬浮在屏幕上，上方为原文、下方为译文；可拖动位置、调整大小。")
+                        helpStep(4, "结束翻译", "关闭浮窗，或在页面 / 灵动岛点「停止」即可结束翻译。")
+                        Text("提示：本功能只采集音视频的声音，不采集画面；音频与识别翻译均在本机完成，不会上传。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
+                    }
                 }
                 .padding(20)
             }
@@ -732,9 +901,26 @@ struct ImmersiveView: View {
         }
     }
 
+    @ViewBuilder
+    private var screenHelpSteps: some View {
+        helpStep(1, "选择翻译区", "在「屏幕内容翻译」页的「选区」中拖动矩形框，框选要翻译的区域；也可切到「设置」调整浮窗样式与语言方向。")
+        helpStep(2, "选择共享内容", "点「快捷开启」或「立即开启」，在系统共享面板中选择正在浏览的网页、文章、文档、短信、邮件等。")
+        helpStep(3, "查看译文", "画中画浮窗会显示所选区域的原文与译文，并随内容变化自动更新；可拖动位置、调整大小。")
+        helpStep(4, "结束翻译", "关闭浮窗，或在页面 / 首页点「停止」即可结束屏幕共享。")
+        Text("提示：本功能只采集你选择的屏幕内容，在本机完成文字识别与翻译，不读取声音，也不会上传内容。")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 2)
+    }
+
     // MARK: - 开启
 
     private func beginTranslation() {
+        if screen.isBusy {
+            immersive.errorMessage = "屏幕内容翻译正在运行，请先停止后再开启音视频翻译。"
+            return
+        }
         immersive.begin(
             sourceLanguage: interpreter.sourceLanguage,
             direction: interpreter.direction,
@@ -742,16 +928,39 @@ struct ImmersiveView: View {
         )
     }
 
-    // MARK: - 首页 ↔ 设置页推入转场
+    private func beginScreenTranslation() {
+        guard !screen.isBusy else { return }
+        if immersive.isBusy {
+            screen.errorMessage = "音视频翻译正在运行，请先停止后再开启屏幕内容翻译。"
+            return
+        }
+        if interpreter.isAutoDetectingSource {
+            screen.errorMessage = "屏幕内容翻译暂不支持自动识别，请在语言栏选择英语、日语或韩语。"
+            return
+        }
+        ScreenSelectionStore.save(selectionRect)
+        // 浮窗外观与音视频翻译保持一致（两处设置共用同一份偏好）。
+        screen.pip.appearance = immersive.pip.appearance
+        screen.begin(
+            sourceLanguage: interpreter.sourceLanguage,
+            direction: interpreter.direction,
+            selection: selectionRect
+        )
+    }
 
-    /// 进入音视频翻译设置页：与全 App 推入转场一致（设置页从右滑入，首页左移 30% 并压暗）。
-    private func openSettings() {
+    // MARK: - 首页 ↔ 推入页转场
+
+    /// 进入推入页（音视频翻译设置页 / 屏幕内容翻译页）：与全 App 推入转场一致（新页从右滑入，首页左移 30% 并压暗）。
+    private func openPage(_ target: Page) {
         guard page == .home else { return }
-        page = .settings
+        if target == .screen {
+            screen.errorMessage = nil
+        }
+        page = target
         settingsProgress = 0
-        // 先让设置页以「屏幕外」状态完成一帧布局，再驱动滑入动画。
+        // 先让目标页以「屏幕外」状态完成一帧布局，再驱动滑入动画。
         DispatchQueue.main.async {
-            guard page == .settings else { return }
+            guard page == target else { return }
             withAnimation(AppPageTransition.animation) {
                 settingsProgress = 1
             }
@@ -759,8 +968,8 @@ struct ImmersiveView: View {
     }
 
     /// 返回沉浸式翻译首页：反向播放推入转场，动画结束后再切回首页。
-    private func closeSettings() {
-        guard page == .settings else { return }
+    private func closePage() {
+        guard page != .home else { return }
         guard settingsProgress > 0.001 else {
             page = .home
             return
@@ -768,17 +977,17 @@ struct ImmersiveView: View {
         withAnimation(AppPageTransition.animation) {
             settingsProgress = 0
         } completion: {
-            guard page == .settings, settingsProgress <= 0.001 else { return }
+            guard page != .home, settingsProgress <= 0.001 else { return }
             page = .home
         }
     }
 
-    /// 设置页左边缘右滑返回首页：跟手拖动，松手按位移/速度判定完成或回弹。
+    /// 推入页左边缘右滑返回首页：跟手拖动，松手按位移/速度判定完成或回弹。
     /// 此手势由本页消费，外层 PushNavigation 通过 nestedNavigation 不再响应，避免直接退出整个沉浸式翻译页。
     private func settingsEdgeSwipeBack(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
-                guard page == .settings else { return }
+                guard page != .home else { return }
                 if !isDraggingBack {
                     guard settingsProgress >= 0.999,
                           value.startLocation.x <= AppPageTransition.edgeWidth,
@@ -795,11 +1004,11 @@ struct ImmersiveView: View {
                 }
             }
             .onEnded { value in
-                guard isDraggingBack, page == .settings else { return }
+                guard isDraggingBack, page != .home else { return }
                 isDraggingBack = false
                 let predicted = value.predictedEndTranslation.width
                 if predicted > width * 0.33 || settingsProgress < 0.55 {
-                    closeSettings()
+                    closePage()
                 } else {
                     withAnimation(AppPageTransition.animation) {
                         settingsProgress = 1

@@ -58,6 +58,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
     private var liveSource = ""
     /// 实时原文对应的临时译文（未定稿），显示在译文区最底部，先出译文降低体感延迟。
     private var liveTranslation = ""
+    /// 尚无文字时显示的引导样式：默认音频聆听引导；屏幕内容翻译会切换为「选择翻译区」引导。
+    private var emptyState: PipEmptyState = .audio
     /// 临时译文对应的原文快照：用于判断它是否已经过期（原文已切到新的一句时清掉，避免与定稿译文重复）。
     private var liveTranslationSource = ""
     /// 滚动动画是否已排下一帧，避免重复调度。
@@ -226,10 +228,19 @@ final class SubtitlePipController: NSObject, ObservableObject {
         pendingLiveRefresh = nil
         isStoppingByHost = false
         isActive = false
+        emptyState = .audio
         pipController = nil
         cleanupSourceView()
         displayLayer.flush()
         resetSubtitles()
+    }
+
+    /// 切换空态引导样式（须在 start() 前设置；运行中切换会立即重绘）。
+    func setEmptyState(_ state: PipEmptyState) {
+        guard emptyState != state else { return }
+        emptyState = state
+        guard pipController != nil, !isStoppingByHost else { return }
+        refresh()
     }
 
     /// 更新正在识别的实时原文（未定稿），显示在原文区最底部；不写入历史。
@@ -326,7 +337,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
             liveTranslation: liveTranslation,
             appearance: appearance,
             size: renderSize,
-            pts: pts
+            pts: pts,
+            emptyState: emptyState
         ) else { return }
         displayLayer.flush()
         displayLayer.enqueue(sampleBuffer)

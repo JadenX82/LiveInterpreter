@@ -8,6 +8,7 @@ struct RootView: View {
     @StateObject private var interpreter = Interpreter()
     @StateObject private var conversation = ConversationController()
     @StateObject private var immersive = ImmersiveInterpreter()
+    @StateObject private var screenContent = ScreenContentInterpreter()
 
     @AppStorage(AppearanceKey.storageKey) private var appearanceRaw = AppTheme.light.rawValue
 
@@ -116,7 +117,7 @@ struct RootView: View {
                 route = nil
             }
         case .immersive:
-            ImmersiveView(immersive: immersive, interpreter: interpreter) {
+            ImmersiveView(immersive: immersive, interpreter: interpreter, screen: screenContent) {
                 route = nil
             }
         }
@@ -190,7 +191,7 @@ struct RootView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                } else if immersive.isBusy {
+                } else if immersive.isBusy || screenContent.isBusy {
                     HStack(spacing: 5) {
                         Circle().fill(Palette.purple).frame(width: 6, height: 6)
                         Text("浮窗中")
