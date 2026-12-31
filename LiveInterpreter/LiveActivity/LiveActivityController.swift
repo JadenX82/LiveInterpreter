@@ -17,6 +17,10 @@ final class LiveActivityController {
     private var waveLevels: [Float] = [0, 0, 0, 0]
     private var waveUpdateInFlight = false
     private var waveUpdatePending = false
+    /// 聆听中兜底轻波动：一段时间没有播报声音时也让声波轻微呼吸，避免灵动岛图标看起来停住不动。
+    private var idleWaveTask: Task<Void, Never>?
+    private var lastVoiceAt = Date.distantPast
+    private var idlePhase = 0.0
 
     /// 当前是否有实时活动在显示（供控制指令判断是否属于自己）。
     var isActive: Bool { activity != nil }
@@ -73,6 +77,7 @@ final class LiveActivityController {
         waveLevels = Self.silentLevels
         waveUpdateInFlight = false
         waveUpdatePending = false
+        lastVoiceAt = Date.distantPast
         startedAt = Date()
         updatedAt = startedAt
 
@@ -84,6 +89,9 @@ final class LiveActivityController {
         let attributes = TranslationActivityAttributes(feature: feature)
         do {
             activity = try Activity.request(attributes: attributes, content: content(), pushType: nil)
+            if feature == .simultaneous {
+                startIdleWave()
+            }
         } catch {
             // 实时活动失败不应该拖垮翻译主流程。
             print("[LiveActivity] request failed: \(error)")
@@ -97,6 +105,9 @@ final class LiveActivityController {
         updatedAt = Date()
         if paused {
             waveLevels = Self.silentLevels
+            stopIdleWave()
+        } else if activity != nil {
+            startIdleWave()
         }
         guard let activity else { return }
         await activity.update(content())
@@ -104,6 +115,7 @@ final class LiveActivityController {
 
     /// 结束后立即从灵动岛 / 锁屏移除。
     func end() async {
+        stopIdleWave()
         waveLevels = Self.silentLevels
         guard let activity else { return }
         self.activity = nil
@@ -120,7 +132,38 @@ final class LiveActivityController {
         let clamped = levels.map { min(1, max(0, $0)) }
         let changed = zip(clamped, waveLevels).contains { abs($0 - $1) >= 0.02 }
         guard changed else { return }
+        if clamped.contains(where: { $0 > 0.01 }) {
+            lastVoiceAt = Date()
+        }
         waveLevels = clamped
+        scheduleWaveUpdate()
+    }
+
+    /// 聆听中轻波动：只在同传、非暂停、且最近 0.45 秒内没有播报声音电平时，推动 4 根柱子做小幅呼吸起伏。
+    private func startIdleWave() {
+        guard feature == .simultaneous, idleWaveTask == nil else { return }
+        idleWaveTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 160_000_000)
+                guard !Task.isCancelled, let self else { break }
+                self.emitIdleWaveIfNeeded()
+            }
+        }
+    }
+
+    private func stopIdleWave() {
+        idleWaveTask?.cancel()
+        idleWaveTask = nil
+    }
+
+    private func emitIdleWaveIfNeeded() {
+        guard feature == .simultaneous, !isPaused, activity != nil else { return }
+        guard Date().timeIntervalSince(lastVoiceAt) >= 0.45 else { return }
+        idlePhase += 0.9
+        waveLevels = (0..<4).map { index in
+            let phase = idlePhase + Double(index) * 1.15
+            return Float(0.12 + 0.18 * (0.5 + 0.5 * sin(phase)))
+        }
         scheduleWaveUpdate()
     }
 

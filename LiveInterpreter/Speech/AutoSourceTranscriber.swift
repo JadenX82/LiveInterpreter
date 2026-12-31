@@ -143,6 +143,10 @@ final class AutoSourceTranscriber {
         guard !trimmed.isEmpty else { return }
         // 字符特征校验：只接受与该通道语言一致的结果（日文含假名、韩文含谚文、英文含拉丁字母）。
         guard Self.detectedLanguage(for: trimmed) == language else { return }
+        // 过短结果不参与仲裁：错配语言的通道常吐 1 个假名 / 1 个字母的乱码
+        // （实测英语语音下日语通道只给出「あ」），这类结果一旦被接受就会把错误语言锁成当前语言，
+        // 并不断刷新 lastAcceptedAt，把正确语言的输出一直挡在切换冷静期之外。
+        guard Self.isSubstantial(trimmed) else { return }
         // 置信度过滤：错配语言的通道会输出低置信度的“乱码”。
         if let confidence = Self.averageConfidence(of: attributed), confidence < Self.minimumConfidence {
             return
@@ -183,6 +187,23 @@ final class AutoSourceTranscriber {
         }
         guard !values.isEmpty else { return nil }
         return values.reduce(0, +) / Double(values.count)
+    }
+
+    /// 结果是否足够“实质”，可用于判定 / 切换语言：
+    /// 日语至少 2 个假名、韩语至少 2 个谚文、英语至少 4 个拉丁字母；更短的片段（如单个「あ」「a」）视为噪声。
+    private static func isSubstantial(_ text: String) -> Bool {
+        var kana = 0, hangul = 0, latin = 0
+        for scalar in text.unicodeScalars {
+            let value = scalar.value
+            switch value {
+            case 0x3040...0x30FF: kana += 1
+            case 0xAC00...0xD7AF: hangul += 1
+            case 0x41...0x5A, 0x61...0x7A: latin += 1
+            default: break
+            }
+        }
+        if kana >= 2 || hangul >= 2 || latin >= 4 { return true }
+        return false
     }
 
     /// 根据字符特征判断一段文本属于哪种外语；无法判断时返回 nil。
