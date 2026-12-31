@@ -16,6 +16,11 @@ struct ProfileView: View {
     @State private var isAlertPresented = false
     @State private var route: ProfileRoute?
 
+    /// 当前外观设置：设置页（sheet）同样按其立即变色，切换后无需重开。
+    private var currentTheme: AppTheme {
+        AppTheme(rawValue: appearanceRaw) ?? .light
+    }
+
     var body: some View {
         PushNavigation(route: $route) {
             listContent
@@ -30,6 +35,13 @@ struct ProfileView: View {
                     route = nil
                 }
             }
+        }
+        .preferredColorScheme(currentTheme.colorScheme)
+        .onAppear {
+            AppearanceApplier.apply(appearanceRaw)
+        }
+        .onChange(of: appearanceRaw) { _, newValue in
+            AppearanceApplier.apply(newValue)
         }
     }
 

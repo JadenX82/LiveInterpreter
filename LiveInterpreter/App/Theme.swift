@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 界面里反复用到的品牌色。
 enum Palette {
@@ -40,6 +41,32 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .light: return .light
         case .dark: return .dark
         case .system: return nil
+        }
+    }
+}
+
+/// 把外观设置应用到当前窗口（含 sheet 等系统弹层）：
+/// 系统弹层不继承父视图的 `preferredColorScheme`，直接设置窗口的 overrideUserInterfaceStyle 才能让设置页一起变色；
+/// 「跟随系统」写 `.unspecified` 清除覆盖，恢复跟随系统外观。
+@MainActor
+enum AppearanceApplier {
+    static func apply(_ rawValue: String) {
+        let theme = AppTheme(rawValue: rawValue) ?? .light
+        let style: UIUserInterfaceStyle
+        switch theme {
+        case .light: style = .light
+        case .dark: style = .dark
+        case .system: style = .unspecified
+        }
+        // 延后到下一轮主循环：确保在 SwiftUI 自身的 preferredColorScheme 更新之后再写入窗口样式，
+        // 尤其切到「跟随系统」时不会被旧的强制样式盖回去。
+        DispatchQueue.main.async {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let windowScene = scene as? UIWindowScene else { continue }
+                for window in windowScene.windows {
+                    window.overrideUserInterfaceStyle = style
+                }
+            }
         }
     }
 }

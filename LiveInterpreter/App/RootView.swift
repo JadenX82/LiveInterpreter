@@ -64,6 +64,12 @@ struct RootView: View {
                 InteractionLogSheet()
             }
         }
+        .onAppear {
+            AppearanceApplier.apply(appearanceRaw)
+        }
+        .onChange(of: appearanceRaw) { _, newValue in
+            AppearanceApplier.apply(newValue)
+        }
     }
 
     // MARK: - 首页
