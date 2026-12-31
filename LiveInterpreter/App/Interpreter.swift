@@ -369,8 +369,9 @@ final class Interpreter: ObservableObject {
 
     /// 合并窗口：等待相邻 final 片段合并的时长（毫秒）。
     /// 系统端点检测有时把一句完整的话切成多个 final 片段，这个窗口让它们重新拼回完整句，
-    /// 减少“碎句”导致的翻译割裂；配合 volatile 预翻译把合并等待与翻译耗时重叠，窗口从 650ms 收紧到 420ms。
-    private static let mergeWindowMilliseconds: UInt64 = 420
+    /// 减少“碎句”导致的翻译割裂；配合 volatile 预翻译把合并等待与翻译耗时重叠，窗口从 650ms 收紧到 200ms，
+    /// 尽量缩短定稿到播报的等待。
+    private static let mergeWindowMilliseconds: UInt64 = 200
 
     /// 触发立即 flush 的句长阈值（中英感知的“字 / 词”数），达到后即使没有句末标点也不再等，
     /// 避免句子无限累积、播报越拖越晚。
@@ -439,6 +440,7 @@ final class Interpreter: ObservableObject {
                     guard !translation.isEmpty else { break }
                     self.speculativeTranslation = translation
                     self.speculativeTranslationKey = key
+                    self.prewarmNeuralVoiceIfNeeded(translation)
                 } catch {
                     break
                 }
@@ -447,6 +449,15 @@ final class Interpreter: ObservableObject {
             }
             self?.speculativeTask = nil
         }
+    }
+
+    /// 预翻译结果若会走神经语音播报，提前后台合成并缓存：定稿命中预翻译时可直接出声，省去整句合成等待。
+    private func prewarmNeuralVoiceIfNeeded(_ translation: String) {
+        guard targetSpeechLanguage == .chinese else { return }
+        let text = SpeechRepeatFilter.collapse(translation.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !text.isEmpty, !SpeechPlayer.isPredominantlyEnglish(text), NeuralVoiceEngine.hasModel(for: voiceStyle) else { return }
+        let speed = max(0.5, min(2.0, speechRate.neuralSpeed * voiceStyle.rate))
+        NeuralVoiceEngine.shared.prewarm(text: text, style: voiceStyle, speed: speed)
     }
 
     /// 优先复用 volatile 阶段的预翻译结果（含仍在进行的预翻译任务），未命中再走正式翻译。

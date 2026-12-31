@@ -31,6 +31,17 @@ final class NeuralVoiceEngine {
     private var engines: [SpeechVoiceStyle: OpaquePointer] = [:]
     private var failedStyles: Set<SpeechVoiceStyle> = []
 
+    /// 合成结果缓存（键 = 音色 + 语速 + 文本）：预测翻译 / 队列预取的提前合成结果存这里，
+    /// 正式播报时直接命中，省去整句合成等待；仅在 `queue` 上读写。
+    private var wavCache: [String: Data] = [:]
+    private var wavCacheOrder: [String] = []
+    private let wavCacheLimit = 4
+
+    /// 预合成请求序号（加锁读写）：只保留最新一次预合成，队列里过期的预合成直接跳过，
+    /// 避免连续 volatile 预翻译堆积合成任务，反而堵住正式播报的合成。
+    private let prewarmLock = NSLock()
+    private var prewarmRequestID = 0
+
     private init() {}
 
     // MARK: - 模型路径
@@ -68,18 +79,69 @@ final class NeuralVoiceEngine {
         speed: Float,
         completion: @escaping (Result<Data, Error>) -> Void
     ) {
+        let key = Self.cacheKey(text: text, style: style, speed: speed)
         queue.async { [weak self] in
             guard let self else { return }
+            if let cached = self.wavCache[key] {
+                DispatchQueue.main.async {
+                    completion(.success(cached))
+                }
+                return
+            }
             let result: Result<Data, Error>
             do {
                 let (samples, sampleRate) = try self.generate(text: text, style: style, speed: speed)
-                result = .success(Self.makeWAV(samples: samples, sampleRate: sampleRate))
+                let wav = Self.makeWAV(samples: samples, sampleRate: sampleRate)
+                self.storeCache(wav, for: key)
+                result = .success(wav)
             } catch {
                 result = .failure(error)
             }
             DispatchQueue.main.async {
                 completion(result)
             }
+        }
+    }
+
+    /// 后台提前合成并写入缓存（不回调结果）：用于 volatile 预翻译结果与队列中的下一句，
+    /// 正式播报命中缓存即可直接出声，缩短识别到播报的等待。
+    /// 只有最新一次请求会被执行，过期请求直接跳过，不占用合成队列。
+    func prewarm(text: String, style: SpeechVoiceStyle, speed: Float) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, Self.hasModel(for: style) else { return }
+        let key = Self.cacheKey(text: trimmed, style: style, speed: speed)
+        prewarmLock.lock()
+        prewarmRequestID &+= 1
+        let requestID = prewarmRequestID
+        prewarmLock.unlock()
+        queue.async { [weak self] in
+            guard let self, self.isLatestPrewarm(requestID), self.wavCache[key] == nil else { return }
+            guard let (samples, sampleRate) = try? self.generate(text: trimmed, style: style, speed: speed) else { return }
+            // 合成期间又出现更新的预合成请求：结果已过时，不写入缓存。
+            guard self.isLatestPrewarm(requestID) else { return }
+            self.storeCache(Self.makeWAV(samples: samples, sampleRate: sampleRate), for: key)
+        }
+    }
+
+    private func isLatestPrewarm(_ id: Int) -> Bool {
+        prewarmLock.lock()
+        defer { prewarmLock.unlock() }
+        return prewarmRequestID == id
+    }
+
+    private static func cacheKey(text: String, style: SpeechVoiceStyle, speed: Float) -> String {
+        "\(style.rawValue)|\(speed)|\(text)"
+    }
+
+    /// 写入缓存并按 FIFO 淘汰最旧条目（只在 `queue` 上调用）。
+    private func storeCache(_ wav: Data, for key: String) {
+        if wavCache[key] == nil {
+            wavCacheOrder.append(key)
+        }
+        wavCache[key] = wav
+        while wavCacheOrder.count > wavCacheLimit, let oldest = wavCacheOrder.first {
+            wavCacheOrder.removeFirst()
+            wavCache.removeValue(forKey: oldest)
         }
     }
 

@@ -144,6 +144,7 @@ final class SpeechPlayer: NSObject {
         }
         pending.append(Pending(id: id, text: trimmed, language: language))
         drainIfNeeded()
+        prewarmQueuedNeuralIfNeeded()
     }
 
     /// 立刻停止并清空队列。
@@ -190,6 +191,20 @@ final class SpeechPlayer: NSObject {
         case .foreign(let language):
             speakWithSystem(item.text, language: .foreign(language))
         }
+        prewarmQueuedNeuralIfNeeded()
+    }
+
+    /// 队列里还有下一句待播时，后台提前合成其神经语音（命中 NeuralVoice 缓存），
+    /// 当前句播完即可直接出声，去掉句间合成等待。
+    private func prewarmQueuedNeuralIfNeeded() {
+        guard isBusy, let next = pending.first, case .chinese = next.language else { return }
+        guard !Self.isPredominantlyEnglish(next.text), NeuralVoiceEngine.hasModel(for: style) else { return }
+        NeuralVoiceEngine.shared.prewarm(text: next.text, style: style, speed: neuralSpeed)
+    }
+
+    /// 当前音色与语速档位对应的神经语音合成倍率（与 speakWithNeural 保持一致）。
+    private var neuralSpeed: Float {
+        max(0.5, min(2.0, ratePreset.neuralSpeed * style.rate))
     }
 
     /// 中文译文：后台离线合成 → AVAudioPlayer 播放；失败时自动回退系统语音。
@@ -197,7 +212,7 @@ final class SpeechPlayer: NSObject {
         neuralToken &+= 1
         let token = neuralToken
         let style = self.style
-        let speed = max(0.5, min(2.0, ratePreset.neuralSpeed * style.rate))
+        let speed = neuralSpeed
         NeuralVoiceEngine.shared.synthesize(text: text, style: style, speed: speed) { [weak self] result in
             guard let self, self.neuralToken == token, self.isBusy else { return }
             switch result {
@@ -251,13 +266,13 @@ final class SpeechPlayer: NSObject {
         }
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * ratePreset.rate
         utterance.preUtteranceDelay = 0
-        utterance.postUtteranceDelay = 0.05
+        utterance.postUtteranceDelay = 0
         currentUtterance = utterance
         synthesizer.speak(utterance)
     }
 
     /// 待播报文本是否以英文为主：有拉丁字母，且不含汉字 / 假名 / 谚文。
-    private static func isPredominantlyEnglish(_ text: String) -> Bool {
+    static func isPredominantlyEnglish(_ text: String) -> Bool {
         var hasLatin = false
         for scalar in text.unicodeScalars {
             let value = scalar.value
