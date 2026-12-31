@@ -51,6 +51,9 @@ final class SpeechPlayer: NSObject {
     /// 本句是否已经通知过 onStart（只在第一块起播时通知一次）。
     private var neuralStarted = false
     private var isBusy = false
+    /// 当前这句使用的神经语音合成倍率：起播时按“队列里还有几句在等”算好并固定整句，
+    /// 避免一句播到一半语速变化；积压时抬高 15% 追赶进度，追上后新句恢复设置语速。
+    private var activeNeuralSpeed: Float = 0
 
     /// 当前正在播放的神经语音块的响度包络（每 ~40ms 一个 0~1 电平）与电平轮询任务。
     private var chunkEnvelope: [Float] = []
@@ -224,6 +227,7 @@ final class SpeechPlayer: NSObject {
         let item = pending.removeFirst()
         currentID = item.id
         isBusy = true
+        activeNeuralSpeed = neuralSpeed(queuedBehind: pending.count)
 
         switch item.language {
         case .chinese:
@@ -248,13 +252,16 @@ final class SpeechPlayer: NSObject {
         guard !Self.isPredominantlyEnglish(next.text), NeuralVoiceEngine.hasModel(for: style) else { return }
         let chunks = NeuralVoiceEngine.speechChunks(for: next.text)
         if let first = chunks.first {
-            NeuralVoiceEngine.shared.prewarm(text: first, style: style, speed: neuralSpeed)
+            // 这句轮到起播时，排在它后面的句数 = 现在 pending.count - 1，据此用同一倍率预合成，保证命中缓存。
+            let speed = neuralSpeed(queuedBehind: max(0, pending.count - 1))
+            NeuralVoiceEngine.shared.prewarm(text: first, style: style, speed: speed)
         }
     }
 
-    /// 当前音色与语速档位对应的神经语音合成倍率（与 speakWithNeural 保持一致）。
-    private var neuralSpeed: Float {
-        max(0.5, min(2.0, ratePreset.neuralSpeed * style.rate))
+    /// 神经语音合成倍率：队列里还有别的句子在等时抬高 15% 追赶进度，否则用用户设置的倍率。
+    private func neuralSpeed(queuedBehind count: Int) -> Float {
+        let boost: Float = count >= 1 ? 1.15 : 1.0
+        return max(0.5, min(2.0, ratePreset.neuralSpeed * style.rate * boost))
     }
 
     /// 中文译文：按块流式合成播放（首块合成完即起播，后续块在播放当前块时后台合成）；失败时回退系统语音。
@@ -272,7 +279,7 @@ final class SpeechPlayer: NSObject {
         let chunk = neuralChunks[neuralChunkIndex]
         let fallback = neuralChunks[neuralChunkIndex...].joined()
         let style = self.style
-        let speed = neuralSpeed
+        let speed = activeNeuralSpeed
         if let cached = NeuralVoiceEngine.shared.cachedWAV(text: chunk, style: style, speed: speed) {
             playNeural(cached, fallbackText: fallback)
             return
@@ -316,7 +323,7 @@ final class SpeechPlayer: NSObject {
     private func prewarmNextNeuralChunk() {
         let next = neuralChunkIndex + 1
         guard next < neuralChunks.count else { return }
-        NeuralVoiceEngine.shared.prewarm(text: neuralChunks[next], style: style, speed: neuralSpeed)
+        NeuralVoiceEngine.shared.prewarm(text: neuralChunks[next], style: style, speed: activeNeuralSpeed)
     }
 
     // MARK: - 播报声音电平（驱动灵动岛声波）

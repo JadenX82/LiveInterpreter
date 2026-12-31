@@ -364,8 +364,22 @@ final class NeuralVoiceEngine {
         guard count > 0, sampleRate > 0, let rawSamples = audio.pointee.samples else {
             throw SynthesisError.generationFailed
         }
-        let samples = Array(UnsafeBufferPointer(start: rawSamples, count: count))
+        let raw = Array(UnsafeBufferPointer(start: rawSamples, count: count))
+        let samples = Self.trimmingEdgeSilence(raw, sampleRate: sampleRate)
         return (samples, sampleRate)
+    }
+
+    /// 去掉模型输出首尾的静音（保留 20ms 过渡）：每块独立合成会带出长短不一的首尾静音，
+    /// 直接播放会让起播多等、块间出现停顿、整段播报时长被拉长；按采样裁剪后更紧凑、有效语速更高。
+    private static func trimmingEdgeSilence(_ samples: [Float], sampleRate: Int) -> [Float] {
+        let threshold: Float = 0.005
+        guard let first = samples.firstIndex(where: { abs($0) > threshold }),
+              let last = samples.lastIndex(where: { abs($0) > threshold }) else { return samples }
+        let pad = max(1, sampleRate / 50)   // 20ms
+        let start = max(0, first - pad)
+        let end = min(samples.count, last + 1 + pad)
+        guard start > 0 || end < samples.count else { return samples }
+        return Array(samples[start..<end])
     }
 
     // MARK: - WAV
