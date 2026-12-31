@@ -184,15 +184,15 @@ struct GlassCircleButton: View {
     }
 }
 
-/// 顶部栏左上角关闭 / 返回按钮：统一的「×」样式（与沉浸式翻译页一致）。
+/// 顶部栏左上角返回按钮：统一的「‹」样式（与沉浸式翻译页一致）。
 struct HeaderXButton: View {
-    var accessibilityLabel: String = "关闭"
+    var accessibilityLabel: String = "返回"
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 18, weight: .medium))
+            Image(systemName: "chevron.left")
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -701,7 +701,7 @@ struct PageHeader: View {
                 .lineLimit(1)
 
             HStack {
-                HeaderXButton(accessibilityLabel: "关闭", action: onBack)
+                HeaderXButton(accessibilityLabel: "返回", action: onBack)
                 Spacer(minLength: 0)
             }
         }
@@ -723,14 +723,21 @@ struct SheetHeader: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
-            HStack {
+            HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Button(trailingTitle, action: onTrailing)
-                    .font(.system(size: 17, weight: .semibold))
+                Button(action: onTrailing) {
+                    Text(trailingTitle)
+                        .font(.system(size: 17, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 60, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
-        .frame(height: 44)
-        .padding(.horizontal, 16)
+        .frame(height: 48)
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
     }
 }
 

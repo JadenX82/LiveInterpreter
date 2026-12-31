@@ -82,7 +82,7 @@ struct ImmersiveView: View {
                 .lineLimit(1)
 
             HStack(spacing: 0) {
-                HeaderXButton(accessibilityLabel: page == .home ? "关闭" : "返回") {
+                HeaderXButton(accessibilityLabel: "返回") {
                     if page == .home {
                         onBack()
                     } else {
@@ -114,31 +114,32 @@ struct ImmersiveView: View {
     // MARK: - 首页
 
     private var homePage: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                if let error = immersive.errorMessage, !error.isEmpty {
-                    errorBanner(error)
-                }
-                audioVideoCard
-                screenContentCard
-                diagnosticsButton
+        ViewThatFits(in: .vertical) {
+            homeContent(mockupScale: 1)
+            homeContent(mockupScale: 0.8)
+            homeContent(mockupScale: 0.68)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// 首页内容（整页固定、不滚动）：空间不足时由 ViewThatFits 选用更小的样机比例，保证两张卡片完整显示。
+    private func homeContent(mockupScale: CGFloat) -> some View {
+        VStack(spacing: 14) {
+            if let error = immersive.errorMessage, !error.isEmpty {
+                errorBanner(error)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
+            audioVideoCard(mockupScale: mockupScale)
+            screenContentCard(mockupScale: mockupScale)
+            diagnosticsButton
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
-        } action: { _, progress in
-            headerProgress = progress
-        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
     }
 
     // MARK: - 音视频翻译卡片
 
-    private var audioVideoCard: some View {
+    private func audioVideoCard(mockupScale: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("音视频翻译")
                 .font(.system(size: 17, weight: .bold))
@@ -148,8 +149,7 @@ struct ImmersiveView: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
 
-            AudioVideoMockup(appearance: immersive.pip.appearance)
-                .frame(width: 100, height: 202)
+            AudioVideoMockup(appearance: immersive.pip.appearance, scale: mockupScale)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 12)
                 .padding(.bottom, 6)
@@ -176,7 +176,7 @@ struct ImmersiveView: View {
 
     // MARK: - 屏幕内容翻译卡片（占位，暂未开放）
 
-    private var screenContentCard: some View {
+    private func screenContentCard(mockupScale: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("屏幕内容翻译")
@@ -196,8 +196,7 @@ struct ImmersiveView: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
 
-            ScreenContentMockup()
-                .frame(width: 100, height: 202)
+            ScreenContentMockup(scale: mockupScale)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 12)
                 .padding(.bottom, 6)
@@ -759,6 +758,7 @@ private struct PhoneMockupFrame<Content: View>: View {
 
 private struct AudioVideoMockup: View {
     let appearance: PipAppearance
+    var scale: CGFloat = 1
 
     var body: some View {
         PhoneMockupFrame {
@@ -809,6 +809,8 @@ private struct AudioVideoMockup: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 100, height: 202)
+        .scaleEffect(scale)
+        .frame(width: 100 * scale, height: 202 * scale)
     }
 }
 
@@ -863,6 +865,8 @@ private struct MiniPipPreview: View {
 // MARK: - 屏幕内容翻译样机（占位）
 
 private struct ScreenContentMockup: View {
+    var scale: CGFloat = 1
+
     var body: some View {
         PhoneMockupFrame {
             ZStack {
@@ -924,6 +928,8 @@ private struct ScreenContentMockup: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 100, height: 202)
+        .scaleEffect(scale)
+        .frame(width: 100 * scale, height: 202 * scale)
     }
 
     private func selectionHandle() -> some View {

@@ -59,11 +59,11 @@ struct VoicePickerView: View {
                         preview.stop()
                         dismiss()
                     } label: {
-                        Image(systemName: "xmark")
+                        Image(systemName: "chevron.left")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
                     }
-                    .accessibilityLabel("关闭")
+                    .accessibilityLabel("返回")
                 }
             }
             .onChange(of: speechRate) { _, _ in stopPreviewIfPlaying() }
