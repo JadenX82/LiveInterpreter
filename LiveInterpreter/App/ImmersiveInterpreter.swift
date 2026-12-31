@@ -573,15 +573,33 @@ final class ImmersiveInterpreter: ObservableObject {
 
     private func ensureTranslationAvailable(for language: SourceLanguage, direction: TranslationDirection) async throws {
         let pair = language.pairTitle(direction: direction)
-        let status = await LanguageAvailability().status(
-            from: language.resolvedTranslationSourceLanguage(direction: direction),
-            to: language.resolvedTranslationTargetLanguage(direction: direction)
-        )
+        let source = language.resolvedTranslationSourceLanguage(direction: direction)
+        let target = language.resolvedTranslationTargetLanguage(direction: direction)
+        // 系统偶发在模型已安装时仍返回 .supported（翻译守护进程未就绪或模型正在刷新），
+        // 短间隔复查几次，避免误报「语言包尚未安装」（与同传一致）。
+        var status = await LanguageAvailability().status(from: source, to: target)
+        var attempt = 0
+        while status == .supported, attempt < 3 {
+            attempt += 1
+            try? await Task.sleep(for: .milliseconds(250))
+            status = await LanguageAvailability().status(from: source, to: target)
+        }
         switch status {
         case .installed:
             return
         case .supported:
-            throw InterpreterError.translationNotInstalled(pair)
+            // 复查仍未就绪：主动准备一次（模型其实存在时会立即成功；确实缺失时走系统下载流程）。
+            let session = TranslationSession(
+                installedSource: source,
+                target: target,
+                preferredStrategy: .lowLatency
+            )
+            do {
+                try await session.prepareTranslation()
+                return
+            } catch {
+                throw InterpreterError.translationNotInstalled(pair)
+            }
         case .unsupported:
             throw InterpreterError.translationUnsupported(pair)
         @unknown default:
