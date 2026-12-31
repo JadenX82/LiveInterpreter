@@ -766,30 +766,36 @@ struct ImmersiveView: View {
 
     /// 选区页：可拖动选区框的手机示意 + 横竖屏切换 + 语言方向（参考图 1 布局，整体紧凑一档）。
     private var screenSelectionTab: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                if let error = screen.errorMessage, !error.isEmpty {
-                    errorBanner(error)
-                }
-                ScreenSelectionEditor(selection: $selectionRect, orientation: selectionOrientation) { rect in
-                    ScreenSelectionStore.save(rect, for: selectionOrientation)
-                    if screen.isBusy {
-                        screen.updateSelection(rect)
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    if let error = screen.errorMessage, !error.isEmpty {
+                        errorBanner(error)
+                            .padding(.bottom, 10)
                     }
+                    Spacer(minLength: 10)
+                    ScreenSelectionEditor(selection: $selectionRect, orientation: selectionOrientation) { rect in
+                        ScreenSelectionStore.save(rect, for: selectionOrientation)
+                        if screen.isBusy {
+                            screen.updateSelection(rect)
+                        }
+                    }
+                    Spacer(minLength: 10)
+                    orientationSwitch
+                    Spacer(minLength: 10)
+                    languageRow(compact: true)
+                    Spacer(minLength: 10)
                 }
-                orientationSwitch
-                languageRow(compact: true)
+                .padding(.horizontal, 14)
+                .frame(minHeight: proxy.size.height)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 2)
-            .padding(.bottom, 16)
-        }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
-        } action: { _, progress in
-            headerProgress = progress
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, progress in
+                headerProgress = progress
+            }
         }
     }
 

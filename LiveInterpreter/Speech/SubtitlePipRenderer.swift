@@ -1036,7 +1036,7 @@ final class SubtitlePipRenderer {
         }
     }
 
-    /// 屏幕内容翻译空态：标题 + 虚线选区框（四角与四边中点手柄）+ 提示文字。
+    /// 屏幕内容翻译空态：标题 + 提示文字（居中，不绘制选区框）。
     private func drawRegionGuide(
         in rect: CGRect,
         colors: PipColors,
@@ -1046,17 +1046,12 @@ final class SubtitlePipRenderer {
     ) {
         let titleSize = max(15, size.height * 0.100)
         let subSize = max(10, size.height * 0.052)
-        let labelSize = max(9, size.height * 0.046)
         let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText, alignment: .center)
         let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText, alignment: .center)
-        let labelAttrs = textAttributes(size: labelSize, weight: .medium, color: colors.accent, alignment: .center)
         let titleHeight = cappedHeight(title, attrs: titleAttrs, width: rect.width, maxLines: 1, fontSize: titleSize)
         let subHeight = cappedHeight(subtitle, attrs: subAttrs, width: rect.width, maxLines: 2, fontSize: subSize)
-        let spacing = max(6, size.height * 0.028)
-        let availableBoxHeight = max(24, rect.height - titleHeight - subHeight - spacing * 2)
-        let boxWidth = rect.width * 0.78
-        let boxHeight = min(max(rect.height * 0.38, 24), availableBoxHeight)
-        let total = titleHeight + spacing + boxHeight + spacing + subHeight
+        let spacing = max(6, size.height * 0.032)
+        let total = titleHeight + spacing + subHeight
         var y = rect.minY + max(0, (rect.height - total) / 2)
 
         (title as NSString).draw(
@@ -1066,59 +1061,6 @@ final class SubtitlePipRenderer {
             context: nil
         )
         y += titleHeight + spacing
-
-        let boxRect = CGRect(x: rect.midX - boxWidth / 2, y: y, width: boxWidth, height: boxHeight)
-        let corner = max(4, size.height * 0.018)
-        let path = UIBezierPath(roundedRect: boxRect, cornerRadius: corner)
-        colors.accent.withAlphaComponent(0.12).setFill()
-        path.fill()
-        colors.accent.setStroke()
-        path.lineWidth = max(1.5, size.height * 0.006)
-        path.setLineDash([max(6, size.height * 0.020), max(4, size.height * 0.012)], count: 2, phase: 0)
-        path.stroke()
-
-        let label = "待翻译区域" as NSString
-        let labelHeight = cappedHeight("待翻译区域", attrs: labelAttrs, width: boxRect.width, maxLines: 1, fontSize: labelSize)
-        label.draw(
-            with: CGRect(x: boxRect.minX, y: boxRect.midY - labelHeight / 2, width: boxRect.width, height: labelHeight),
-            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-            attributes: labelAttrs,
-            context: nil
-        )
-
-        // 四角 + 四边中点手柄：白色外圈 + 主题色内圆（与 App 内选区编辑器一致）。
-        let handleRadius = max(4, size.height * 0.016)
-        let points: [CGPoint] = [
-            CGPoint(x: boxRect.minX, y: boxRect.minY),
-            CGPoint(x: boxRect.midX, y: boxRect.minY),
-            CGPoint(x: boxRect.maxX, y: boxRect.minY),
-            CGPoint(x: boxRect.maxX, y: boxRect.midY),
-            CGPoint(x: boxRect.maxX, y: boxRect.maxY),
-            CGPoint(x: boxRect.midX, y: boxRect.maxY),
-            CGPoint(x: boxRect.minX, y: boxRect.maxY),
-            CGPoint(x: boxRect.minX, y: boxRect.midY)
-        ]
-        for point in points {
-            let outer = UIBezierPath(ovalIn: CGRect(
-                x: point.x - handleRadius,
-                y: point.y - handleRadius,
-                width: handleRadius * 2,
-                height: handleRadius * 2
-            ))
-            UIColor.white.setFill()
-            outer.fill()
-            let innerRadius = handleRadius * 0.68
-            let inner = UIBezierPath(ovalIn: CGRect(
-                x: point.x - innerRadius,
-                y: point.y - innerRadius,
-                width: innerRadius * 2,
-                height: innerRadius * 2
-            ))
-            colors.accent.setFill()
-            inner.fill()
-        }
-
-        y = boxRect.maxY + spacing
         (subtitle as NSString).draw(
             with: CGRect(x: rect.minX, y: y, width: rect.width, height: subHeight),
             options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],

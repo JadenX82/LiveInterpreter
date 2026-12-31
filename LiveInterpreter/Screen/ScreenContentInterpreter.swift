@@ -92,7 +92,7 @@ final class ScreenContentInterpreter: ObservableObject {
         generation &+= 1
         startObservingAppLifecycle()
         pip.resetSubtitles()
-        pip.setEmptyState(.regionSelection(title: "选择翻译区", subtitle: "拖动选区框，框选要翻译的内容"))
+        pip.setEmptyState(.regionSelection(title: "选择翻译区", subtitle: "请选择要共享的屏幕内容"))
 
         // 画中画启动成功后才弹共享面板，避免面板打断画中画启动。
         pip.onDidStart = { [weak self] in
