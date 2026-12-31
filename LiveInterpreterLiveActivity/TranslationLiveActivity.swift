@@ -14,7 +14,7 @@ struct TranslationLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
                         if context.attributes.feature == .simultaneous && !context.state.isPaused {
-                            LiveWaveform(phase: context.state.wavePhase)
+                            LiveWaveform(levels: context.state.waveLevels)
                         } else {
                             Image(systemName: context.attributes.feature.symbolName)
                                 .font(.caption2.weight(.bold))
@@ -59,7 +59,7 @@ struct TranslationLiveActivity: Widget {
                 }
             } compactLeading: {
                 if context.attributes.feature == .simultaneous && !context.state.isPaused {
-                    LiveWaveform(phase: context.state.wavePhase)
+                    LiveWaveform(levels: context.state.waveLevels)
                 } else {
                     Image(systemName: liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
                         .font(.system(size: 14, weight: .semibold))
@@ -72,7 +72,7 @@ struct TranslationLiveActivity: Widget {
                     .lineLimit(1)
             } minimal: {
                 if context.attributes.feature == .simultaneous && !context.state.isPaused {
-                    LiveWaveform(phase: context.state.wavePhase)
+                    LiveWaveform(levels: context.state.waveLevels)
                 } else {
                     Image(systemName: liveCompactSymbol(name: context.attributes.feature.symbolName, isPaused: context.state.isPaused))
                         .foregroundStyle(liveAccentColor(isPaused: context.state.isPaused))
@@ -84,21 +84,10 @@ struct TranslationLiveActivity: Widget {
 
 // MARK: - 灵动岛动态声波
 
-/// 四根声波柱：高度由 `phase`（0~7）决定，App 每 0.8 秒递增相位刷新实时活动，
-/// 柱高随相位平滑变化（实时活动单次过渡动画上限 2 秒），形成持续起伏的声波效果。
+/// 四根声波柱：高度由播报声音包络电平（0~1）决定，App 在播报期间按真实电平刷新实时活动，
+/// 柱高随声音起伏；没有声音时收成低点，停止波动。
 private struct LiveWaveform: View {
-    let phase: Int
-
-    private static let sequence: [[CGFloat]] = [
-        [5, 11, 7, 13],
-        [9, 6, 12, 8],
-        [13, 8, 5, 10],
-        [7, 12, 9, 5],
-        [11, 5, 13, 7],
-        [6, 10, 7, 12],
-        [12, 7, 11, 6],
-        [8, 13, 6, 9]
-    ]
+    let levels: [Float]
 
     var body: some View {
         HStack(alignment: .center, spacing: 1.5) {
@@ -109,13 +98,12 @@ private struct LiveWaveform: View {
             }
         }
         .frame(width: 15, height: 14)
-        .animation(.easeInOut(duration: 0.45), value: phase)
+        .animation(.easeOut(duration: 0.25), value: levels)
     }
 
     private func barHeight(for index: Int) -> CGFloat {
-        let count = Self.sequence.count
-        let row = Self.sequence[((phase % count) + count) % count]
-        return row[index]
+        let level = index < levels.count ? CGFloat(min(1, max(0, levels[index]))) : 0
+        return 3 + level * 11
     }
 }
 

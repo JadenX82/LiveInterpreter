@@ -40,14 +40,14 @@ final class NeuralVoiceEngine {
     private let cacheLock = NSLock()
 
     /// 把一段待播报文本切成“边合成边播”的块：
-    /// - 每块尽量止于标点（语义完整、韵律自然）；首块更短（约 3~10 字），合成完立即起播；
+    /// - 每块尽量止于标点（语义完整、韵律自然）；首块压缩到约 5 字以内，合成完立即起播；
     ///   后续块约 6~18 字，在前一块播放期间后台合成。
     /// - 缺标点的长句按长度硬切（尽量不切断英文单词 / 数字）。
-    /// - 短文本（≤ 12 字）整段一块，不做拆分。
+    /// - 很短的文本（≤ 8 字）整段一块，不做拆分。
     static func speechChunks(for text: String) -> [String] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        if trimmed.count <= 12 { return [trimmed] }
+        if trimmed.count <= 8 { return [trimmed] }
 
         let boundary: Set<Character> = [
             "，", "、", "。", "；", "：", "！", "？", "…", "—",
@@ -107,6 +107,18 @@ final class NeuralVoiceEngine {
                 chunks.append(last + buffer)
             } else {
                 chunks.append(buffer)
+            }
+        }
+        // 首块再压到 ≤5 字：合成最快，起播最早；剩余的并入第二块（在首块播放期间后台合成）。
+        if let first = chunks.first, first.count > 5 {
+            let chars = Array(first)
+            var cut = 5
+            while cut > 1 && isWordCharacter(chars[cut - 1]) && isWordCharacter(chars[cut]) {
+                cut -= 1
+            }
+            if cut >= 2, cut < chars.count {
+                chunks[0] = String(chars[..<cut])
+                chunks.insert(String(chars[cut...]), at: 1)
             }
         }
         return chunks.isEmpty ? [trimmed] : chunks

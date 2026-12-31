@@ -49,8 +49,8 @@ struct TranslationActivityAttributes: ActivityAttributes {
         var startedAt: Date
         /// 最近一次状态更新时间（暂停时用于冻结计时）。
         var updatedAt: Date
-        /// 声波图标的相位（App 在聆听期间定时递增，驱动灵动岛波形动起来）。
-        var wavePhase: Int = 0
+        /// 灵动岛声波柱的实时电平（4 个 0~1，来自播报声音包络；无声时为全 0）。
+        var waveLevels: [Float] = [0, 0, 0, 0]
     }
 
     var feature: TranslationFeature

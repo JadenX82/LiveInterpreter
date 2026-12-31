@@ -192,6 +192,10 @@ final class Interpreter: ObservableObject {
             }
             self.diagnostics.markDropped(id)
         }
+        // 播报声音电平 → 灵动岛声波柱高度（同传聆听中随真实播报声音起伏）。
+        player.onVoiceLevel = { [weak self] levels in
+            self?.liveActivity.updateWaveLevels(levels)
+        }
 
         // 灵动岛 / 锁屏按钮（LiveActivityIntent）触发的控制指令。
         liveActivity.onCommand = { [weak self] command in
@@ -395,7 +399,8 @@ final class Interpreter: ObservableObject {
     /// 后续片段仍用标准范围，字幕长度与译文完整度保持不变。
     private static func partialLimits(for text: String, isFirstSegment: Bool) -> (min: Int, max: Int) {
         if isFirstSegment {
-            return containsCJK(text) ? (min: 6, max: 12) : (min: 4, max: 8)
+            // 每句首段再压短：中文 4~10 字、英文 4~6 词，开口后更快切出首段进入翻译 / 合成。
+            return containsCJK(text) ? (min: 4, max: 10) : (min: 4, max: 6)
         }
         return containsCJK(text) ? (min: 10, max: 24) : (min: 6, max: 16)
     }

@@ -12,10 +12,11 @@ final class LiveActivityController {
     private var isPaused = false
     private var startedAt = Date()
     private var updatedAt = Date()
-    /// 灵动岛声波相位与驱动任务：同传聆听中每 0.8 秒递增一次相位并刷新实时活动，
-    /// 灵动岛里的声波柱随相位改变高度，形成起伏动画（实时活动不支持常驻循环动画，只能靠状态更新驱动）。
-    private var wavePhase = 0
-    private var waveTask: Task<Void, Never>?
+    /// 灵动岛声波：4 根柱子的实时电平（0~1），由播报声音包络驱动（SpeechPlayer.onVoiceLevel）。
+    private static let silentLevels: [Float] = [0, 0, 0, 0]
+    private var waveLevels: [Float] = [0, 0, 0, 0]
+    private var waveUpdateInFlight = false
+    private var waveUpdatePending = false
 
     /// 当前是否有实时活动在显示（供控制指令判断是否属于自己）。
     var isActive: Bool { activity != nil }
@@ -56,7 +57,7 @@ final class LiveActivityController {
             languagePair: languagePair,
             startedAt: startedAt,
             updatedAt: updatedAt,
-            wavePhase: wavePhase
+            waveLevels: waveLevels
         )
     }
 
@@ -69,7 +70,9 @@ final class LiveActivityController {
         self.feature = feature
         self.languagePair = languagePair
         isPaused = false
-        wavePhase = 0
+        waveLevels = Self.silentLevels
+        waveUpdateInFlight = false
+        waveUpdatePending = false
         startedAt = Date()
         updatedAt = startedAt
 
@@ -81,7 +84,6 @@ final class LiveActivityController {
         let attributes = TranslationActivityAttributes(feature: feature)
         do {
             activity = try Activity.request(attributes: attributes, content: content(), pushType: nil)
-            startWaveLoop()
         } catch {
             // 实时活动失败不应该拖垮翻译主流程。
             print("[LiveActivity] request failed: \(error)")
@@ -94,9 +96,7 @@ final class LiveActivityController {
         isPaused = paused
         updatedAt = Date()
         if paused {
-            stopWaveLoop()
-        } else {
-            startWaveLoop()
+            waveLevels = Self.silentLevels
         }
         guard let activity else { return }
         await activity.update(content())
@@ -104,40 +104,43 @@ final class LiveActivityController {
 
     /// 结束后立即从灵动岛 / 锁屏移除。
     func end() async {
-        stopWaveLoop()
+        waveLevels = Self.silentLevels
         guard let activity else { return }
         self.activity = nil
         await activity.end(nil, dismissalPolicy: .immediate)
     }
 
-    // MARK: - 灵动岛声波动画
+    // MARK: - 灵动岛声波（随播报声音电平）
 
-    /// 仅同声传译（声波图形）在聆听中驱动波形；暂停 / 结束时停掉。
-    private func startWaveLoop() {
-        guard feature == .simultaneous, !isPaused, activity != nil, waveTask == nil else { return }
-        waveTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                guard !Task.isCancelled, let self else { break }
-                self.advanceWave()
-            }
-        }
+    /// 更新声波柱高度（0~1 × 4）：只在同传、非暂停且有变化时刷新实时活动。
+    /// 播报中 SpeechPlayer 约每 0.35 秒回调一次；这里做变化阈值过滤与串行更新，避免刷新堆积。
+    func updateWaveLevels(_ levels: [Float]) {
+        guard feature == .simultaneous, !isPaused, activity != nil else { return }
+        guard levels.count == 4 else { return }
+        let clamped = levels.map { min(1, max(0, $0)) }
+        let changed = zip(clamped, waveLevels).contains { abs($0 - $1) >= 0.04 }
+        guard changed else { return }
+        waveLevels = clamped
+        scheduleWaveUpdate()
     }
 
-    private func stopWaveLoop() {
-        waveTask?.cancel()
-        waveTask = nil
-    }
-
-    private func advanceWave() {
-        guard feature == .simultaneous, !isPaused, let activity else {
-            stopWaveLoop()
+    private func scheduleWaveUpdate() {
+        guard !waveUpdateInFlight else {
+            waveUpdatePending = true
             return
         }
-        wavePhase = (wavePhase + 1) % 8
+        waveUpdateInFlight = true
         let next = content()
-        Task {
-            await activity.update(next)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let activity = self.activity {
+                await activity.update(next)
+            }
+            self.waveUpdateInFlight = false
+            if self.waveUpdatePending {
+                self.waveUpdatePending = false
+                self.scheduleWaveUpdate()
+            }
         }
     }
 }

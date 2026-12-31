@@ -33,6 +33,8 @@ final class SpeechPlayer: NSObject {
     var onStart: ((UUID?) -> Void)?
     var onFinish: ((UUID?) -> Void)?
     var onDrop: ((UUID?) -> Void)?
+    /// 播报声音电平：随真实播报声音起伏的 4 根声波柱高度（0~1），无声音时回调全 0。
+    var onVoiceLevel: (([Float]) -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
     private var pending: [Pending] = []
@@ -49,6 +51,19 @@ final class SpeechPlayer: NSObject {
     /// 本句是否已经通知过 onStart（只在第一块起播时通知一次）。
     private var neuralStarted = false
     private var isBusy = false
+
+    /// 当前正在播放的神经语音块的响度包络（每 ~40ms 一个 0~1 电平）与电平轮询任务。
+    private var chunkEnvelope: [Float] = []
+    private var levelTask: Task<Void, Never>?
+    private static let silentLevels: [Float] = [0, 0, 0, 0]
+    /// 系统语音无法读取真实电平，播报期间用固定起伏图案近似“正在说话”。
+    private static let systemSpeechPattern: [[Float]] = [
+        [0.45, 0.85, 0.50, 0.70],
+        [0.80, 0.40, 0.90, 0.55],
+        [0.50, 0.90, 0.60, 0.85],
+        [0.90, 0.50, 0.75, 0.40]
+    ]
+    private var systemLevelPhase = 0
 
     /// 音频会话是否处于激活状态。画中画 / 后台场景下，视频 App 会抢占会话并触发系统中断，
     /// 这里只信自己维护的标志：被中断后置为 false，下次播报前重新激活，避免“字幕在走、却没声音”。
@@ -190,6 +205,8 @@ final class SpeechPlayer: NSObject {
         neuralChunks = []
         neuralChunkIndex = 0
         neuralStarted = false
+        chunkEnvelope = []
+        stopLevelLoop()
         neuralPlayer?.delegate = nil
         neuralPlayer?.stop()
         neuralPlayer = nil
@@ -285,6 +302,8 @@ final class SpeechPlayer: NSObject {
                 neuralStarted = true
                 onStart?(currentID)
             }
+            chunkEnvelope = Self.envelopeLevels(of: wav)
+            startLevelLoop()
             prewarmNextNeuralChunk()
         } else {
             player.delegate = nil
@@ -300,10 +319,87 @@ final class SpeechPlayer: NSObject {
         NeuralVoiceEngine.shared.prewarm(text: neuralChunks[next], style: style, speed: neuralSpeed)
     }
 
+    // MARK: - 播报声音电平（驱动灵动岛声波）
+
+    /// 起播后每 0.35 秒读取一次当前实际输出电平并回调，让灵动岛声波随真实声音起伏。
+    private func startLevelLoop() {
+        levelTask?.cancel()
+        levelTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard !Task.isCancelled, let self else { break }
+                self.emitVoiceLevels()
+            }
+        }
+    }
+
+    private func stopLevelLoop() {
+        levelTask?.cancel()
+        levelTask = nil
+        onVoiceLevel?(Self.silentLevels)
+    }
+
+    private func emitVoiceLevels() {
+        guard let onVoiceLevel else { return }
+        if let player = neuralPlayer {
+            onVoiceLevel(currentNeuralLevels(player))
+        } else if synthesizer.isSpeaking {
+            // 系统语音读不到电平：播报期间用起伏图案近似“正在说话”。
+            systemLevelPhase = (systemLevelPhase + 1) % Self.systemSpeechPattern.count
+            onVoiceLevel(Self.systemSpeechPattern[systemLevelPhase])
+        } else {
+            onVoiceLevel(Self.silentLevels)
+        }
+    }
+
+    /// 按当前播放进度从响度包络取 4 个相邻时间点（约 -160ms ~ +200ms），作为 4 根声波柱的高度。
+    private func currentNeuralLevels(_ player: AVAudioPlayer) -> [Float] {
+        let env = chunkEnvelope
+        guard !env.isEmpty, player.duration > 0 else { return Self.silentLevels }
+        let progress = min(1, max(0, player.currentTime / player.duration))
+        let center = Int(progress * Double(env.count))
+        let offsets = [-4, -1, 2, 5]
+        return offsets.map { offset in
+            let index = min(env.count - 1, max(0, center + offset))
+            return env[index]
+        }
+    }
+
+    /// 从 WAV（`makeWAV` 生成的 16 位单声道 PCM，44 字节头）计算每 ~40ms 的响度包络（0~1）。
+    private static func envelopeLevels(of wav: Data) -> [Float] {
+        guard wav.count > 44 else { return [] }
+        let rawRate = wav.withUnsafeBytes { raw in
+            raw.loadUnaligned(fromByteOffset: 24, as: UInt32.self)
+        }
+        let sampleRate = max(8000, Int(UInt32(littleEndian: rawRate)))
+        let window = max(1, sampleRate * 4 / 100)
+        let sampleCount = (wav.count - 44) / 2
+        guard sampleCount > 0 else { return [] }
+
+        var levels: [Float] = []
+        levels.reserveCapacity(sampleCount / window + 1)
+        wav.withUnsafeBytes { raw in
+            var index = 0
+            while index < sampleCount {
+                let end = min(index + window, sampleCount)
+                var sum: Float = 0
+                for i in index..<end {
+                    let value = raw.loadUnaligned(fromByteOffset: 44 + i * 2, as: Int16.self)
+                    sum += abs(Float(value))
+                }
+                let mean = sum / Float(end - index) / 32767
+                levels.append(Float(min(1.0, sqrt(Double(mean) * 6.0))))
+                index = end
+            }
+        }
+        return levels
+    }
+
     private func speakWithSystem(_ text: String, language: SpeechLanguage) {
         neuralChunks = []
         neuralChunkIndex = 0
         neuralStarted = false
+        chunkEnvelope = []
         let utterance = AVSpeechUtterance(string: text)
         switch language {
         case .chinese:
@@ -330,6 +426,7 @@ final class SpeechPlayer: NSObject {
         utterance.postUtteranceDelay = 0
         currentUtterance = utterance
         synthesizer.speak(utterance)
+        startLevelLoop()
     }
 
     /// 待播报文本是否以英文为主：有拉丁字母，且不含汉字 / 假名 / 谚文。
@@ -377,6 +474,7 @@ extension SpeechPlayer: AVSpeechSynthesizerDelegate {
         currentUtterance = nil
         currentID = nil
         isBusy = false
+        stopLevelLoop()
         if dropped {
             onDrop?(id)
         } else {
@@ -423,9 +521,11 @@ extension SpeechPlayer: AVAudioPlayerDelegate {
         neuralChunks = []
         neuralChunkIndex = 0
         neuralStarted = false
+        chunkEnvelope = []
         currentUtterance = nil
         currentID = nil
         isBusy = false
+        stopLevelLoop()
         if dropped {
             onDrop?(id)
         } else {
