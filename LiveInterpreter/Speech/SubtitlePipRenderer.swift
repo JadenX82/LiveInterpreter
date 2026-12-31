@@ -8,6 +8,7 @@ import UIKit
 enum PipTheme: String, CaseIterable, Identifiable {
     case light
     case dark
+    case system
 
     var id: String { rawValue }
 
@@ -15,6 +16,23 @@ enum PipTheme: String, CaseIterable, Identifiable {
         switch self {
         case .dark: return "深色"
         case .light: return "浅色"
+        case .system: return "跟随系统"
+        }
+    }
+
+    /// 实际渲染用的深浅色：跟随系统时按设备系统外观解析（不受 App 内主题选择影响）。
+    var resolvedIsDark: Bool {
+        switch self {
+        case .dark:
+            return true
+        case .light:
+            return false
+        case .system:
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let style = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.traitCollection.userInterfaceStyle
+                ?? scenes.first?.traitCollection.userInterfaceStyle
+                ?? UITraitCollection.current.userInterfaceStyle
+            return style == .dark
         }
     }
 }
@@ -1042,8 +1060,7 @@ final class SubtitlePipRenderer {
     }
 
     private func colors(for theme: PipTheme) -> PipColors {
-        switch theme {
-        case .dark:
+        if theme.resolvedIsDark {
             return PipColors(
                 backgroundTop: UIColor(red: 0.055, green: 0.07, blue: 0.105, alpha: 1),
                 backgroundBottom: UIColor(red: 0.115, green: 0.135, blue: 0.19, alpha: 1),
@@ -1051,7 +1068,7 @@ final class SubtitlePipRenderer {
                 secondaryText: UIColor(white: 1, alpha: 0.58),
                 accent: UIColor(red: 0.32, green: 0.56, blue: 1.0, alpha: 1)
             )
-        case .light:
+        } else {
             return PipColors(
                 backgroundTop: UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1),
                 backgroundBottom: UIColor(red: 0.93, green: 0.945, blue: 0.975, alpha: 1),

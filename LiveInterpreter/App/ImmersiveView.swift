@@ -1,39 +1,47 @@
 import SwiftUI
 import UIKit
-import Combine
 
-/// 「沉浸式翻译」页（音视频翻译）：功能介绍 → 「音视频翻译」模块（快捷开启）→ 外观设置 → 诊断。
-/// 点「快捷开启」直接拉起画中画并弹系统共享面板选音源。
-/// 只采集视频 / 播客 / 直播等正在播放的声音（不采集屏幕画面），转写 → 翻译 → 浮窗显示，
-/// 链路复用 ImmersiveInterpreter，本页只负责交互编排。
+/// 「沉浸式翻译」页（音视频翻译）：参考简洁卡片式模板重新设计。
+/// 首页两张功能卡片（音视频翻译 / 屏幕内容翻译）→「去设置」进入音视频翻译设置页
+/// （功能说明 + 浮窗效果预览 + 语言方向 + 显示原文 / 背景色 / 字号）→ 底部「立即开启」。
+/// 只采集视频 / 播客 / 直播等正在播放的声音（不采集屏幕画面），本页只负责交互编排，
+/// 链路复用 ImmersiveInterpreter。
 struct ImmersiveView: View {
     @ObservedObject var immersive: ImmersiveInterpreter
     @ObservedObject var interpreter: Interpreter
     let onBack: () -> Void
 
+    /// 页面内两段：功能首页 ↔ 音视频翻译设置页。
+    private enum Page {
+        case home
+        case settings
+    }
+
+    @State private var page: Page = .home
+    @State private var showHelp = false
     @State private var showDiagnostics = false
 
     var body: some View {
         ZStack {
-            background
-            ScrollView {
-                VStack(spacing: 16) {
-                    introCard
-                    directionBar
-                    if let error = immersive.errorMessage, !error.isEmpty {
-                        errorBanner(error)
-                    }
-                    featureModuleCard
-                    screenModuleCard
-                    appearanceCard
-                    diagnosticsButton
-                }
-                .padding(16)
+            Color(uiColor: .systemGroupedBackground)
+                .ignoresSafeArea()
+
+            if page == .home {
+                homePage
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .leading),
+                        removal: .move(edge: .leading)
+                    ))
+            } else {
+                settingsPage
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .trailing),
+                        removal: .move(edge: .trailing)
+                    ))
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "沉浸式翻译", onBack: onBack)
-        }
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .sheet(isPresented: $showHelp) { helpSheet }
         .sheet(isPresented: $showDiagnostics) {
             PipDiagnosticsSheet(
                 log: immersive.pip.diagnosticLog,
@@ -43,198 +51,477 @@ struct ImmersiveView: View {
         }
     }
 
-    // MARK: - 背景
+    // MARK: - 顶部栏
 
-    private var background: some View {
+    private var header: some View {
         ZStack {
-            Color(uiColor: .systemGroupedBackground)
-                .ignoresSafeArea()
-            LinearGradient(
-                colors: [Palette.indigo.opacity(0.16), Palette.purple.opacity(0.12), Color.clear],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-        }
-    }
-
-    // MARK: - 功能介绍
-
-    private var introCard: some View {
-        HStack(spacing: 8) {
-            Text("功能介绍")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.purple)
-            Text("实时翻译播客、生肉视频、直播内容")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            Text(page == .home ? "沉浸式翻译" : "音视频翻译")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Palette.purple.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-    }
 
-    // MARK: - 翻译方向栏
-
-    private var directionBar: some View {
-        LanguageDirectionBar(
-            source: interpreter.sourceChoice,
-            target: interpreter.targetChoice,
-            isLocked: immersive.isBusy || interpreter.isBusy,
-            onSelectSource: { interpreter.selectSourceLanguage($0) },
-            onSelectTarget: { interpreter.selectTargetLanguage($0) },
-            onSwap: {
-                interpreter.direction = interpreter.direction.isReverse
-                    ? .foreignToChinese
-                    : .chineseToForeign
-            }
-        )
-    }
-
-    // MARK: - 音视频翻译模块（快捷开启）
-
-    private var featureModuleCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(Palette.purple.opacity(0.14))
+            HStack(spacing: 0) {
+                Button {
+                    if page == .home {
+                        onBack()
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.24)) { page = .home }
+                    }
+                } label: {
+                    Image(systemName: page == .home ? "xmark" : "chevron.left")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
-                    Image(systemName: "waveform")
-                        .font(.headline)
-                        .foregroundStyle(Palette.purple)
+                        .contentShape(Rectangle())
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("音视频翻译")
-                        .font(.headline)
-                    Text("只采集声音，不采集画面")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .accessibilityLabel(page == .home ? "关闭" : "返回")
+
+                Spacer(minLength: 0)
+
+                Button {
+                    showHelp = true
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("使用说明")
             }
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 8)
+    }
+
+    // MARK: - 首页
+
+    private var homePage: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                if let error = immersive.errorMessage, !error.isEmpty {
+                    errorBanner(error)
+                }
+                audioVideoCard
+                screenContentCard
+                diagnosticsButton
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    // MARK: - 音视频翻译卡片
+
+    private var audioVideoCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("音视频翻译")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.primary)
+            Text("实时翻译播客、生肉视频、直播内容")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+
+            AudioVideoMockup(appearance: immersive.pip.appearance)
+                .frame(width: 100, height: 202)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
+                .accessibilityHidden(true)
 
             if immersive.isBusy {
-                runningControl
+                runningStrip
+                    .frame(height: 40)
             } else {
-                Button {
-                    immersive.begin(
-                        sourceLanguage: interpreter.sourceLanguage,
-                        direction: interpreter.direction,
-                        autoDetect: interpreter.isAutoDetectingSource
-                    )
-                } label: {
-                    Label("快捷开启", systemImage: "pip.enter")
-                }
-                .buttonStyle(PrimaryActionButtonStyle(colors: [Palette.indigo, Palette.purple]))
+                actionRow(
+                    primaryTitle: "快捷开启",
+                    isEnabled: true,
+                    onSettings: {
+                        withAnimation(.easeInOut(duration: 0.24)) { page = .settings }
+                    },
+                    onPrimary: { beginTranslation() }
+                )
             }
         }
         .padding(16)
-        .cardSurface()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .immersiveCard()
     }
 
-    // MARK: - 屏幕内容翻译模块（占位：样式与音视频翻译一致，暂不提供交互）
+    // MARK: - 屏幕内容翻译卡片（占位，暂未开放）
 
-    private var screenModuleCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(Palette.purple.opacity(0.14))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "text.viewfinder")
-                        .font(.headline)
-                        .foregroundStyle(Palette.purple)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("屏幕内容翻译")
-                        .font(.headline)
-                    Text("识别屏幕文字，翻译后悬浮显示")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
+    private var screenContentCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "hourglass")
+                Text("屏幕内容翻译")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
                 Text("即将上线")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                Spacer(minLength: 0)
             }
-            .font(.headline)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(Color.secondary.opacity(0.10), in: Capsule())
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("屏幕内容翻译，即将上线")
+            Text("框选区域，实时翻译屏幕文本内容")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+
+            ScreenContentMockup()
+                .frame(width: 100, height: 202)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
+                .accessibilityHidden(true)
+
+            actionRow(
+                primaryTitle: "快捷开启",
+                isEnabled: false,
+                onSettings: {},
+                onPrimary: {}
+            )
         }
         .padding(16)
-        .cardSurface()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .immersiveCard()
     }
 
-    private var runningControl: some View {
-        HStack(spacing: 10) {
+    // MARK: - 卡片底部操作行（去设置 ｜ 快捷开启）
+
+    private func actionRow(
+        primaryTitle: String,
+        isEnabled: Bool,
+        onSettings: @escaping () -> Void,
+        onPrimary: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 0) {
+            Button(action: onSettings) {
+                Text("去设置")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.55))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(width: 1, height: 16)
+
+            Button(action: onPrimary) {
+                Text(primaryTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(isEnabled ? Palette.blue : Color.secondary.opacity(0.55))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
+        }
+    }
+
+    /// 翻译运行中的状态条：首页卡片内与设置页底部共用。
+    private var runningStrip: some View {
+        HStack(spacing: 8) {
             Circle()
                 .fill(Palette.teal)
                 .frame(width: 8, height: 8)
             Text("翻译中，可切到其他 App 看内容")
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            Spacer(minLength: 8)
-            Button("停止") {
+            Spacer(minLength: 6)
+            Button {
                 Task { await immersive.stop() }
+            } label: {
+                Text("停止")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.red, in: Capsule())
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 9)
-            .background(Color.red, in: Capsule())
+            .buttonStyle(.plain)
         }
     }
 
-    // MARK: - 浮窗外观设置
+    // MARK: - 设置页
 
-    private var appearanceCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Label("浮窗外观", systemImage: "paintbrush")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.indigo)
-
-            Toggle("显示原文", isOn: showSourceBinding)
-                .font(.subheadline)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("浮窗主题")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker("浮窗主题", selection: themeBinding) {
-                    ForEach(PipTheme.allCases) { theme in
-                        Text(theme.title).tag(theme)
-                    }
+    private var settingsPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                introBanner
+                if let error = immersive.errorMessage, !error.isEmpty {
+                    errorBanner(error)
                 }
-                .pickerStyle(.segmented)
+                previewCard
+                languageRow
+                settingsCard
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) { startBar }
+    }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("译文字号")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker("译文字号", selection: fontSizeBinding) {
-                    ForEach(PipFontSize.allCases) { size in
-                        Text(size.title).tag(size)
-                    }
-                }
-                .pickerStyle(.segmented)
+    private var introBanner: some View {
+        HStack(spacing: 8) {
+            Text("功能介绍")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.blue)
+            Text("实时翻译播客、生肉视频、直播内容")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Palette.blue.opacity(0.07),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+    }
+
+    // MARK: - 浮窗效果预览
+
+    private var previewCard: some View {
+        let appearance = immersive.pip.appearance
+        let isDark = appearance.theme.resolvedIsDark
+        let sample = previewSample
+        let textSize = previewTextSize(for: appearance.fontSize)
+        return VStack(alignment: .leading, spacing: 6) {
+            if appearance.showSource {
+                Text(sample.source)
+                    .font(.system(size: textSize))
+                    .foregroundStyle(isDark ? Color.white.opacity(0.58) : Color(red: 0.36, green: 0.39, blue: 0.45))
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Text(sample.translation)
+                .font(.system(size: textSize, weight: .medium))
+                .foregroundStyle(isDark ? Color.white : Color(red: 0.08, green: 0.09, blue: 0.12))
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
         .padding(16)
-        .cardSurface()
+        .frame(maxWidth: .infinity, minHeight: 164, alignment: .topLeading)
+        .background(
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.055, green: 0.07, blue: 0.105), Color(red: 0.115, green: 0.135, blue: 0.19)]
+                    : [Color.white, Color(red: 0.93, green: 0.945, blue: 0.975)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(isDark ? 0.08 : 0.05), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
+        .animation(.easeInOut(duration: 0.2), value: appearance)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("浮窗效果预览")
+    }
+
+    private func previewTextSize(for size: PipFontSize) -> CGFloat {
+        switch size {
+        case .small: return 13
+        case .medium: return 15
+        case .large: return 17.5
+        }
+    }
+
+    /// 预览样例文字：按当前翻译方向展示，英文 / 日语 / 韩语均取对应译文。
+    private var previewSample: (source: String, translation: String) {
+        let chinese = "您好，欢迎使用沉浸式翻译功能。您可以在下方设置浮窗展示偏好。"
+        let english = "Hi, welcome to Immersive translation. Set your floating window preferences below."
+        if interpreter.direction == .foreignToChinese {
+            return (english, chinese)
+        }
+        switch interpreter.sourceLanguage {
+        case .english:
+            return (chinese, english)
+        case .japanese:
+            return (chinese, "こんにちは。没入型翻訳機能へようこそ。下記でフローティングウィンドウの表示設定ができます。")
+        case .korean:
+            return (chinese, "안녕하세요. 몰입형 번역 기능에 오신 것을 환영합니다. 아래에서 플로팅 창 표시 설정을 변경할 수 있습니다.")
+        }
+    }
+
+    // MARK: - 语言方向（设置页）
+
+    private var isDirectionLocked: Bool {
+        immersive.isBusy || interpreter.isBusy
+    }
+
+    private var languageRow: some View {
+        HStack(spacing: 10) {
+            languagePill(
+                choice: interpreter.sourceChoice,
+                options: LanguageChoice.sourceCases,
+                accessibilityName: "源语言"
+            ) { interpreter.selectSourceLanguage($0) }
+
+            Button {
+                interpreter.direction = interpreter.direction.isReverse
+                    ? .foreignToChinese
+                    : .chineseToForeign
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isDirectionLocked)
+            .opacity(isDirectionLocked ? 0.4 : 1)
+            .accessibilityLabel("切换翻译方向")
+
+            languagePill(
+                choice: interpreter.targetChoice,
+                options: LanguageChoice.allCases,
+                accessibilityName: "译文语言"
+            ) { interpreter.selectTargetLanguage($0) }
+        }
+    }
+
+    private func languagePill(
+        choice: LanguageChoice,
+        options: [LanguageChoice],
+        accessibilityName: String,
+        onSelect: @escaping (LanguageChoice) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(options) { option in
+                Button {
+                    onSelect(option)
+                } label: {
+                    if option == choice {
+                        Label(option.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(option.displayName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(choice.displayName)
+                    .font(.system(size: 15, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDirectionLocked)
+        .opacity(isDirectionLocked ? 0.55 : 1)
+        .accessibilityLabel("\(accessibilityName)：\(choice.displayName)")
+    }
+
+    // MARK: - 浮窗设置卡片
+
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Toggle("显示原文", isOn: showSourceBinding)
+                .font(.system(size: 15))
+                .tint(Palette.blue)
+                .frame(minHeight: 32)
+
+            Text("背景色")
+                .font(.system(size: 14))
+                .foregroundStyle(.primary)
+                .padding(.top, 18)
+                .padding(.bottom, 10)
+
+            HStack(spacing: 10) {
+                ForEach(PipTheme.allCases) { theme in
+                    themeOption(theme)
+                }
+            }
+
+            Text("译文字号")
+                .font(.system(size: 14))
+                .foregroundStyle(.primary)
+                .padding(.top, 18)
+                .padding(.bottom, 10)
+
+            Picker("译文字号", selection: fontSizeBinding) {
+                ForEach(PipFontSize.allCases) { size in
+                    Text(size.title).tag(size)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(16)
+        .immersiveCard()
+    }
+
+    private func themeOption(_ theme: PipTheme) -> some View {
+        let selected = immersive.pip.appearance.theme == theme
+        return Button {
+            immersive.pip.appearance.theme = theme
+        } label: {
+            VStack(spacing: 8) {
+                ThemeSwatch(theme: theme)
+                Text(theme.title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Palette.blue : Color.primary.opacity(0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 76)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selected ? Palette.blue.opacity(0.07) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        selected ? Palette.blue : Color.primary.opacity(0.10),
+                        lineWidth: selected ? 1.5 : 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(theme.title)\(selected ? "，已选中" : "")")
     }
 
     private var showSourceBinding: Binding<Bool> {
@@ -244,17 +531,55 @@ struct ImmersiveView: View {
         )
     }
 
-    private var themeBinding: Binding<PipTheme> {
-        Binding(
-            get: { immersive.pip.appearance.theme },
-            set: { immersive.pip.appearance.theme = $0 }
-        )
-    }
-
     private var fontSizeBinding: Binding<PipFontSize> {
         Binding(
             get: { immersive.pip.appearance.fontSize },
             set: { immersive.pip.appearance.fontSize = $0 }
+        )
+    }
+
+    // MARK: - 底部「立即开启」
+
+    private var startBar: some View {
+        Group {
+            if immersive.isBusy {
+                runningStrip
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .shadow(color: Color.black.opacity(0.05), radius: 8, x: 0, y: 2)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+            } else {
+                Button {
+                    beginTranslation()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("立即开启")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(
+                        Palette.blue,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+            }
+        }
+        .background(
+            Color(uiColor: .systemGroupedBackground)
+                .ignoresSafeArea(edges: .bottom)
         )
     }
 
@@ -281,11 +606,13 @@ struct ImmersiveView: View {
             .foregroundStyle(.secondary)
             .padding(12)
             .background(
-                Color.secondary.opacity(0.08),
+                Color.secondary.opacity(0.06),
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("画中画诊断")
     }
 
     // MARK: - 错误提示
@@ -305,6 +632,338 @@ struct ImmersiveView: View {
             Color.orange.opacity(0.12),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
+    }
+
+    // MARK: - 使用说明
+
+    private var helpSheet: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "使用说明", trailingTitle: "我知道了") {
+                showHelp = false
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    helpStep(1, "开启翻译", "在「沉浸式翻译」页点「快捷开启」，或在设置页点「立即开启」。")
+                    helpStep(2, "选择音源", "在系统弹出的共享面板中，选择正在播放视频、播客或直播的 App。")
+                    helpStep(3, "查看字幕", "字幕浮窗会悬浮在屏幕上，上方为原文、下方为译文；可拖动位置、调整大小。")
+                    helpStep(4, "结束翻译", "关闭浮窗，或在页面 / 灵动岛点「停止」即可结束翻译。")
+                    Text("提示：本功能只采集音视频的声音，不采集画面；音频与识别翻译均在本机完成，不会上传。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+                .padding(20)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func helpStep(_ index: Int, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(index)")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(Palette.blue, in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - 开启
+
+    private func beginTranslation() {
+        immersive.begin(
+            sourceLanguage: interpreter.sourceLanguage,
+            direction: interpreter.direction,
+            autoDetect: interpreter.isAutoDetectingSource
+        )
+    }
+}
+
+// MARK: - 卡片外观
+
+private extension View {
+    /// 白色圆角卡片（浅色白 / 深色 #1C1C1E 自适应）＋柔和投影。
+    func immersiveCard() -> some View {
+        self
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            )
+            .shadow(color: Color.black.opacity(0.05), radius: 12, x: 0, y: 4)
+    }
+}
+
+// MARK: - 手机样机外壳
+
+/// 手机外观壳：圆角深色边框 + 灵动岛，内部为模拟屏幕内容。
+private struct PhoneMockupFrame<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .frame(width: 92, height: 194)
+            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(Color.black)
+                    .frame(width: 28, height: 8)
+                    .padding(.top, 5)
+            }
+            .padding(4)
+            .background(
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .fill(Color(red: 0.09, green: 0.09, blue: 0.11))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.16), radius: 10, x: 0, y: 6)
+    }
+}
+
+// MARK: - 音视频翻译样机
+
+private struct AudioVideoMockup: View {
+    let appearance: PipAppearance
+
+    var body: some View {
+        PhoneMockupFrame {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.16, green: 0.34, blue: 0.78),
+                        Color(red: 0.34, green: 0.24, blue: 0.66),
+                        Color(red: 0.09, green: 0.11, blue: 0.21)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                Circle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 70, height: 70)
+                    .blur(radius: 9)
+                    .offset(x: -24, y: -58)
+                Circle()
+                    .fill(Palette.teal.opacity(0.30))
+                    .frame(width: 56, height: 56)
+                    .blur(radius: 10)
+                    .offset(x: 30, y: -24)
+
+                // 简化的「正在播放的人物」剪影。
+                VStack(spacing: -3) {
+                    Circle()
+                        .fill(Color.white.opacity(0.82))
+                        .frame(width: 22, height: 22)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(Color.white.opacity(0.82))
+                        .frame(width: 46, height: 30)
+                }
+                .offset(y: -20)
+
+                // 左下角画中画字幕浮窗：随「显示原文 / 背景色 / 字号」实时变化。
+                VStack {
+                    Spacer()
+                    HStack {
+                        MiniPipPreview(appearance: appearance)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.leading, 5)
+                .padding(.bottom, 9)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 100, height: 202)
+    }
+}
+
+/// 样机里的迷你字幕浮窗，配色与画中画渲染保持一致。
+private struct MiniPipPreview: View {
+    let appearance: PipAppearance
+
+    private var isDark: Bool { appearance.theme.resolvedIsDark }
+
+    private var translationSize: CGFloat {
+        switch appearance.fontSize {
+        case .small: return 5.6
+        case .medium: return 6.4
+        case .large: return 7.4
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1.5) {
+            if appearance.showSource {
+                Text("Hello everyone")
+                    .font(.system(size: translationSize * 0.82))
+                    .foregroundStyle(isDark ? Color.white.opacity(0.58) : Color(red: 0.36, green: 0.39, blue: 0.45))
+                    .lineLimit(1)
+            }
+            Text("大家好，欢迎收看")
+                .font(.system(size: translationSize, weight: .medium))
+                .foregroundStyle(isDark ? Color.white : Color(red: 0.08, green: 0.09, blue: 0.12))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3.5)
+        .frame(width: 76, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.055, green: 0.07, blue: 0.105), Color(red: 0.115, green: 0.135, blue: 0.19)]
+                    : [Color.white, Color(red: 0.93, green: 0.945, blue: 0.975)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+        )
+        .shadow(color: Color.black.opacity(0.25), radius: 4, x: 0, y: 2)
+    }
+}
+
+// MARK: - 屏幕内容翻译样机（占位）
+
+private struct ScreenContentMockup: View {
+    var body: some View {
+        PhoneMockupFrame {
+            ZStack {
+                Color(red: 0.96, green: 0.97, blue: 0.99)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 6, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.40, green: 0.43, blue: 0.50))
+                        Spacer()
+                        Capsule()
+                            .fill(Color.black.opacity(0.55))
+                            .frame(width: 30, height: 4)
+                        Spacer()
+                        Image(systemName: "questionmark.circle")
+                            .font(.system(size: 6, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.40, green: 0.43, blue: 0.50))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.top, 19)
+                    Spacer()
+                }
+
+                // 选区框：蓝色虚线 + 四角手柄 + 「待翻译区域」。
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Palette.blue.opacity(0.10))
+                    .frame(width: 78, height: 54)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(Palette.blue, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    )
+                    .overlay(alignment: .topLeading) { selectionHandle() }
+                    .overlay(alignment: .topTrailing) { selectionHandle() }
+                    .overlay(alignment: .bottomLeading) { selectionHandle() }
+                    .overlay(alignment: .bottomTrailing) { selectionHandle() }
+                    .overlay(
+                        Text("待翻译区域")
+                            .font(.system(size: 5.5, weight: .medium))
+                            .foregroundStyle(Palette.blue)
+                    )
+                    .offset(y: -12)
+
+                VStack(spacing: 4) {
+                    Capsule()
+                        .fill(Color.black.opacity(0.10))
+                        .frame(width: 56, height: 4)
+                    Capsule()
+                        .fill(Color.black.opacity(0.07))
+                        .frame(width: 44, height: 4)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Palette.blue)
+                        .frame(width: 66, height: 14)
+                        .padding(.top, 3)
+                }
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 100, height: 202)
+    }
+
+    private func selectionHandle() -> some View {
+        Circle()
+            .fill(Palette.blue)
+            .frame(width: 5, height: 5)
+    }
+}
+
+// MARK: - 背景色选项缩略图
+
+private struct ThemeSwatch: View {
+    let theme: PipTheme
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(fill)
+            .overlay {
+                VStack(spacing: 2) {
+                    Capsule()
+                        .fill(lineColor)
+                        .frame(width: 12, height: 2)
+                    Capsule()
+                        .fill(lineColor.opacity(0.7))
+                        .frame(width: 9, height: 2)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
+            )
+            .frame(width: 26, height: 20)
+    }
+
+    private var fill: AnyShapeStyle {
+        switch theme {
+        case .light:
+            return AnyShapeStyle(Color.white)
+        case .dark:
+            return AnyShapeStyle(Color(red: 0.12, green: 0.14, blue: 0.20))
+        case .system:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color.white, Color(red: 0.12, green: 0.14, blue: 0.20)],
+                    startPoint: .topTrailing,
+                    endPoint: .bottomLeading
+                )
+            )
+        }
+    }
+
+    private var lineColor: Color {
+        switch theme {
+        case .light: return Color.primary.opacity(0.35)
+        case .dark: return Color.white.opacity(0.75)
+        case .system: return Color.primary.opacity(0.55)
+        }
     }
 }
 
