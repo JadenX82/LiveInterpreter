@@ -370,8 +370,8 @@ final class Interpreter: ObservableObject {
     /// 合并窗口：等待相邻 final 片段合并的时长（毫秒）。
     /// 系统端点检测有时把一句完整的话切成多个 final 片段，这个窗口让它们重新拼回完整句，
     /// 减少“碎句”导致的翻译割裂；配合 volatile 预翻译把合并等待与翻译耗时重叠，窗口从 650ms 收紧到 200ms，
-    /// 尽量缩短定稿到播报的等待。
-    private static let mergeWindowMilliseconds: UInt64 = 200
+    /// 再收紧到 100ms（句末标点 / 长句仍立即 flush，仅无标点的短碎句等这一小段），尽量缩短定稿到播报的等待。
+    private static let mergeWindowMilliseconds: UInt64 = 100
 
     /// 触发立即 flush 的句长阈值（中英感知的“字 / 词”数），达到后即使没有句末标点也不再等，
     /// 避免句子无限累积、播报越拖越晚。

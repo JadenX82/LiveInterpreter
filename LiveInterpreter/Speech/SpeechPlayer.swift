@@ -213,6 +213,11 @@ final class SpeechPlayer: NSObject {
         let token = neuralToken
         let style = self.style
         let speed = neuralSpeed
+        // 预合成已命中缓存：直接在当前主线程起播，省掉后台队列往返，句间衔接更紧凑。
+        if let cached = NeuralVoiceEngine.shared.cachedWAV(text: text, style: style, speed: speed) {
+            playNeural(cached, fallbackText: text)
+            return
+        }
         NeuralVoiceEngine.shared.synthesize(text: text, style: style, speed: speed) { [weak self] result in
             guard let self, self.neuralToken == token, self.isBusy else { return }
             switch result {

@@ -32,15 +32,17 @@ final class NeuralVoiceEngine {
     private var failedStyles: Set<SpeechVoiceStyle> = []
 
     /// 合成结果缓存（键 = 音色 + 语速 + 文本）：预测翻译 / 队列预取的提前合成结果存这里，
-    /// 正式播报时直接命中，省去整句合成等待；仅在 `queue` 上读写。
+    /// 正式播报时直接命中，省去整句合成等待；读写统一由 `cacheLock` 保护。
     private var wavCache: [String: Data] = [:]
     private var wavCacheOrder: [String] = []
     private let wavCacheLimit = 4
+    private let cacheLock = NSLock()
 
-    /// 预合成请求序号（加锁读写）：只保留最新一次预合成，队列里过期的预合成直接跳过，
-    /// 避免连续 volatile 预翻译堆积合成任务，反而堵住正式播报的合成。
+    /// 预合成待办队列（加锁读写）：最多保留最近 3 个请求。既避免连续 volatile 预翻译堆积合成任务，
+    /// 也保证“队列里下一句”的预合成不会被随后一次新实时文本直接作废（否则下一句播报时又要重新合成）。
     private let prewarmLock = NSLock()
-    private var prewarmRequestID = 0
+    private var pendingPrewarmKeys: [String] = []
+    private let pendingPrewarmLimit = 3
 
     private init() {}
 
@@ -105,36 +107,52 @@ final class NeuralVoiceEngine {
 
     /// 后台提前合成并写入缓存（不回调结果）：用于 volatile 预翻译结果与队列中的下一句，
     /// 正式播报命中缓存即可直接出声，缩短识别到播报的等待。
-    /// 只有最新一次请求会被执行，过期请求直接跳过，不占用合成队列。
+    /// 只执行仍在待办队列里的请求，过期请求直接跳过，不占用合成队列。
     func prewarm(text: String, style: SpeechVoiceStyle, speed: Float) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, Self.hasModel(for: style) else { return }
         let key = Self.cacheKey(text: trimmed, style: style, speed: speed)
         prewarmLock.lock()
-        prewarmRequestID &+= 1
-        let requestID = prewarmRequestID
+        pendingPrewarmKeys.removeAll { $0 == key }
+        pendingPrewarmKeys.append(key)
+        if pendingPrewarmKeys.count > pendingPrewarmLimit {
+            pendingPrewarmKeys.removeFirst(pendingPrewarmKeys.count - pendingPrewarmLimit)
+        }
         prewarmLock.unlock()
         queue.async { [weak self] in
-            guard let self, self.isLatestPrewarm(requestID), self.wavCache[key] == nil else { return }
+            guard let self, self.isStillWanted(key), self.cachedWAV(text: trimmed, style: style, speed: speed) == nil else { return }
             guard let (samples, sampleRate) = try? self.generate(text: trimmed, style: style, speed: speed) else { return }
-            // 合成期间又出现更新的预合成请求：结果已过时，不写入缓存。
-            guard self.isLatestPrewarm(requestID) else { return }
+            // 合成期间待办已被挤掉：结果已过时，不写入缓存。
+            guard self.isStillWanted(key) else { return }
             self.storeCache(Self.makeWAV(samples: samples, sampleRate: sampleRate), for: key)
         }
     }
 
-    private func isLatestPrewarm(_ id: Int) -> Bool {
+    private func isStillWanted(_ key: String) -> Bool {
         prewarmLock.lock()
         defer { prewarmLock.unlock() }
-        return prewarmRequestID == id
+        return pendingPrewarmKeys.contains(key)
     }
 
     private static func cacheKey(text: String, style: SpeechVoiceStyle, speed: Float) -> String {
         "\(style.rawValue)|\(speed)|\(text)"
     }
 
-    /// 写入缓存并按 FIFO 淘汰最旧条目（只在 `queue` 上调用）。
+    /// 同步查询已合成好的 WAV（主线程直接调用）：命中即可立刻起播，
+    /// 不再经过「后台队列取缓存 → 主线程回调」的调度往返，让多句衔接更紧凑。
+    func cachedWAV(text: String, style: SpeechVoiceStyle, speed: Float) -> Data? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let key = Self.cacheKey(text: trimmed, style: style, speed: speed)
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return wavCache[key]
+    }
+
+    /// 写入缓存并按 FIFO 淘汰最旧条目（`cacheLock` 保护：正式合成与主线程查缓存可并发）。
     private func storeCache(_ wav: Data, for key: String) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         if wavCache[key] == nil {
             wavCacheOrder.append(key)
         }
@@ -228,7 +246,8 @@ final class NeuralVoiceEngine {
         var config = SherpaOnnxGenerationConfig()
         config.speed = max(0.5, min(2.0, speed))
         config.sid = spec.speakerID
-        config.silence_scale = 0.2
+        // 句尾静音归零：去掉每句末尾的额外静音拖尾，多句连续播报衔接更紧凑。
+        config.silence_scale = 0.0
 
         // 仅对送入神经语音的文本做多音字校准：把词典会读错的常见词换成同音字，
         // 字幕与翻译原文不受影响；系统语音回退时仍用原文（系统自带语境消歧）。
