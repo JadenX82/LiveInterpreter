@@ -1045,7 +1045,7 @@ final class SubtitlePipRenderer {
         subtitle: String
     ) {
         let titleSize = max(15, size.height * 0.100)
-        let subSize = max(10, size.height * 0.052)
+        let subSize = max(12, size.height * 0.072)
         let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText, alignment: .center)
         let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText, alignment: .center)
         let titleHeight = cappedHeight(title, attrs: titleAttrs, width: rect.width, maxLines: 1, fontSize: titleSize)

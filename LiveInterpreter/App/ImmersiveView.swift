@@ -229,7 +229,7 @@ struct ImmersiveView: View {
     private func audioVideoCard(mockupScale: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("音视频翻译")
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(.primary)
             Text("实时翻译播客、生肉视频、直播内容")
                 .font(.system(size: 12))
@@ -266,7 +266,7 @@ struct ImmersiveView: View {
     private func screenContentCard(mockupScale: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("屏幕内容翻译")
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(.primary)
             Text("框选区域，实时翻译屏幕文本内容")
                 .font(.system(size: 12))
