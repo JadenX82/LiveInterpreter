@@ -234,7 +234,7 @@ struct InterpreterView: View {
                 }
             }
 
-            if interpreter.liveSource.isEmpty && interpreter.lines.isEmpty {
+            if interpreter.lines.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "waveform")
                         .font(.title2)
@@ -246,18 +246,6 @@ struct InterpreterView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 18)
             } else {
-                if !interpreter.liveSource.isEmpty {
-                    Text(interpreter.liveSource)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(
-                            Palette.teal.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                }
-
                 ForEach(recentLines) { line in
                     let isLatest = line.id == recentLines.first?.id
                     VStack(alignment: .leading, spacing: 3) {
