@@ -62,12 +62,19 @@ final class NeuralVoiceEngine {
         return FileManager.default.fileExists(atPath: dir.appendingPathComponent(spec.file).path)
     }
 
-    /// 后台预热指定音色：提前加载 ONNX 会话，避免第一句播报多等几百毫秒。
+    /// 已做过预热（加载 + 试合成）的音色，只在合成串行队列上读写。
+    private var warmedStyles: Set<SpeechVoiceStyle> = []
+
+    /// 后台预热指定音色：提前加载 ONNX 会话并做一次短句试合成（丢弃结果），
+    /// 把模型加载与首次推理的冷启动耗时提前到用户开口之前，避免第一段播报多等这笔开销。
+    /// 同一音色只预热一次。
     func warmUp(style: SpeechVoiceStyle) {
         guard Self.hasModel(for: style) else { return }
         queue.async { [weak self] in
-            guard let self else { return }
-            _ = self.engine(for: style)
+            guard let self, !self.warmedStyles.contains(style) else { return }
+            guard self.engine(for: style) != nil else { return }
+            self.warmedStyles.insert(style)
+            _ = try? self.generate(text: "你好。", style: style, speed: 1.0)
         }
     }
 

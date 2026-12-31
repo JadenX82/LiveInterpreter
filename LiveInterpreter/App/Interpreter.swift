@@ -235,6 +235,15 @@ final class Interpreter: ObservableObject {
             translator = TranslationEngine(source: language, direction: currentDirection)
             targetSpeechLanguage = SpeechLanguage(direction: currentDirection, foreign: language)
 
+            // 后台预热翻译会话：用户确认共享内容的空档先跑一次固定短语翻译，把本地翻译模型
+            // 首次调用的冷启动提前，缩短第一段译文到播报的等待。挂在串行翻译链起点，
+            // 首段翻译自然排在它之后，不会并发调用同一个会话。
+            let warmupText = currentDirection == .foreignToChinese ? "Hello." : "你好。"
+            partialTask = Task { [weak self] in
+                guard let translator = self?.translator else { return }
+                _ = try? await translator.translate(warmupText)
+            }
+
             // 播报译文时压低其他 App；仅在本 App 真正发声时生效。
             try player.activateSession()
 
@@ -368,8 +377,13 @@ final class Interpreter: ObservableObject {
     /// 片段长度范围（感知单位：中文按字、英文按词），按正常语速约对应 2~6 秒语音：
     /// 下限攒够才切，避免片段过碎、翻译与合成调用过密；上限是没遇到标点时的强制切点，
     /// 避免一大段迟迟不播。字幕与语音共用同一片段，范围决定“一句字幕 = 一段语音”的长度。
-    private static func partialLimits(for text: String) -> (min: Int, max: Int) {
-        containsCJK(text) ? (min: 10, max: 24) : (min: 6, max: 16)
+    /// 每句首段用更短的范围：开口后尽快切出第一段送翻译与合成，缩短“开始说话→第一声播报”的等待；
+    /// 后续片段仍用标准范围，字幕长度与译文完整度保持不变。
+    private static func partialLimits(for text: String, isFirstSegment: Bool) -> (min: Int, max: Int) {
+        if isFirstSegment {
+            return containsCJK(text) ? (min: 6, max: 12) : (min: 4, max: 8)
+        }
+        return containsCJK(text) ? (min: 10, max: 24) : (min: 6, max: 16)
     }
     /// 可安全切分的标点：在这些标点之后立刻成段，语义更完整。
     private static let partialPunctuation: Set<Character> = [
@@ -398,6 +412,7 @@ final class Interpreter: ObservableObject {
         let stableText = String(chars.prefix(stableCount))
 
         let committed = partialCommittedSource
+        let isFirstSegment = committed.isEmpty
         let committedCount: Int
         if stableText.hasPrefix(committed) {
             committedCount = committed.count
@@ -409,7 +424,7 @@ final class Interpreter: ObservableObject {
         guard stableCount > committedCount else { return }
 
         let pending = String(chars[committedCount..<stableCount])
-        let limits = Self.partialLimits(for: pending)
+        let limits = Self.partialLimits(for: pending, isFirstSegment: isFirstSegment)
         guard Self.perceivedLength(pending) >= limits.min else { return }
 
         let cut = Self.partialCutIndex(
