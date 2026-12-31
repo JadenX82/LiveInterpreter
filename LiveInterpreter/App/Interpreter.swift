@@ -173,17 +173,20 @@ final class Interpreter: ObservableObject {
 
         player.onStart = { [weak self] id in
             guard let self else { return }
+            self.diagnostics.log("开始播报")
             self.diagnostics.markSpoken(id)
             self.revealLineIfNeeded(id)
         }
         player.onFinish = { [weak self] id in
             guard let self else { return }
+            self.diagnostics.log("播报完成")
             self.diagnostics.markFinished(id)
             // 兜底：个别情况下未收到 onStart 就播完，字幕仍在待上屏队列里，此时补上屏，避免漏字幕。
             self.revealLineIfNeeded(id)
         }
         player.onDrop = { [weak self] id in
             guard let self else { return }
+            self.diagnostics.log("播报被丢弃")
             if let id {
                 self.pendingLines.removeValue(forKey: id)
             }
@@ -214,6 +217,9 @@ final class Interpreter: ObservableObject {
 
         let language = sourceLanguage
         let currentDirection = direction
+        diagnostics.log(
+            "开始同传：\(language.displayName) \(currentDirection == .foreignToChinese ? "外→中" : "中→外") · \(AppInfo.versionDisplay)"
+        )
         do {
             try await ensureSpeechAuthorization()
             try await ensureTranslationAvailable(for: language, direction: currentDirection)
@@ -284,6 +290,7 @@ final class Interpreter: ObservableObject {
             capture.presentPicker()
         } catch {
             let message = Self.describe(error)
+            diagnostics.log("开始失败：\(message)")
             errorMessage = message
             status = .failed(message)
             await cleanup()
@@ -292,6 +299,7 @@ final class Interpreter: ObservableObject {
 
     func pause() async {
         guard status == .listening else { return }
+        diagnostics.log("暂停")
         player.stop()
         status = .paused
         liveSource = ""
@@ -304,6 +312,7 @@ final class Interpreter: ObservableObject {
 
     func resume() async {
         guard status == .paused else { return }
+        diagnostics.log("继续")
         status = .listening
         // 归还音频会话并通知源 App 恢复播放；再以混音配置激活并重启静音保活。
         player.resumeOtherAudio()
@@ -312,6 +321,7 @@ final class Interpreter: ObservableObject {
     }
 
     func stop() async {
+        diagnostics.log("结束同传")
         await cleanup()
         status = .idle
     }
@@ -320,6 +330,7 @@ final class Interpreter: ObservableObject {
 
     private func captureDidStart() async {
         guard status == .preparing else { return }
+        diagnostics.log("采集已开始")
         status = .listening
         // 采集真正开始后再启动后台保活，保证切后台后播报与采集都不被系统中断。
         keepAlive.start()
@@ -335,9 +346,11 @@ final class Interpreter: ObservableObject {
         await cleanup()
         if let error {
             let message = Self.describe(error)
+            diagnostics.log("采集已停止：\(message)")
             errorMessage = message
             status = .failed(message)
         } else {
+            diagnostics.log("采集已停止")
             status = .idle
         }
     }
@@ -366,6 +379,7 @@ final class Interpreter: ObservableObject {
         // 送入翻译的仍是识别原文本（保留繁体/粤语用字，避免粤语→普通话词表失配）。
         liveSource = subtitleSourceText(text)
         if isFinal {
+            diagnostics.log("识别定稿 len=\(text.count)")
             flushPartialOnFinal(text)
         } else {
             advancePartialPlayback(for: text)
@@ -436,6 +450,7 @@ final class Interpreter: ObservableObject {
         guard cut > committedCount else { return }
         let chunk = String(chars[committedCount..<cut])
         partialCommittedSource = String(chars[..<cut])
+        diagnostics.log("切片\(isFirstSegment ? "（首段）" : "")：\(chunk)")
         enqueuePartialSpeech(chunk)
     }
 
@@ -497,6 +512,7 @@ final class Interpreter: ObservableObject {
         guard !chunk.isEmpty else { return }
         let generation = partialGeneration
         let finalizedAt = Date()
+        diagnostics.log("翻译开始：\(chunk)")
         let previous = partialTask
         partialTask = Task { [weak self] in
             await previous?.value
@@ -508,9 +524,14 @@ final class Interpreter: ObservableObject {
                   self.partialGeneration == generation,
                   self.status == .listening
             else {
+                self.diagnostics.log("翻译未返回，丢弃：\(chunk)")
                 self.diagnostics.noteDrop()
                 return
             }
+            let translatedAt = Date()
+            self.diagnostics.log(
+                "翻译完成 +\(Int(translatedAt.timeIntervalSince(finalizedAt) * 1000))ms：\(translation)"
+            )
             // 粤语播报（中文 → 粤语）：字幕显示简体原文，粤语译文只用于语音播报。
             let subtitleTranslation: String
             if self.targetSpeechLanguage == .foreign(.cantonese) {
@@ -535,7 +556,7 @@ final class Interpreter: ObservableObject {
                 source: chunk,
                 translation: translation,
                 finalizedAt: finalizedAt,
-                translatedAt: Date()
+                translatedAt: translatedAt
             )
             self.pendingLines[traceID] = Line(
                 source: self.subtitleSourceText(chunk),

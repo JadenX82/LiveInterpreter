@@ -8,6 +8,7 @@ struct InterpreterView: View {
     @ObservedObject var immersive: ImmersiveInterpreter
     let onBack: () -> Void
     @State private var showVoicePicker = false
+    @State private var showDiagnostics = false
     @State private var failureMessage = ""
     @State private var showFailureAlert = false
 
@@ -24,6 +25,7 @@ struct InterpreterView: View {
                     voiceCard
                     controlCard
                     subtitleCard
+                    diagnosticsButton
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -39,6 +41,9 @@ struct InterpreterView: View {
                 englishAccent: $interpreter.englishAccent,
                 previewEnabled: !interpreter.isBusy
             )
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            InterpreterDiagnosticsSheet(diagnostics: interpreter.diagnostics)
         }
         .onChange(of: interpreter.status) { _, newStatus in
             guard case .failed(let message) = newStatus else { return }
@@ -212,6 +217,37 @@ struct InterpreterView: View {
         .padding(.vertical, 16)
         .padding(.trailing, 12)
         .cardSurface()
+    }
+
+    // MARK: - 诊断日志入口
+
+    private var diagnosticsButton: some View {
+        Button {
+            showDiagnostics = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "stethoscope")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Palette.teal)
+                Text("同传诊断日志")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                Palette.teal.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("同传诊断日志")
     }
 
     // MARK: - 字幕卡片
@@ -389,6 +425,50 @@ struct InterpreterView: View {
             return [.green, Palette.teal]
         case .failed:
             return [.red, .orange]
+        }
+    }
+}
+
+/// 同传诊断日志面板：按时间顺序展示开始、采集、切片、翻译、播报等事件，支持复制与清空。
+struct InterpreterDiagnosticsSheet: View {
+    @ObservedObject var diagnostics: DiagnosticsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if diagnostics.events.isEmpty {
+                    Text("暂无日志，开始一次同传后这里会记录识别、翻译与播报各环节的时间点。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(diagnostics.events.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .navigationTitle("同传诊断日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    Button("清空", role: .destructive) {
+                        diagnostics.clearEvents()
+                        copied = false
+                    }
+                    .disabled(diagnostics.events.isEmpty)
+                    Button(copied ? "已复制" : "复制") {
+                        UIPasteboard.general.string = diagnostics.exportText
+                        copied = true
+                    }
+                    .disabled(diagnostics.events.isEmpty)
+                }
+            }
         }
     }
 }

@@ -34,6 +34,31 @@ final class DiagnosticsStore: ObservableObject {
     @Published private(set) var traces: [Trace] = []
     @Published private(set) var droppedCount = 0
 
+    /// 同传事件日志（内存保留最近 300 条）：按时间顺序记录开始、采集、切片、翻译、起播、暂停、结束等
+    /// 关键节点，供同声传译页的「同传诊断日志」查看、复制与清空。
+    @Published private(set) var events: [String] = []
+    private static let maxEventCount = 300
+    private static let timestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        return formatter
+    }()
+
+    func log(_ message: String, at date: Date = Date()) {
+        events.append("\(Self.timestampFormatter.string(from: date)) \(message)")
+        if events.count > Self.maxEventCount {
+            events.removeFirst(events.count - Self.maxEventCount)
+        }
+    }
+
+    func clearEvents() {
+        events.removeAll()
+    }
+
+    var exportText: String {
+        events.joined(separator: "\n")
+    }
+
     @discardableResult
     func record(source: String, translation: String, finalizedAt: Date, translatedAt: Date) -> UUID {
         let trace = Trace(
