@@ -370,6 +370,15 @@ final class Interpreter: ObservableObject {
         "，", "。", "！", "？", "；", "：", "、", "…", ",", ".", "!", "?", ";", ":", "\n"
     ]
 
+    /// 去掉片段开头的标点与空白：识别结果偶尔在句首带出逗号 / 句号，或强制切点恰好落在标点前，
+    /// 片段以标点开头会让字幕与译文出现前导标点（如“，所以…”）。只清理开头，句尾标点原样保留。
+    private static func strippingLeadingPunctuation(_ text: String) -> String {
+        let trimmed = text.drop { ch in
+            partialPunctuation.contains(ch) || ch.isWhitespace
+        }
+        return String(trimmed)
+    }
+
     /// volatile 文本推进：取连续两版实时原文的最长公共前缀作为“已稳定”部分，
     /// 在稳定前缀里按标点 / 长度切出片段，送翻译并立即播报，不等整句 final。
     private func advancePartialPlayback(for text: String) {
@@ -462,7 +471,8 @@ final class Interpreter: ObservableObject {
     /// 字幕行先挂在 `pendingLines`，等该片段真正起播（SpeechPlayer.onStart）时才上屏，
     /// 保证字幕与语音一一对应、同步出现；片段在队列里被丢弃时其字幕也不会提前出现。
     private func enqueuePartialSpeech(_ text: String) {
-        let chunk = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chunk = Self.strippingLeadingPunctuation(text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !chunk.isEmpty else { return }
         let generation = partialGeneration
         let finalizedAt = Date()
