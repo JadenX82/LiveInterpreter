@@ -153,7 +153,10 @@ final class SystemAudioCapture: NSObject {
                 if attempt + 1 < maxAttempts, isRetryableStartError(error) {
                     continue
                 }
-                if shouldRecover(from: error) {
+                if isTargetGone(error) {
+                    // 启动 / 恢复途中目标 App 已关闭：按正常结束处理，结束同传。
+                    onStopped?(nil)
+                } else if shouldRecover(from: error) {
                     handleRecoverableFailure(error)
                 } else {
                     onStopped?(error)
@@ -203,14 +206,29 @@ final class SystemAudioCapture: NSObject {
 
     /// 视频切到画中画、源 App 窗口切换等系统行为可能让采集流被系统停掉。
     /// 只对系统级可恢复错误自动重建采集流，用户主动停止 / 拒绝权限时立即结束，避免误重启。
+    /// 采集目标 App 已关闭 / 连接失效的判定见 `isTargetGone(_:)`，不在这里恢复。
     private func shouldRecover(from error: any Error) -> Bool {
         let nsError = error as NSError
         guard nsError.domain == SCStreamError.errorDomain,
               let code = SCStreamError.Code(rawValue: nsError.code)
         else { return false }
         switch code {
-        case .systemStoppedStream,
-             .failedApplicationConnectionInvalid,
+        case .systemStoppedStream:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 采集目标 App 已退出 / 连接失效：此时 `lastFilter` 指向的 App 已不存在，
+    /// 重建采集流没有意义，应直接按正常结束通知上层结束同传（不显示错误、不再自动重试）。
+    private func isTargetGone(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == SCStreamError.errorDomain,
+              let code = SCStreamError.Code(rawValue: nsError.code)
+        else { return false }
+        switch code {
+        case .failedApplicationConnectionInvalid,
              .failedApplicationConnectionInterrupted,
              .failedNoMatchingApplicationContext:
             return true
@@ -305,6 +323,11 @@ extension SystemAudioCapture: SCStreamDelegate {
         if nsError.domain == SCStreamError.errorDomain,
            nsError.code == SCStreamError.Code.userStopped.rawValue {
             // 用户从系统共享指示条主动停止：按正常结束处理，不显示为失败。
+            onStopped?(nil)
+            return
+        }
+        if isTargetGone(error) {
+            // 采集目标 App 被关闭 / 连接失效：直接结束同传，不自动重建采集流。
             onStopped?(nil)
             return
         }
