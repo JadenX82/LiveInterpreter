@@ -12,6 +12,7 @@ struct InterpreterView: View {
     @State private var failureMessage = ""
     @State private var showFailureAlert = false
     @State private var headerProgress: CGFloat = 0
+    @State private var languagePickerSide: LanguagePickerSide?
 
     var body: some View {
         ZStack {
@@ -41,6 +42,20 @@ struct InterpreterView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             PageHeader(title: "同声传译", onBack: onBack, backdrop: .interpreter, scrollProgress: headerProgress)
         }
+        .languagePickerOverlay(
+            side: $languagePickerSide,
+            title: { $0 == .source ? "选择源语言" : "选择译文语言" },
+            subtitle: { $0 == .source ? "左侧为要识别的说话语言" : "右侧为翻译后播出的语言" },
+            options: { $0 == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases },
+            selected: { $0 == .source ? interpreter.sourceChoice : interpreter.targetChoice },
+            onSelect: { side, choice in
+                if side == .source {
+                    interpreter.selectSourceLanguage(choice)
+                } else {
+                    interpreter.selectTargetLanguage(choice)
+                }
+            }
+        )
         .sheet(isPresented: $showVoicePicker) {
             VoicePickerView(
                 speechRate: $interpreter.speechRate,
@@ -87,6 +102,7 @@ struct InterpreterView: View {
             source: interpreter.sourceChoice,
             target: interpreter.targetChoice,
             isLocked: interpreter.isBusy || immersive.isBusy,
+            activePicker: $languagePickerSide,
             onSelectSource: { interpreter.selectSourceLanguage($0) },
             onSelectTarget: { interpreter.selectTargetLanguage($0) },
             onSwap: {

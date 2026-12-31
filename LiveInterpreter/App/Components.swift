@@ -197,22 +197,28 @@ enum LanguagePickerSide: String, Identifiable {
     var id: String { rawValue }
 }
 
-/// 语言选择底部弹层：标题 + 说明 + 带彩色字标的语言列表 + 取消。
-/// 同传方向栏与沉浸式设置页共用。
-struct LanguagePickerSheet: View {
+/// 语言选择底部面板：标题 + 说明 + 带彩色字标的语言列表 + 取消。
+/// 直接绘制在页面最上层的自绘浮层里（不依赖系统 sheet 的 detent）：高度只包住内容、贴底显示，
+/// 不会出现系统弹层被拉高、底部大片留白、取消按钮被挤出屏幕的问题。
+/// 同声传译 / 沉浸式翻译的方向栏与对话翻译共用。
+private struct LanguagePickerPanel: View {
     let title: String
     let subtitle: String
     let options: [LanguageChoice]
     let selected: LanguageChoice
     let onSelect: (LanguageChoice) -> Void
-
-    @Environment(\.dismiss) private var dismiss
+    let onCancel: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.primary.opacity(0.22))
+                .frame(width: 36, height: 5)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+
             Text(title)
                 .font(.system(size: 16, weight: .bold))
-                .padding(.top, 22)
 
             Text(subtitle)
                 .font(.system(size: 12))
@@ -224,7 +230,6 @@ struct LanguagePickerSheet: View {
                 ForEach(options) { option in
                     Button {
                         onSelect(option)
-                        dismiss()
                     } label: {
                         row(option)
                     }
@@ -233,10 +238,8 @@ struct LanguagePickerSheet: View {
             }
             .padding(.horizontal, 14)
 
-            Spacer(minLength: 12)
-
             Button {
-                dismiss()
+                onCancel()
             } label: {
                 Text("取消")
                     .font(.system(size: 15, weight: .semibold))
@@ -250,12 +253,21 @@ struct LanguagePickerSheet: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14)
+            .padding(.top, 12)
             .padding(.bottom, 10)
         }
-        .presentationDetents([.height(CGFloat(options.count) * 58 + 190)])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(24)
-        .presentationBackground(Color(uiColor: .systemBackground))
+        .frame(maxWidth: .infinity)
+        .background {
+            UnevenRoundedRectangle(
+                topLeadingRadius: 24,
+                topTrailingRadius: 24,
+                style: .continuous
+            )
+            .fill(Color(uiColor: .systemBackground))
+            .shadow(color: Color.black.opacity(0.16), radius: 22, x: 0, y: -6)
+            .ignoresSafeArea(edges: .bottom)
+        }
+        .accessibilityElement(children: .contain)
     }
 
     private func row(_ option: LanguageChoice) -> some View {
@@ -348,6 +360,67 @@ struct LanguagePickerSheet: View {
     }
 }
 
+/// 浮层宿主：半透明遮罩 + 底部面板；点遮罩或取消关闭，选择后先收起再回调。
+private struct LanguagePickerOverlayHost: View {
+    @Binding var side: LanguagePickerSide?
+    let title: (LanguagePickerSide) -> String
+    let subtitle: (LanguagePickerSide) -> String
+    let options: (LanguagePickerSide) -> [LanguageChoice]
+    let selected: (LanguagePickerSide) -> LanguageChoice
+    let onSelect: (LanguagePickerSide, LanguageChoice) -> Void
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if let current = side {
+                Color.black.opacity(0.34)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { side = nil }
+                    .transition(.opacity)
+                    .zIndex(0)
+
+                LanguagePickerPanel(
+                    title: title(current),
+                    subtitle: subtitle(current),
+                    options: options(current),
+                    selected: selected(current),
+                    onSelect: { choice in
+                        side = nil
+                        onSelect(current, choice)
+                    },
+                    onCancel: { side = nil }
+                )
+                .transition(.move(edge: .bottom))
+                .zIndex(1)
+            }
+        }
+        .animation(.easeOut(duration: 0.24), value: side)
+    }
+}
+
+extension View {
+    /// 在页面最上层挂载语言选择底部面板（自绘浮层，覆盖顶部栏与底部操作栏）。
+    func languagePickerOverlay(
+        side: Binding<LanguagePickerSide?>,
+        title: @escaping (LanguagePickerSide) -> String,
+        subtitle: @escaping (LanguagePickerSide) -> String,
+        options: @escaping (LanguagePickerSide) -> [LanguageChoice],
+        selected: @escaping (LanguagePickerSide) -> LanguageChoice,
+        onSelect: @escaping (LanguagePickerSide, LanguageChoice) -> Void
+    ) -> some View {
+        overlay {
+            LanguagePickerOverlayHost(
+                side: side,
+                title: title,
+                subtitle: subtitle,
+                options: options,
+                selected: selected,
+                onSelect: onSelect
+            )
+        }
+    }
+}
+
 struct LanguageDirectionBar: View {
     /// 当前源语言（说话语言）。
     let source: LanguageChoice
@@ -355,12 +428,12 @@ struct LanguageDirectionBar: View {
     let target: LanguageChoice
     /// 正在翻译（同传 / 浮窗进行中）时锁定方向，避免运行中切换导致引擎与设置不一致。
     let isLocked: Bool
+    /// 当前展开语言选择面板的一侧；由所在页面持有并在页面最上层挂载浮层。
+    @Binding var activePicker: LanguagePickerSide?
     let onSelectSource: (LanguageChoice) -> Void
     let onSelectTarget: (LanguageChoice) -> Void
     let onSwap: () -> Void
 
-    /// 当前展开语言选择弹层的一侧；nil 表示未展开。
-    @State private var activePicker: LanguagePickerSide?
     /// 两侧语言块统一高度，避免中英文行高不同导致左右一高一低。
     @ScaledMetric(relativeTo: .headline) private var chipHeight: CGFloat = 54
 
@@ -395,21 +468,6 @@ struct LanguageDirectionBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .cardSurface()
-        .sheet(item: $activePicker) { side in
-            LanguagePickerSheet(
-                title: side == .source ? "选择源语言" : "选择译文语言",
-                subtitle: side == .source ? "左侧为要识别的说话语言" : "右侧为翻译后播出的语言",
-                options: side == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases,
-                selected: side == .source ? source : target,
-                onSelect: { choice in
-                    if side == .source {
-                        onSelectSource(choice)
-                    } else {
-                        onSelectTarget(choice)
-                    }
-                }
-            )
-        }
     }
 
     private func chip(

@@ -31,21 +31,20 @@ struct ConversationView: View {
         .safeAreaInset(edge: .bottom) {
             controlBar
         }
-        .sheet(item: $languagePickerSide) { side in
-            LanguagePickerSheet(
-                title: side == .source ? "选择我的语言" : "选择对方语言",
-                subtitle: side == .source ? "我说话时使用、并翻译成对方语言" : "对方说话时使用、并翻译成我的语言",
-                options: LanguageChoice.conversationCases,
-                selected: side == .source ? conversation.myChoice : conversation.otherChoice,
-                onSelect: { choice in
-                    if side == .source {
-                        conversation.selectMyLanguage(choice)
-                    } else {
-                        conversation.selectOtherLanguage(choice)
-                    }
+        .languagePickerOverlay(
+            side: $languagePickerSide,
+            title: { $0 == .source ? "选择我的语言" : "选择对方语言" },
+            subtitle: { $0 == .source ? "我说话时使用、并翻译成对方语言" : "对方说话时使用、并翻译成我的语言" },
+            options: { _ in LanguageChoice.conversationCases },
+            selected: { $0 == .source ? conversation.myChoice : conversation.otherChoice },
+            onSelect: { side, choice in
+                if side == .source {
+                    conversation.selectMyLanguage(choice)
+                } else {
+                    conversation.selectOtherLanguage(choice)
                 }
-            )
-        }
+            }
+        )
     }
 
     // MARK: - 背景

@@ -49,21 +49,20 @@ struct ImmersiveView: View {
             headerProgress = 0
         }
         .sheet(isPresented: $showHelp) { helpSheet }
-        .sheet(item: $languagePickerSide) { side in
-            LanguagePickerSheet(
-                title: side == .source ? "选择源语言" : "选择译文语言",
-                subtitle: side == .source ? "左侧为要识别的说话语言" : "右侧为翻译后播出的语言",
-                options: side == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases,
-                selected: side == .source ? interpreter.sourceChoice : interpreter.targetChoice,
-                onSelect: { choice in
-                    if side == .source {
-                        interpreter.selectSourceLanguage(choice)
-                    } else {
-                        interpreter.selectTargetLanguage(choice)
-                    }
+        .languagePickerOverlay(
+            side: $languagePickerSide,
+            title: { $0 == .source ? "选择源语言" : "选择译文语言" },
+            subtitle: { $0 == .source ? "左侧为要识别的说话语言" : "右侧为翻译后播出的语言" },
+            options: { $0 == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases },
+            selected: { $0 == .source ? interpreter.sourceChoice : interpreter.targetChoice },
+            onSelect: { side, choice in
+                if side == .source {
+                    interpreter.selectSourceLanguage(choice)
+                } else {
+                    interpreter.selectTargetLanguage(choice)
                 }
-            )
-        }
+            }
+        )
         .sheet(isPresented: $showDiagnostics) {
             PipDiagnosticsSheet(
                 log: immersive.pip.diagnosticLog,
