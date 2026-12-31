@@ -113,12 +113,12 @@ final class LiveActivityController {
     // MARK: - 灵动岛声波（随播报声音电平）
 
     /// 更新声波柱高度（0~1 × 4）：只在同传、非暂停且有变化时刷新实时活动。
-    /// 播报中 SpeechPlayer 约每 0.35 秒回调一次；这里做变化阈值过滤与串行更新，避免刷新堆积。
+    /// 播报中 SpeechPlayer 约每 0.15 秒回调一次；这里做变化阈值过滤与串行更新，避免刷新堆积。
     func updateWaveLevels(_ levels: [Float]) {
         guard feature == .simultaneous, !isPaused, activity != nil else { return }
         guard levels.count == 4 else { return }
         let clamped = levels.map { min(1, max(0, $0)) }
-        let changed = zip(clamped, waveLevels).contains { abs($0 - $1) >= 0.025 }
+        let changed = zip(clamped, waveLevels).contains { abs($0 - $1) >= 0.02 }
         guard changed else { return }
         waveLevels = clamped
         scheduleWaveUpdate()

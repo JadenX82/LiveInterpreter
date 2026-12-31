@@ -365,17 +365,7 @@ final class NeuralVoiceEngine {
         let start = max(0, first - pad)
         let end = min(samples.count, last + 1 + pad)
         guard start > 0 || end < samples.count else { return samples }
-        var trimmed = Array(samples[start..<end])
-        // 块首尾做 4ms 淡入淡出，避免多块拼接处出现“咔”的突变。
-        let fade = min(trimmed.count / 4, max(1, sampleRate * 4 / 1000))
-        if fade > 1 {
-            for i in 0..<fade {
-                let gain = Float(i) / Float(fade)
-                trimmed[i] *= gain
-                trimmed[trimmed.count - 1 - i] *= gain
-            }
-        }
-        return trimmed
+        return Array(samples[start..<end])
     }
 
     // MARK: - WAV

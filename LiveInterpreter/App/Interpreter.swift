@@ -459,8 +459,10 @@ final class Interpreter: ObservableObject {
     /// 后续片段仍用标准范围，字幕长度与译文完整度保持不变。
     private static func partialLimits(for text: String, isFirstSegment: Bool) -> (min: Int, max: Int) {
         if isFirstSegment {
-            // 每句首段再压短：中文 4~10 字、英文 4~6 词，开口后更快切出首段进入翻译 / 合成。
-            return containsCJK(text) ? (min: 4, max: 10) : (min: 4, max: 6)
+            // 每句首段只压短到 4 个感知单位，但上限放宽（英 10 词 / 中 14 字）：
+            // 有标点时仍在标点后立刻切出首段；没有标点的常见短句（8~9 词）等 final 整句翻译，
+            // 避免按词数从句子中间硬切导致译文碎片化、念起来不自然。
+            return containsCJK(text) ? (min: 4, max: 14) : (min: 4, max: 10)
         }
         return containsCJK(text) ? (min: 10, max: 24) : (min: 6, max: 16)
     }
@@ -552,20 +554,98 @@ final class Interpreter: ObservableObject {
 
     /// final 到来时，把还没播过的剩余原文作为最后一段送翻译播报，并清空本句增量状态。
     private func flushPartialOnFinal(_ text: String, language: SourceLanguage) {
-        let committed = partialCommittedSource
-        let remaining: String
-        if committed.isEmpty {
-            remaining = text
-        } else if text.hasPrefix(committed) {
-            remaining = String(text.dropFirst(committed.count))
-        } else {
-            // 识别修正了已播前缀：从公共前缀之后继续，避免重复播报已播内容。
-            let common = Self.commonPrefixCount(committed, text)
-            remaining = String(text.dropFirst(common))
-        }
+        let remaining = Self.remainingText(after: partialCommittedSource, in: text)
         partialLastVolatile = ""
         partialCommittedSource = ""
         enqueuePartialSpeech(remaining, language: language)
+    }
+
+    /// final 文本中「尚未播报」的部分。
+    /// 识别在 final 阶段常会修正 volatile 里的拼写 / 大小写 / 数字写法（如 volatile 的 "2." 变成
+    /// final 的 "2.0"、"developvelopment" 修正为 "development"），此时 final 不再以已播前缀开头，
+    /// 若简单按公共前缀裁剪就会把已播内容重新翻译播报（听感上就是同一句重复播报）。
+    /// 这里改为按规范化 token（小写英文 / 数字串按词、汉字逐字）对齐：
+    /// 找已播内容尾部在 final 中最长的连续匹配，从匹配结束处继续；匹配不够长时再退回公共前缀。
+    private static func remainingText(after committed: String, in final: String) -> String {
+        guard !committed.isEmpty else { return final }
+        if final.hasPrefix(committed) { return String(final.dropFirst(committed.count)) }
+        if final.lowercased().hasPrefix(committed.lowercased()) {
+            return String(final.dropFirst(committed.count))
+        }
+
+        let committedTokens = alignmentTokens(committed).map(\.value)
+        let finalTokens = alignmentTokens(final)
+        let limit = min(committedTokens.count, finalTokens.count)
+        var bestEnd: String.Index?
+        var bestLength = 0
+        if limit > 0 {
+            for k in stride(from: limit, through: 1, by: -1) {
+                let suffix = committedTokens[(committedTokens.count - k)...]
+                // 同一长度下取 final 里最靠后的匹配，避免句中重复出现的同词被误判为已播结尾。
+                for start in stride(from: finalTokens.count - k, through: 0, by: -1) {
+                    var matched = true
+                    for offset in 0..<k
+                    where finalTokens[start + offset].value != suffix[suffix.startIndex + offset] {
+                        matched = false
+                        break
+                    }
+                    if matched {
+                        bestEnd = finalTokens[start + k - 1].end
+                        bestLength = k
+                        break
+                    }
+                }
+                if bestEnd != nil { break }
+            }
+        }
+        let threshold = max(2, committedTokens.count / 3)
+        if let bestEnd, bestLength >= threshold {
+            return String(final[bestEnd...])
+        }
+        let common = commonPrefixCount(committed, final)
+        return String(final.dropFirst(common))
+    }
+
+    private struct AlignmentToken {
+        let value: String
+        let end: String.Index
+    }
+
+    /// 对齐用 token：字母 / 数字连续串按词（小写），汉字 / 假名 / 谚文逐字，标点与空白丢弃。
+    private static func alignmentTokens(_ text: String) -> [AlignmentToken] {
+        var tokens: [AlignmentToken] = []
+        var buffer = ""
+        func flush(end: String.Index) {
+            guard !buffer.isEmpty else { return }
+            tokens.append(AlignmentToken(value: buffer.lowercased(), end: end))
+            buffer = ""
+        }
+        var index = text.startIndex
+        while index < text.endIndex {
+            let ch = text[index]
+            let next = text.index(after: index)
+            if isCJKCharacter(ch) {
+                flush(end: index)
+                tokens.append(AlignmentToken(value: String(ch).lowercased(), end: next))
+            } else if ch.isLetter || ch.isNumber {
+                buffer.append(ch)
+            } else {
+                flush(end: index)
+            }
+            index = next
+        }
+        if !buffer.isEmpty {
+            tokens.append(AlignmentToken(value: buffer.lowercased(), end: text.endIndex))
+        }
+        return tokens
+    }
+
+    private static func isCJKCharacter(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first else { return false }
+        let value = scalar.value
+        return (0x4E00...0x9FFF).contains(value)
+            || (0x3040...0x30FF).contains(value)
+            || (0xAC00...0xD7AF).contains(value)
     }
 
     /// 片段串行翻译 → 生成字幕行并入播报队列（顺序由链式任务保证）。

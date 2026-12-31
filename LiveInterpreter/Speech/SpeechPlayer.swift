@@ -324,12 +324,12 @@ final class SpeechPlayer: NSObject {
 
     // MARK: - 播报声音电平（驱动灵动岛声波）
 
-    /// 起播后每 0.3 秒读取一次当前实际输出电平并回调，让灵动岛声波随真实声音起伏。
+    /// 起播后每 0.15 秒读取一次当前实际输出电平并回调，让灵动岛声波随真实声音快速起伏。
     private func startLevelLoop() {
         levelTask?.cancel()
         levelTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 300_000_000)
+                try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled, let self else { break }
                 self.emitVoiceLevels()
             }
@@ -359,8 +359,8 @@ final class SpeechPlayer: NSObject {
         for index in 0..<4 {
             let old = smoothedLevels[index]
             let new = index < target.count ? target[index] : 0
-            // 起音稍快、回落稍慢，单次变化不超过电平差的一半左右，柱高过渡更平顺。
-            let factor: Float = new > old ? 0.55 : 0.40
+            // 更新间隔缩短到 0.15 秒后，平滑系数同步加大：既保留一点缓冲不打颤，又能跟上声音起伏、柱高变化更快。
+            let factor: Float = new > old ? 0.78 : 0.62
             next[index] = old + (new - old) * factor
         }
         smoothedLevels = next
