@@ -3,12 +3,14 @@ import Translation
 
 /// 「语言包」页（设置 → 语言包）：各语言包状态、下载与删除。
 /// 列表由 `SourceLanguage.allCases` 驱动，后续新增语言只需在枚举里加 case。
+/// 用 ScrollView + 分组卡片（GroupedSection / GroupedRow）代替 List：
+/// 自建推入转场里 List 首次布局会抽帧、内容闪一下才出现。
 struct LanguageView: View {
     @ObservedObject var interpreter: Interpreter
     let onBack: () -> Void
 
     @State private var headerProgress: CGFloat = 0
-    @State private var packStates: [SourceLanguage: PackState] = [:]
+    @State private var packStates: [SourceLanguage: PackState] = LanguageView.cachedStates
     @State private var preparingLanguage: SourceLanguage?
     @State private var prepareConfiguration: TranslationSession.Configuration?
     @State private var message: String?
@@ -24,16 +26,65 @@ struct LanguageView: View {
         case unsupported
     }
 
+    /// 上次查询到的语言包状态：再次进入页面时先用缓存渲染，
+    /// 避免每一行都从「正在检查…」转圈闪成按钮，同时再做一次后台刷新。
+    private static var cachedStates: [SourceLanguage: PackState] = [:]
+
     var body: some View {
-        List {
-            packSection
-            if let message {
-                messageSection(message)
+        ScrollView {
+            VStack(spacing: 22) {
+                GroupedSection(
+                    header: "语言包",
+                    footer: interpreter.isBusy
+                        ? "同传进行中，暂停或结束后才能管理语言包。"
+                        : "语言包为系统本机翻译模型，下载后可离线使用；已下载的可随时删除。源语言选「自动识别」时需同时安装英语、日语、韩语三个语言包。"
+                ) {
+                    let all = SourceLanguage.allCases
+                    ForEach(all) { language in
+                        GroupedRow(showsDivider: language != all.last) {
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(language.pairTitle(direction: interpreter.direction))
+                                        .font(.body.weight(.medium))
+                                    Text(packDescription(for: language))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                packAccessory(for: language)
+                            }
+                        }
+                    }
+                }
+
+                if let message {
+                    GroupedSection {
+                        GroupedRow(showsDivider: false) {
+                            Text(message)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                GroupedSection(footer: "后续版本会支持更多语言。") {
+                    GroupedRow(showsDivider: false) {
+                        HStack(spacing: 12) {
+                            Label("更多语言包", systemImage: "plus.circle")
+                            Spacer()
+                            Text("后续版本")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
-            moreSection
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
         }
-        .listStyle(.insetGrouped)
+        .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, progress in
@@ -77,30 +128,6 @@ struct LanguageView: View {
     }
 
     // MARK: - 语言包
-
-    private var packSection: some View {
-        Section {
-            ForEach(SourceLanguage.allCases) { language in
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(language.pairTitle(direction: interpreter.direction))
-                            .font(.body.weight(.medium))
-                        Text(packDescription(for: language))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    packAccessory(for: language)
-                }
-            }
-        } header: {
-            Text("语言包")
-        } footer: {
-            Text(interpreter.isBusy
-                 ? "同传进行中，暂停或结束后才能管理语言包。"
-                 : "语言包为系统本机翻译模型，下载后可离线使用；已下载的可随时删除。源语言选「自动识别」时需同时安装英语、日语、韩语三个语言包。")
-        }
-    }
 
     private func packDescription(for language: SourceLanguage) -> String {
         switch packStates[language] ?? .checking {
@@ -154,27 +181,6 @@ struct LanguageView: View {
         }
     }
 
-    private func messageSection(_ text: String) -> some View {
-        Section {
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var moreSection: some View {
-        Section {
-            HStack(spacing: 12) {
-                Label("更多语言包", systemImage: "plus.circle")
-                Spacer()
-                Text("后续版本")
-                    .foregroundStyle(.secondary)
-            }
-        } footer: {
-            Text("后续版本会支持更多语言。")
-        }
-    }
-
     // MARK: - 操作
 
     @MainActor
@@ -225,6 +231,7 @@ struct LanguageView: View {
                 result[language] = .unsupported
             }
         }
+        Self.cachedStates = result
         packStates = result
     }
 }

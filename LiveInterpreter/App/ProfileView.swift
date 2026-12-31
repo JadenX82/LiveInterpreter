@@ -1,6 +1,8 @@
 import SwiftUI
 
 /// 「设置」页：外观、语言包入口、检测更新、关于入口。
+/// 用 ScrollView + 分组卡片（GroupedSection / GroupedRow）代替 List：
+/// 自建推入转场里 List 首次布局会抽帧、内容闪一下才出现。
 struct ProfileView: View {
     @ObservedObject var interpreter: Interpreter
     @Environment(\.dismiss) private var dismiss
@@ -32,15 +34,77 @@ struct ProfileView: View {
     }
 
     private var listContent: some View {
-        List {
-            brandSection
-            appearanceSection
-            languageSection
-            updateSection
-            aboutSection
+        ScrollView {
+            VStack(spacing: 22) {
+                brandSection
+
+                GroupedSection(
+                    header: "外观",
+                    footer: "浅色 / 深色可随时切换，跟随系统则与系统外观保持一致。"
+                ) {
+                    GroupedRow(showsDivider: false) {
+                        Picker("外观模式", selection: $appearanceRaw) {
+                            ForEach(AppTheme.allCases) { theme in
+                                Text(theme.title).tag(theme.rawValue)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+
+                GroupedSection(
+                    header: "语言",
+                    footer: "管理离线翻译语言包的下载与删除。"
+                ) {
+                    GroupedRow(showsDivider: false) {
+                        Button {
+                            route = .language
+                        } label: {
+                            chevronRow("语言包", systemImage: "globe")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                GroupedSection(footer: "新版本发布在 GitHub Releases；检测到更新后可前往发布页查看说明并下载。") {
+                    GroupedRow(showsDivider: false) {
+                        Button {
+                            Task { await checkForUpdates() }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Label("检测更新", systemImage: "arrow.triangle.2.circlepath")
+                                Spacer()
+                                if isChecking {
+                                    ProgressView()
+                                } else {
+                                    chevron
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isChecking)
+                    }
+                }
+
+                GroupedSection(header: "关于与帮助") {
+                    GroupedRow(showsDivider: false) {
+                        Button {
+                            route = .about
+                        } label: {
+                            chevronRow("关于即听同传", systemImage: "info.circle")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
         }
-        .listStyle(.insetGrouped)
+        .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, progress in
@@ -65,96 +129,43 @@ struct ProfileView: View {
     // MARK: - 顶部品牌
 
     private var brandSection: some View {
-        Section {
-            VStack(spacing: 10) {
-                Image("BrandIcon")
-                    .resizable()
-                    .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-                    .shadow(color: Palette.indigo.opacity(0.22), radius: 10, x: 0, y: 5)
+        VStack(spacing: 10) {
+            Image("BrandIcon")
+                .resizable()
+                .frame(width: 72, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .shadow(color: Palette.indigo.opacity(0.22), radius: 10, x: 0, y: 5)
 
-                Text("即听同传")
-                    .font(.title2.weight(.bold))
-                Text(AppInfo.tagline)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Text(AppInfo.versionDisplay)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .listRowBackground(Color.clear)
+            Text("即听同传")
+                .font(.title2.weight(.bold))
+            Text(AppInfo.tagline)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Text(AppInfo.versionDisplay)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
-    // MARK: - 外观
+    // MARK: - 行样式
 
-    private var appearanceSection: some View {
-        Section {
-            Picker("外观模式", selection: $appearanceRaw) {
-                ForEach(AppTheme.allCases) { theme in
-                    Text(theme.title).tag(theme.rawValue)
-                }
-            }
-            .pickerStyle(.segmented)
-        } header: {
-            Text("外观")
-        } footer: {
-            Text("浅色 / 深色可随时切换，跟随系统则与系统外观保持一致。")
+    private func chevronRow(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: systemImage)
+            Spacer()
+            chevron
         }
+        .contentShape(Rectangle())
     }
 
-    // MARK: - 语言包
-
-    private var languageSection: some View {
-        Section {
-            Button {
-                route = .language
-            } label: {
-                HStack {
-                    Label("语言包", systemImage: "globe")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        } header: {
-            Text("语言")
-        } footer: {
-            Text("管理离线翻译语言包的下载与删除。")
-        }
-    }
-
-    // MARK: - 检测更新
-
-    private var updateSection: some View {
-        Section {
-            Button {
-                Task { await checkForUpdates() }
-            } label: {
-                HStack(spacing: 12) {
-                    Label("检测更新", systemImage: "arrow.triangle.2.circlepath")
-                    Spacer()
-                    if isChecking {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(isChecking)
-        } footer: {
-            Text("新版本发布在 GitHub Releases；检测到更新后可前往发布页查看说明并下载。")
-        }
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.tertiary)
     }
 
     @MainActor
@@ -184,26 +195,6 @@ struct ProfileView: View {
         alertTitle = title
         alertMessage = message
         isAlertPresented = true
-    }
-
-    // MARK: - 关于与帮助
-
-    private var aboutSection: some View {
-        Section("关于与帮助") {
-            Button {
-                route = .about
-            } label: {
-                HStack {
-                    Label("关于即听同传", systemImage: "info.circle")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
     }
 }
 

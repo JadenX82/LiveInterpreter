@@ -597,6 +597,86 @@ private struct PageHeaderBackdropView: View {
     }
 }
 
+// MARK: - 分组卡片（设置 / 语言包 / 关于等自建滚动页）
+
+/// 分组区块：可选标题 + 圆角卡片 + 可选尾部说明，外观对齐系统 insetGrouped。
+/// 设置、语言包、关于三页用 ScrollView + 这几个组件代替 List：
+/// List 在自建推入转场里首次出现要临时创建大量 cell，容易抽帧、内容闪一下才出现。
+struct GroupedSection<Content: View>: View {
+    private let header: String?
+    private let footer: String?
+    private let content: Content
+
+    init(header: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+        self.header = header
+        self.footer = footer
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let header {
+                GroupedSectionText(header)
+                    .padding(.bottom, 6)
+            }
+            VStack(spacing: 0) {
+                content
+            }
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            if let footer {
+                GroupedSectionText(footer)
+                    .padding(.top, 6)
+            }
+        }
+    }
+}
+
+/// 分组标题 / 尾部说明文字。
+private struct GroupedSectionText: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 卡片内一行：统一左右 16pt 内边距、最小 44pt 行高，底部可选分隔线。
+struct GroupedRow<Content: View>: View {
+    private let showsDivider: Bool
+    private let content: Content
+
+    init(showsDivider: Bool = true, @ViewBuilder content: () -> Content) {
+        self.showsDivider = showsDivider
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            if showsDivider {
+                Rectangle()
+                    .fill(Color(uiColor: .separator))
+                    .frame(height: 0.5)
+                    .padding(.leading, 16)
+            }
+        }
+    }
+}
+
 // MARK: - 页面顶部栏（自建转场用）
 
 /// 自建页面顶部栏：居中的标题 + 左侧圆形返回按钮。
