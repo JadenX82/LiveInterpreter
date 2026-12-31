@@ -162,7 +162,7 @@ struct TypewriterText: View {
     }
 }
 
-// MARK: - 圆形玻璃按钮（右上角语言 / 我的）
+// MARK: - 圆形玻璃按钮（右上角设置 / 返回）
 
 struct GlassCircleButton: View {
     let systemImage: String
@@ -361,6 +361,8 @@ struct LanguageDirectionBar: View {
 
     /// 当前展开语言选择弹层的一侧；nil 表示未展开。
     @State private var activePicker: LanguagePickerSide?
+    /// 两侧语言块统一高度，避免中英文行高不同导致左右一高一低。
+    @ScaledMetric(relativeTo: .headline) private var chipHeight: CGFloat = 54
 
     var body: some View {
         HStack(spacing: 12) {
@@ -433,7 +435,7 @@ struct LanguageDirectionBar: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .frame(height: chipHeight)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color(uiColor: .secondarySystemBackground).opacity(emphasized ? 0.9 : 0.6))
@@ -449,6 +451,76 @@ struct LanguageDirectionBar: View {
     }
 }
 
+// MARK: - 顶部栏滚动渐显背景
+
+/// 固定顶部栏在向上滚动时渐显的底色：与所在页面的背景保持一致。
+enum PageHeaderBackdrop {
+    /// 分组背景（设置、沉浸式翻译、语言包、关于）。
+    case grouped
+    /// 纯色背景（对话翻译）。
+    case plain
+    /// 首页：分组背景 + 蓝紫斜向渐变。
+    case home
+    /// 同声传译页：分组背景 + 青靛斜向渐变。
+    case interpreter
+}
+
+/// 顶部栏渐显进度：停在顶部（offset ≤ 0）为 0，向上滚动达到 threshold 后为 1。
+func headerScrollProgress(for offset: CGFloat, threshold: CGFloat = 28) -> CGFloat {
+    min(max(offset / threshold, 0), 1)
+}
+
+extension View {
+    /// 固定顶部栏背景：停在顶部时透明，向上滚动时按进度逐渐显出与当前页面一致的底色。
+    func scrollFadeHeaderBackground(_ backdrop: PageHeaderBackdrop, progress: CGFloat) -> some View {
+        background {
+            PageHeaderBackdropView(backdrop: backdrop)
+                .ignoresSafeArea(edges: .top)
+                .opacity(min(max(progress, 0), 1))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// 顶部栏渐显底色的绘制：渐变页面取与页面背景同方向、同比例的顶部色带，
+/// 使顶栏显色后与下方页面背景无缝衔接。
+private struct PageHeaderBackdropView: View {
+    let backdrop: PageHeaderBackdrop
+
+    var body: some View {
+        ZStack {
+            baseColor
+            switch backdrop {
+            case .grouped, .plain:
+                EmptyView()
+            case .home:
+                gradient(colors: [Palette.blue.opacity(0.14), Palette.purple.opacity(0.10), Color.clear])
+            case .interpreter:
+                gradient(colors: [Palette.teal.opacity(0.20), Palette.indigo.opacity(0.14), Color.clear])
+            }
+        }
+    }
+
+    private var baseColor: Color {
+        switch backdrop {
+        case .grouped, .home, .interpreter:
+            return Color(uiColor: .systemGroupedBackground)
+        case .plain:
+            return Color(uiColor: .systemBackground)
+        }
+    }
+
+    /// 页面背景是铺满整屏的 topLeading → bottomTrailing 渐变；顶栏只覆盖屏幕顶部一小段，
+    /// 因此把终点按屏高比例拉到顶栏之外，让顶栏内的渐变位置与页面背景一致。
+    private func gradient(colors: [Color]) -> some View {
+        LinearGradient(
+            colors: colors,
+            startPoint: .topLeading,
+            endPoint: UnitPoint(x: 1, y: 6.7)
+        )
+    }
+}
+
 // MARK: - 页面顶部栏（自建转场用）
 
 /// 自建页面顶部栏：居中的标题 + 左侧圆形返回按钮。
@@ -456,10 +528,13 @@ struct LanguageDirectionBar: View {
 struct PageHeader: View {
     let title: String
     let onBack: () -> Void
+    /// 与所在页面一致的顶部底色。
+    var backdrop: PageHeaderBackdrop = .grouped
+    /// 顶部栏背景渐显进度：0 透明，1 完全显示底色。
+    var scrollProgress: CGFloat = 0
 
     var body: some View {
-        // 固定顶部栏始终带磨砂背景：内容向上滑动时从栏下穿过，不会与标题、按钮文字重叠。
-        content.background(.bar)
+        content.scrollFadeHeaderBackground(backdrop, progress: scrollProgress)
     }
 
     private var content: some View {

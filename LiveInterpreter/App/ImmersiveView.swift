@@ -22,6 +22,8 @@ struct ImmersiveView: View {
     @State private var showDiagnostics = false
     /// 设置页语言方向：当前展开底部选择弹层的一侧。
     @State private var languagePickerSide: LanguagePickerSide?
+    /// 顶部栏背景渐显进度：0 透明，1 已显示与页面一致的底色。
+    @State private var headerProgress: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -43,6 +45,9 @@ struct ImmersiveView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
+        .onChange(of: page) { _, _ in
+            headerProgress = 0
+        }
         .sheet(isPresented: $showHelp) { helpSheet }
         .sheet(item: $languagePickerSide) { side in
             LanguagePickerSheet(
@@ -111,8 +116,8 @@ struct ImmersiveView: View {
         }
         .frame(height: 44)
         .padding(.horizontal, 8)
-        // 固定顶部栏加磨砂背景：页面内容上滑时从栏下穿过，不会与标题、按钮文字重叠。
-        .background(.bar)
+        // 固定顶部栏：停靠顶部时透明，向上滚动时渐显与页面一致的底色，避免内容与标题、按钮重叠。
+        .scrollFadeHeaderBackground(.grouped, progress: headerProgress)
     }
 
     // MARK: - 首页
@@ -132,6 +137,11 @@ struct ImmersiveView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, progress in
+            headerProgress = progress
+        }
     }
 
     // MARK: - 音视频翻译卡片
@@ -294,6 +304,11 @@ struct ImmersiveView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, progress in
+            headerProgress = progress
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { startBar }
     }
 

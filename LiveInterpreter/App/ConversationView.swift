@@ -9,6 +9,9 @@ struct ConversationView: View {
 
     /// 当前展开语言选择弹层的一侧；nil 表示未展开。
     @State private var languagePickerSide: LanguagePickerSide?
+    @State private var headerProgress: CGFloat = 0
+    /// 两侧语言块统一高度，避免中文与英文行高不同导致左右一高一低。
+    @ScaledMetric(relativeTo: .headline) private var languageChipHeight: CGFloat = 54
 
     var body: some View {
         ZStack {
@@ -23,7 +26,7 @@ struct ConversationView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "对话翻译", onBack: onBack)
+            PageHeader(title: "对话翻译", onBack: onBack, backdrop: .plain, scrollProgress: headerProgress)
         }
         .safeAreaInset(edge: .bottom) {
             controlBar
@@ -111,7 +114,7 @@ struct ConversationView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .frame(height: languageChipHeight)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color(uiColor: .secondarySystemBackground))
@@ -141,6 +144,11 @@ struct ConversationView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 16)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, progress in
+                headerProgress = progress
             }
             .onChange(of: conversation.turns.count) { _, _ in
                 scrollToBottom(proxy)

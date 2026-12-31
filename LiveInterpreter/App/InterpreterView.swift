@@ -11,6 +11,7 @@ struct InterpreterView: View {
     @State private var showDiagnostics = false
     @State private var failureMessage = ""
     @State private var showFailureAlert = false
+    @State private var headerProgress: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -31,9 +32,14 @@ struct InterpreterView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 28)
             }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, progress in
+                headerProgress = progress
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "同声传译", onBack: onBack)
+            PageHeader(title: "同声传译", onBack: onBack, backdrop: .interpreter, scrollProgress: headerProgress)
         }
         .sheet(isPresented: $showVoicePicker) {
             VoicePickerView(

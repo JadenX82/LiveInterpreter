@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 根视图（主屏）：无底部导航，顶部问候 + 右上角「语言 / 我的」+ 2×2 功能卡片（含「即将上线」占位卡，长按拖动可换位，不支持删除）。
+/// 根视图（主屏）：无底部导航，顶部问候 + 右上角「设置」+ 2×2 功能卡片（含「即将上线」占位卡，长按拖动可换位，不支持删除）。
 /// 同传（Interpreter）、对话（ConversationController）、沉浸式音视频翻译（ImmersiveInterpreter）
 /// 三个实例都提升到这里，保证切页时各自状态不中断。
 /// 子页面用自定义 route + PushNavigation 实现横向推入转场与左边缘右滑返回。
@@ -11,10 +11,11 @@ struct RootView: View {
 
     @AppStorage(AppearanceKey.storageKey) private var appearanceRaw = AppTheme.light.rawValue
 
-    @State private var showLanguage = false
     @State private var showProfile = false
     @State private var showInteractionLog = false
     @State private var route: AppRoute?
+    /// 顶部栏背景渐显进度：0 透明，1 已显示与页面一致的底色。
+    @State private var headerProgress: CGFloat = 0
 
     /// 功能卡片顺序（持久化，逗号分隔的 FeatureKind rawValue）。
     @AppStorage(FeatureOrderKey.storageKey) private var featureOrderRaw = FeatureKind.allCases.map(\.rawValue).joined(separator: ",")
@@ -56,9 +57,6 @@ struct RootView: View {
                 page(for: item)
             }
             .preferredColorScheme(currentTheme.colorScheme)
-            .sheet(isPresented: $showLanguage) {
-                LanguageView(interpreter: interpreter)
-            }
             .sheet(isPresented: $showProfile) {
                 ProfileView(interpreter: interpreter)
             }
@@ -86,14 +84,19 @@ struct RootView: View {
                 .padding(.bottom, 32)
             }
             .scrollDisabled(dragKind != nil)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, progress in
+                headerProgress = progress
+            }
         }
-        // 顶部信息栏固定在滚动区域之外，带磨砂背景：内容上滑时从栏下穿过，不会与标题、按钮重叠。
+        // 顶部信息栏固定在滚动区域之外：停靠顶部时透明，向上滚动时随偏移逐渐显出与页面一致的底色，避免内容与标题重叠。
         .safeAreaInset(edge: .top, spacing: 0) {
             header
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 10)
-                .background(.bar)
+                .scrollFadeHeaderBackground(.home, progress: headerProgress)
         }
     }
 
@@ -152,10 +155,7 @@ struct RootView: View {
 
             Spacer(minLength: 8)
 
-            GlassCircleButton(systemImage: "globe", accessibilityLabel: "语言") {
-                showLanguage = true
-            }
-            GlassCircleButton(systemImage: "person.fill", accessibilityLabel: "我的") {
+            GlassCircleButton(systemImage: "gearshape.fill", accessibilityLabel: "设置") {
                 showProfile = true
             }
         }

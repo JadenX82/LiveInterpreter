@@ -4,6 +4,8 @@ import SwiftUI
 struct AboutView: View {
     let onBack: () -> Void
 
+    @State private var headerProgress: CGFloat = 0
+
     var body: some View {
         List {
             Section {
@@ -82,8 +84,13 @@ struct AboutView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, progress in
+            headerProgress = progress
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "关于", onBack: onBack)
+            PageHeader(title: "关于", onBack: onBack, backdrop: .grouped, scrollProgress: headerProgress)
         }
     }
 

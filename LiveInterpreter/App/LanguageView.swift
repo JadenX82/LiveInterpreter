@@ -1,12 +1,13 @@
 import SwiftUI
 import Translation
 
-/// 「语言」Tab：各语言包状态、下载与删除。
+/// 「语言包」页（设置 → 语言包）：各语言包状态、下载与删除。
 /// 列表由 `SourceLanguage.allCases` 驱动，后续新增语言只需在枚举里加 case。
 struct LanguageView: View {
     @ObservedObject var interpreter: Interpreter
-    @Environment(\.dismiss) private var dismiss
+    let onBack: () -> Void
 
+    @State private var headerProgress: CGFloat = 0
     @State private var packStates: [SourceLanguage: PackState] = [:]
     @State private var preparingLanguage: SourceLanguage?
     @State private var prepareConfiguration: TranslationSession.Configuration?
@@ -24,54 +25,53 @@ struct LanguageView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                packSection
-                if let message {
-                    messageSection(message)
-                }
-                moreSection
+        List {
+            packSection
+            if let message {
+                messageSection(message)
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("语言")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
+            moreSection
+        }
+        .listStyle(.insetGrouped)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, progress in
+            headerProgress = progress
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            PageHeader(title: "语言包", onBack: onBack, backdrop: .grouped, scrollProgress: headerProgress)
+        }
+        .translationTask(prepareConfiguration) { session in
+            guard let language = preparingLanguage else { return }
+            let pair = language.pairTitle(direction: interpreter.direction)
+            do {
+                // 首次会弹出系统下载授权；已安装时立即返回。
+                try await session.prepareTranslation()
+                // 下载成功：清除「已删除」标记，恢复为已安装。
+                LanguagePackStore.markInstalled(language)
+                message = "\(pair) 语言包已就绪，可以开始同传。"
+            } catch {
+                message = "\(pair) 语言包准备失败：\(error.localizedDescription)"
             }
-            .translationTask(prepareConfiguration) { session in
-                guard let language = preparingLanguage else { return }
-                let pair = language.pairTitle(direction: interpreter.direction)
-                do {
-                    // 首次会弹出系统下载授权；已安装时立即返回。
-                    try await session.prepareTranslation()
-                    // 下载成功：清除「已删除」标记，恢复为已安装。
-                    LanguagePackStore.markInstalled(language)
-                    message = "\(pair) 语言包已就绪，可以开始同传。"
-                } catch {
-                    message = "\(pair) 语言包准备失败：\(error.localizedDescription)"
-                }
-                preparingLanguage = nil
-                prepareConfiguration = nil
-                await refreshPackStates()
+            preparingLanguage = nil
+            prepareConfiguration = nil
+            await refreshPackStates()
+        }
+        .confirmationDialog(
+            "删除语言包",
+            isPresented: $showDeleteDialog,
+            titleVisibility: .visible,
+            presenting: pendingDeletion
+        ) { language in
+            Button("删除", role: .destructive) {
+                delete(language)
             }
-            .confirmationDialog(
-                "删除语言包",
-                isPresented: $showDeleteDialog,
-                titleVisibility: .visible,
-                presenting: pendingDeletion
-            ) { language in
-                Button("删除", role: .destructive) {
-                    delete(language)
-                }
-                Button("取消", role: .cancel) {}
-            } message: { language in
-                Text("将删除「\(language.pairTitle(direction: interpreter.direction))」语言包，需要时可重新下载。")
-            }
-            .task {
-                await refreshPackStates()
-            }
+            Button("取消", role: .cancel) {}
+        } message: { language in
+            Text("将删除「\(language.pairTitle(direction: interpreter.direction))」语言包，需要时可重新下载。")
+        }
+        .task {
+            await refreshPackStates()
         }
     }
 

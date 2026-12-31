@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// 「我的」Tab：设备与版本信息、检测更新、关于入口。
+/// 「设置」页：语言包入口、设备与版本信息、检测更新、关于入口。
 struct ProfileView: View {
     @ObservedObject var interpreter: Interpreter
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppearanceKey.storageKey) private var appearanceRaw = AppTheme.light.rawValue
 
+    @State private var headerProgress: CGFloat = 0
     @State private var isChecking = false
     @State private var availableUpdate: ReleaseInfo?
     @State private var alertTitle = ""
@@ -16,9 +17,16 @@ struct ProfileView: View {
     var body: some View {
         PushNavigation(route: $route) {
             listContent
-        } detail: { _ in
-            AboutView {
-                route = nil
+        } detail: { item in
+            switch item {
+            case .about:
+                AboutView {
+                    route = nil
+                }
+            case .language:
+                LanguageView(interpreter: interpreter) {
+                    route = nil
+                }
             }
         }
     }
@@ -27,16 +35,22 @@ struct ProfileView: View {
         List {
             brandSection
             appearanceSection
+            languageSection
             deviceSection
             updateSection
             aboutSection
         }
         .listStyle(.insetGrouped)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            headerScrollProgress(for: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, progress in
+            headerProgress = progress
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
-            SheetHeader(title: "我的", trailingTitle: "完成") {
+            SheetHeader(title: "设置", trailingTitle: "完成") {
                 dismiss()
             }
-            .background(.bar)
+            .scrollFadeHeaderBackground(.grouped, progress: headerProgress)
         }
         .sheet(item: $availableUpdate) { release in
             UpdateSheet(release: release)
@@ -89,6 +103,30 @@ struct ProfileView: View {
             Text("外观")
         } footer: {
             Text("浅色 / 深色可随时切换，跟随系统则与系统外观保持一致。")
+        }
+    }
+
+    // MARK: - 语言包
+
+    private var languageSection: some View {
+        Section {
+            Button {
+                route = .language
+            } label: {
+                HStack {
+                    Label("语言包", systemImage: "globe")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("语言")
+        } footer: {
+            Text("管理离线翻译语言包的下载与删除。")
         }
     }
 
@@ -194,6 +232,7 @@ struct ProfileView: View {
 // MARK: - 新版本弹窗
 
 private enum ProfileRoute: Hashable {
+    case language
     case about
 }
 
