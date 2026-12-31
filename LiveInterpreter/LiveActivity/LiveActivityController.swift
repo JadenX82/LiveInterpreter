@@ -12,6 +12,10 @@ final class LiveActivityController {
     private var isPaused = false
     private var startedAt = Date()
     private var updatedAt = Date()
+    /// 灵动岛声波相位与驱动任务：同传聆听中每 0.8 秒递增一次相位并刷新实时活动，
+    /// 灵动岛里的声波柱随相位改变高度，形成起伏动画（实时活动不支持常驻循环动画，只能靠状态更新驱动）。
+    private var wavePhase = 0
+    private var waveTask: Task<Void, Never>?
 
     /// 当前是否有实时活动在显示（供控制指令判断是否属于自己）。
     var isActive: Bool { activity != nil }
@@ -51,7 +55,8 @@ final class LiveActivityController {
             isPaused: isPaused,
             languagePair: languagePair,
             startedAt: startedAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            wavePhase: wavePhase
         )
     }
 
@@ -64,6 +69,7 @@ final class LiveActivityController {
         self.feature = feature
         self.languagePair = languagePair
         isPaused = false
+        wavePhase = 0
         startedAt = Date()
         updatedAt = startedAt
 
@@ -75,6 +81,7 @@ final class LiveActivityController {
         let attributes = TranslationActivityAttributes(feature: feature)
         do {
             activity = try Activity.request(attributes: attributes, content: content(), pushType: nil)
+            startWaveLoop()
         } catch {
             // 实时活动失败不应该拖垮翻译主流程。
             print("[LiveActivity] request failed: \(error)")
@@ -86,14 +93,51 @@ final class LiveActivityController {
         guard isPaused != paused else { return }
         isPaused = paused
         updatedAt = Date()
+        if paused {
+            stopWaveLoop()
+        } else {
+            startWaveLoop()
+        }
         guard let activity else { return }
         await activity.update(content())
     }
 
     /// 结束后立即从灵动岛 / 锁屏移除。
     func end() async {
+        stopWaveLoop()
         guard let activity else { return }
         self.activity = nil
         await activity.end(nil, dismissalPolicy: .immediate)
+    }
+
+    // MARK: - 灵动岛声波动画
+
+    /// 仅同声传译（声波图形）在聆听中驱动波形；暂停 / 结束时停掉。
+    private func startWaveLoop() {
+        guard feature == .simultaneous, !isPaused, activity != nil, waveTask == nil else { return }
+        waveTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                guard !Task.isCancelled, let self else { break }
+                self.advanceWave()
+            }
+        }
+    }
+
+    private func stopWaveLoop() {
+        waveTask?.cancel()
+        waveTask = nil
+    }
+
+    private func advanceWave() {
+        guard feature == .simultaneous, !isPaused, let activity else {
+            stopWaveLoop()
+            return
+        }
+        wavePhase = (wavePhase + 1) % 8
+        let next = content()
+        Task {
+            await activity.update(next)
+        }
     }
 }

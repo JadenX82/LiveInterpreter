@@ -42,6 +42,12 @@ final class SpeechPlayer: NSObject {
     /// 神经网络音色当前的播放器与打断令牌：stop / 新句会让过期合成结果自动作废。
     private var neuralPlayer: AVAudioPlayer?
     private var neuralToken = 0
+    /// 分块流式播报：一句译文切成若干块，逐块合成、逐块播放（播当前块时后台合成下一块），
+    /// 首块合成完立即起播，不必等整段音频合成完。
+    private var neuralChunks: [String] = []
+    private var neuralChunkIndex = 0
+    /// 本句是否已经通知过 onStart（只在第一块起播时通知一次）。
+    private var neuralStarted = false
     private var isBusy = false
 
     /// 音频会话是否处于激活状态。画中画 / 后台场景下，视频 App 会抢占会话并触发系统中断，
@@ -181,6 +187,9 @@ final class SpeechPlayer: NSObject {
         currentID = nil
         currentUtterance = nil
         neuralToken &+= 1
+        neuralChunks = []
+        neuralChunkIndex = 0
+        neuralStarted = false
         neuralPlayer?.delegate = nil
         neuralPlayer?.stop()
         neuralPlayer = nil
@@ -215,12 +224,15 @@ final class SpeechPlayer: NSObject {
         prewarmQueuedNeuralIfNeeded()
     }
 
-    /// 队列里还有下一句待播时，后台提前合成其神经语音（命中 NeuralVoice 缓存），
+    /// 队列里还有下一句待播时，后台提前合成其神经语音第一块（命中 NeuralVoice 缓存），
     /// 当前句播完即可直接出声，去掉句间合成等待。
     private func prewarmQueuedNeuralIfNeeded() {
         guard isBusy, let next = pending.first, case .chinese = next.language else { return }
         guard !Self.isPredominantlyEnglish(next.text), NeuralVoiceEngine.hasModel(for: style) else { return }
-        NeuralVoiceEngine.shared.prewarm(text: next.text, style: style, speed: neuralSpeed)
+        let chunks = NeuralVoiceEngine.speechChunks(for: next.text)
+        if let first = chunks.first {
+            NeuralVoiceEngine.shared.prewarm(text: first, style: style, speed: neuralSpeed)
+        }
     }
 
     /// 当前音色与语速档位对应的神经语音合成倍率（与 speakWithNeural 保持一致）。
@@ -228,24 +240,33 @@ final class SpeechPlayer: NSObject {
         max(0.5, min(2.0, ratePreset.neuralSpeed * style.rate))
     }
 
-    /// 中文译文：后台离线合成 → AVAudioPlayer 播放；失败时自动回退系统语音。
+    /// 中文译文：按块流式合成播放（首块合成完即起播，后续块在播放当前块时后台合成）；失败时回退系统语音。
     private func speakWithNeural(_ text: String) {
         neuralToken &+= 1
-        let token = neuralToken
+        neuralChunks = NeuralVoiceEngine.speechChunks(for: text)
+        neuralChunkIndex = 0
+        neuralStarted = false
+        requestNeuralChunk(token: neuralToken)
+    }
+
+    /// 请求并播放当前块：缓存命中直接起播，否则后台合成完成后起播。
+    private func requestNeuralChunk(token: Int) {
+        guard token == neuralToken, isBusy, neuralChunkIndex < neuralChunks.count else { return }
+        let chunk = neuralChunks[neuralChunkIndex]
+        let fallback = neuralChunks[neuralChunkIndex...].joined()
         let style = self.style
         let speed = neuralSpeed
-        // 预合成已命中缓存：直接在当前主线程起播，省掉后台队列往返，句间衔接更紧凑。
-        if let cached = NeuralVoiceEngine.shared.cachedWAV(text: text, style: style, speed: speed) {
-            playNeural(cached, fallbackText: text)
+        if let cached = NeuralVoiceEngine.shared.cachedWAV(text: chunk, style: style, speed: speed) {
+            playNeural(cached, fallbackText: fallback)
             return
         }
-        NeuralVoiceEngine.shared.synthesize(text: text, style: style, speed: speed) { [weak self] result in
+        NeuralVoiceEngine.shared.synthesize(text: chunk, style: style, speed: speed) { [weak self] result in
             guard let self, self.neuralToken == token, self.isBusy else { return }
             switch result {
             case .success(let wav):
-                self.playNeural(wav, fallbackText: text)
+                self.playNeural(wav, fallbackText: fallback)
             case .failure:
-                self.speakWithSystem(text, language: .chinese)
+                self.speakWithSystem(fallback, language: .chinese)
             }
         }
     }
@@ -260,7 +281,11 @@ final class SpeechPlayer: NSObject {
         player.prepareToPlay()
         neuralPlayer = player
         if player.play() {
-            onStart?(currentID)
+            if !neuralStarted {
+                neuralStarted = true
+                onStart?(currentID)
+            }
+            prewarmNextNeuralChunk()
         } else {
             player.delegate = nil
             neuralPlayer = nil
@@ -268,7 +293,17 @@ final class SpeechPlayer: NSObject {
         }
     }
 
+    /// 当前块起播后，后台提前合成下一块，播完即可无缝接上。
+    private func prewarmNextNeuralChunk() {
+        let next = neuralChunkIndex + 1
+        guard next < neuralChunks.count else { return }
+        NeuralVoiceEngine.shared.prewarm(text: neuralChunks[next], style: style, speed: neuralSpeed)
+    }
+
     private func speakWithSystem(_ text: String, language: SpeechLanguage) {
+        neuralChunks = []
+        neuralChunkIndex = 0
+        neuralStarted = false
         let utterance = AVSpeechUtterance(string: text)
         switch language {
         case .chinese:
@@ -367,9 +402,27 @@ extension SpeechPlayer: AVAudioPlayerDelegate {
     @MainActor
     private func finishNeural(_ player: AVAudioPlayer, dropped: Bool) {
         guard neuralPlayer === player else { return }
-        let id = currentID
         neuralPlayer?.delegate = nil
         neuralPlayer = nil
+        guard !dropped else {
+            completeNeuralItem(dropped: true)
+            return
+        }
+        // 当前块播完：还有下一块就接着播（下一块多半已在播放期间合成好），整句播完才通知上层。
+        neuralChunkIndex += 1
+        if neuralChunkIndex < neuralChunks.count {
+            requestNeuralChunk(token: neuralToken)
+        } else {
+            completeNeuralItem(dropped: false)
+        }
+    }
+
+    @MainActor
+    private func completeNeuralItem(dropped: Bool) {
+        let id = currentID
+        neuralChunks = []
+        neuralChunkIndex = 0
+        neuralStarted = false
         currentUtterance = nil
         currentID = nil
         isBusy = false

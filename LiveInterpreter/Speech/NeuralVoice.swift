@@ -35,8 +35,88 @@ final class NeuralVoiceEngine {
     /// 正式播报时直接命中，省去整句合成等待；读写统一由 `cacheLock` 保护。
     private var wavCache: [String: Data] = [:]
     private var wavCacheOrder: [String] = []
-    private let wavCacheLimit = 4
+    /// 分块流式播报后每句会拆成 1~3 块入缓存，适当放大容量避免下一块的预合成被顶掉。
+    private let wavCacheLimit = 8
     private let cacheLock = NSLock()
+
+    /// 把一段待播报文本切成“边合成边播”的块：
+    /// - 每块尽量止于标点（语义完整、韵律自然）；首块更短（约 3~10 字），合成完立即起播；
+    ///   后续块约 6~18 字，在前一块播放期间后台合成。
+    /// - 缺标点的长句按长度硬切（尽量不切断英文单词 / 数字）。
+    /// - 短文本（≤ 12 字）整段一块，不做拆分。
+    static func speechChunks(for text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if trimmed.count <= 12 { return [trimmed] }
+
+        let boundary: Set<Character> = [
+            "，", "、", "。", "；", "：", "！", "？", "…", "—",
+            ",", ".", ";", ":", "!", "?", "\n"
+        ]
+        var atoms: [String] = []
+        var current = ""
+        for ch in trimmed {
+            current.append(ch)
+            if boundary.contains(ch) {
+                atoms.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { atoms.append(current) }
+
+        // 过长的无标点片段硬切，避免单块一次合成耗时太久。
+        let maxAtomLength = 12
+        var pieces: [String] = []
+        for atom in atoms {
+            var rest = atom
+            while rest.count > maxAtomLength {
+                let chars = Array(rest)
+                var cut = maxAtomLength
+                if let space = chars[0..<cut].lastIndex(where: { $0.isWhitespace }) {
+                    cut = space + 1
+                } else {
+                    // 避免切开连续英文 / 数字（中文汉字不属于这里的“单词字符”）。
+                    while cut > 1 && isWordCharacter(chars[cut - 1]) && isWordCharacter(chars[cut]) {
+                        cut -= 1
+                    }
+                }
+                pieces.append(String(chars[..<cut]))
+                rest = String(chars[cut...])
+            }
+            if !rest.isEmpty { pieces.append(rest) }
+        }
+
+        // 合并短语成播报块：首块到最小可播长度就收（尽快出声），后续块合并到约 18 字上限。
+        var chunks: [String] = []
+        var buffer = ""
+        for piece in pieces {
+            let limit = chunks.isEmpty ? 10 : 18
+            if !buffer.isEmpty && buffer.count + piece.count > limit {
+                chunks.append(buffer)
+                buffer = ""
+            }
+            buffer += piece
+            let minSize = chunks.isEmpty ? 3 : 6
+            if buffer.count >= minSize {
+                chunks.append(buffer)
+                buffer = ""
+            }
+        }
+        if !buffer.isEmpty {
+            if let last = chunks.popLast(), last.count + buffer.count <= 24 {
+                chunks.append(last + buffer)
+            } else {
+                chunks.append(buffer)
+            }
+        }
+        return chunks.isEmpty ? [trimmed] : chunks
+    }
+
+    private static func isWordCharacter(_ ch: Character) -> Bool {
+        guard ch.unicodeScalars.count == 1, let scalar = ch.unicodeScalars.first else { return false }
+        let value = scalar.value
+        return (0x30...0x39).contains(value) || (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value)
+    }
 
     /// 预合成待办队列（加锁读写）：最多保留最近 3 个请求。既避免连续 volatile 预翻译堆积合成任务，
     /// 也保证“队列里下一句”的预合成不会被随后一次新实时文本直接作废（否则下一句播报时又要重新合成）。
