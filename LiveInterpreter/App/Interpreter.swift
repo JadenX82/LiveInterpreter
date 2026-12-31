@@ -53,12 +53,6 @@ final class Interpreter: ObservableObject {
         }
     }
 
-    /// 已定稿、等待翻译的句子；记录定稿时刻，用于诊断端到端延迟。
-    private struct PendingSentence: Sendable {
-        let text: String
-        let finalizedAt: Date
-    }
-
     private static let sourceLanguageKey = "interpreter.sourceLanguage"
     private static let directionKey = "interpreter.direction"
     private static let voiceStyleKey = "interpreter.voiceStyle"
@@ -123,29 +117,19 @@ final class Interpreter: ObservableObject {
     let diagnostics = DiagnosticsStore()
 
     private var translator: TranslationEngine?
-    /// 预翻译用的第二个翻译会话：在实时原文（volatile）阶段提前翻译，定稿命中时直接复用，缩短播报延迟。
-    private var speculativeTranslator: TranslationEngine?
     private var engine: TranscriptionEngine?
     /// 本次同传的译文播报语言（开始时按方向固定，播报时透传给 SpeechPlayer）。
     private var targetSpeechLanguage: SpeechLanguage = .chinese
-    private var pipelineTask: Task<Void, Never>?
-    private var sentenceContinuation: AsyncStream<PendingSentence>.Continuation?
-    /// 累积尚未翻译的 final 片段，合并被断句切碎的短句，提升翻译准确率。
-    private var pendingFinalText = ""
-    private var flushTask: Task<Void, Never>?
-    /// volatile 预翻译状态：串行任务只翻译最新实时原文，缓存按归一化原文匹配。
-    private var speculativeTask: Task<Void, Never>?
-    private var speculativeSource = ""
-    private var speculativeTranslation: String?
-    private var speculativeTranslationKey = ""
 
     /// 同声增量播报：把 volatile 实时原文按“稳定前缀”切成片段，边识别边翻译边播报，不等整句 final。
-    /// 字幕仍按整句显示；`partialTranslator` 专用于片段翻译，串行任务保证片段顺序。
-    private var partialTranslator: TranslationEngine?
+    /// 字幕与语音共用同一片段：片段翻译完成后进入播报队列，并在真正起播时才上屏（见 pendingLines），
+    /// 因此字幕不会跑在语音前面；串行翻译任务保证片段顺序。
     private var partialTask: Task<Void, Never>?
     private var partialLastVolatile = ""
     private var partialCommittedSource = ""
     private var partialGeneration = 0
+    /// 已翻译、等待起播时上屏的字幕行（键 = 诊断 / 播报 id）。
+    private var pendingLines: [UUID: Line] = [:]
 
     var isBusy: Bool {
         switch status {
@@ -188,13 +172,22 @@ final class Interpreter: ObservableObject {
         NeuralVoiceEngine.shared.warmUp(style: savedVoice)
 
         player.onStart = { [weak self] id in
-            self?.diagnostics.markSpoken(id)
+            guard let self else { return }
+            self.diagnostics.markSpoken(id)
+            self.revealLineIfNeeded(id)
         }
         player.onFinish = { [weak self] id in
-            self?.diagnostics.markFinished(id)
+            guard let self else { return }
+            self.diagnostics.markFinished(id)
+            // 兜底：个别情况下未收到 onStart 就播完，字幕仍在待上屏队列里，此时补上屏，避免漏字幕。
+            self.revealLineIfNeeded(id)
         }
         player.onDrop = { [weak self] id in
-            self?.diagnostics.markDropped(id)
+            guard let self else { return }
+            if let id {
+                self.pendingLines.removeValue(forKey: id)
+            }
+            self.diagnostics.markDropped(id)
         }
 
         // 灵动岛 / 锁屏按钮（LiveActivityIntent）触发的控制指令。
@@ -217,7 +210,6 @@ final class Interpreter: ObservableObject {
         status = .preparing
         errorMessage = nil
         liveSource = ""
-        resetSpeculativeTranslation()
         resetPartialPlayback()
 
         let language = sourceLanguage
@@ -241,18 +233,7 @@ final class Interpreter: ObservableObject {
             try await transcription.prepare()
             engine = transcription
             translator = TranslationEngine(source: language, direction: currentDirection)
-            speculativeTranslator = TranslationEngine(source: language, direction: currentDirection)
-            partialTranslator = TranslationEngine(source: language, direction: currentDirection)
             targetSpeechLanguage = SpeechLanguage(direction: currentDirection, foreign: language)
-
-            // 已定稿的句子按顺序进入翻译队列（AsyncStream 保证 FIFO）。
-            let (stream, continuation) = AsyncStream.makeStream(of: PendingSentence.self)
-            sentenceContinuation = continuation
-            pipelineTask = Task { [weak self] in
-                for await sentence in stream {
-                    await self?.translateAndSpeak(sentence)
-                }
-            }
 
             // 播报译文时压低其他 App；仅在本 App 真正发声时生效。
             try player.activateSession()
@@ -305,8 +286,6 @@ final class Interpreter: ObservableObject {
         player.stop()
         status = .paused
         liveSource = ""
-        flushPendingFinal()
-        resetSpeculativeTranslation()
         resetPartialPlayback()
         await liveActivity.setPaused(true)
     }
@@ -373,102 +352,19 @@ final class Interpreter: ObservableObject {
         liveSource = subtitleSourceText(text)
         if isFinal {
             flushPartialOnFinal(text)
-            enqueueFinal(text)
         } else {
-            scheduleSpeculativeTranslation(for: text)
             advancePartialPlayback(for: text)
-        }
-    }
-
-    /// 合并窗口：等待相邻 final 片段合并的时长（毫秒）。
-    /// 系统端点检测有时把一句完整的话切成多个 final 片段，这个窗口让它们重新拼回完整句，
-    /// 减少“碎句”导致的翻译割裂；配合 volatile 预翻译把合并等待与翻译耗时重叠，窗口从 650ms 收紧到 200ms，
-    /// 再收紧到 100ms（句末标点 / 长句仍立即 flush，仅无标点的短碎句等这一小段），尽量缩短定稿到播报的等待。
-    private static let mergeWindowMilliseconds: UInt64 = 100
-
-    /// 触发立即 flush 的句长阈值（中英感知的“字 / 词”数），达到后即使没有句末标点也不再等，
-    /// 避免句子无限累积、播报越拖越晚。
-    private static let flushLengthThreshold = 16
-
-    /// 把 final 文本并入待翻译缓冲：句末标点或足够长的句子立即翻译，短碎句等一个合并窗口。
-    /// 合并后句子更完整、上下文更足，翻译准确率更高、播报更连贯。
-    private func enqueueFinal(_ text: String) {
-        let merged: String
-        if pendingFinalText.isEmpty {
-            merged = text
-        } else {
-            merged = Self.mergeText(pendingFinalText, text)
-        }
-        pendingFinalText = merged
-
-        flushTask?.cancel()
-        if Self.hasSentenceEnding(text) || Self.perceivedLength(merged) >= Self.flushLengthThreshold {
-            flushFinal()
-        } else {
-            flushTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(Self.mergeWindowMilliseconds))
-                guard !Task.isCancelled else { return }
-                self?.flushFinal()
-            }
-        }
-    }
-
-    private func flushFinal() {
-        flushTask?.cancel()
-        flushTask = nil
-        let text = pendingFinalText.trimmingCharacters(in: .whitespacesAndNewlines)
-        pendingFinalText = ""
-        guard !text.isEmpty else { return }
-        sentenceContinuation?.yield(
-            PendingSentence(text: text, finalizedAt: Date())
-        )
-    }
-
-    /// 丢弃尚未定稿翻译的 final 片段（暂停 / 结束时调用，避免旧句残留到下一次）。
-    private func flushPendingFinal() {
-        flushTask?.cancel()
-        flushTask = nil
-        pendingFinalText = ""
-    }
-
-    // MARK: - volatile 预翻译（压缩定稿后的等待）
-
-    /// 收到未定稿的实时原文后，在第二个翻译会话里提前翻译当前文本并缓存。
-    /// 翻译内容始终来自定稿原文：定稿文本与缓存一致（忽略大小写 / 末尾标点）时直接复用预翻译结果，
-    /// 未命中再走正式翻译，因此不改变发给翻译引擎的文本，也不影响准确率。
-    private func scheduleSpeculativeTranslation(for text: String) {
-        let key = Self.speculationKey(text)
-        guard Self.perceivedLength(key) >= 4, key != speculativeTranslationKey else { return }
-        speculativeSource = text
-        guard speculativeTask == nil else { return }
-
-        speculativeTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self, self.status == .listening, let translator = self.speculativeTranslator else { break }
-                let source = self.speculativeSource
-                let key = Self.speculationKey(source)
-                guard !key.isEmpty, key != self.speculativeTranslationKey else { break }
-                do {
-                    let translation = try await translator.translate(source)
-                    guard !translation.isEmpty else { break }
-                    self.speculativeTranslation = translation
-                    self.speculativeTranslationKey = key
-                } catch {
-                    break
-                }
-                // 翻译期间若又来了新的实时原文，继续追平；否则本轮结束。
-                if self.speculativeSource == source { break }
-            }
-            self?.speculativeTask = nil
         }
     }
 
     // MARK: - 同声增量播报（不等整句 final，边说边翻译边播）
 
-    /// 片段最小长度（感知字数：中文按字、英文按词）：攒够才切，避免过碎过频的合成/播报。
-    private static let partialMinLength = 8
-    /// 片段最大长度（感知字数）：没有标点时强制切分的上限，避免一大段迟迟不播。
-    private static let partialMaxLength = 22
+    /// 片段长度范围（感知单位：中文按字、英文按词），按正常语速约对应 2~6 秒语音：
+    /// 下限攒够才切，避免片段过碎、翻译与合成调用过密；上限是没遇到标点时的强制切点，
+    /// 避免一大段迟迟不播。字幕与语音共用同一片段，范围决定“一句字幕 = 一段语音”的长度。
+    private static func partialLimits(for text: String) -> (min: Int, max: Int) {
+        containsCJK(text) ? (min: 10, max: 24) : (min: 6, max: 16)
+    }
     /// 可安全切分的标点：在这些标点之后立刻成段，语义更完整。
     private static let partialPunctuation: Set<Character> = [
         "，", "。", "！", "？", "；", "：", "、", "…", ",", ".", "!", "?", ";", ":", "\n"
@@ -498,12 +394,14 @@ final class Interpreter: ObservableObject {
         guard stableCount > committedCount else { return }
 
         let pending = String(chars[committedCount..<stableCount])
-        guard Self.perceivedLength(pending) >= Self.partialMinLength else { return }
+        let limits = Self.partialLimits(for: pending)
+        guard Self.perceivedLength(pending) >= limits.min else { return }
 
         let cut = Self.partialCutIndex(
             in: chars,
             committedCount: committedCount,
-            stableCount: stableCount
+            stableCount: stableCount,
+            limits: limits
         )
         guard cut > committedCount else { return }
         let chunk = String(chars[committedCount..<cut])
@@ -515,7 +413,8 @@ final class Interpreter: ObservableObject {
     private static func partialCutIndex(
         in chars: [Character],
         committedCount: Int,
-        stableCount: Int
+        stableCount: Int,
+        limits: (min: Int, max: Int)
     ) -> Int {
         let text = String(chars[committedCount..<stableCount])
         var punctuationCut = 0
@@ -523,7 +422,7 @@ final class Interpreter: ObservableObject {
         while index < stableCount {
             if partialPunctuation.contains(chars[index]) {
                 let cut = index + 1
-                if perceivedLength(String(chars[committedCount..<cut])) >= partialMinLength {
+                if perceivedLength(String(chars[committedCount..<cut])) >= limits.min {
                     punctuationCut = cut
                 }
             }
@@ -531,9 +430,9 @@ final class Interpreter: ObservableObject {
         }
         if punctuationCut > committedCount { return punctuationCut }
 
-        guard perceivedLength(text) >= partialMaxLength else { return committedCount }
+        guard perceivedLength(text) >= limits.max else { return committedCount }
         if containsCJK(text) {
-            return min(stableCount, committedCount + partialMaxLength)
+            return min(stableCount, committedCount + limits.max)
         }
         if let space = chars[committedCount..<stableCount].lastIndex(of: " "), space > committedCount {
             return space
@@ -559,33 +458,81 @@ final class Interpreter: ObservableObject {
         enqueuePartialSpeech(remaining)
     }
 
-    /// 片段串行翻译并立即播报（走独立的 partialTranslator，顺序由链式任务保证）。
+    /// 片段串行翻译 → 生成字幕行并入播报队列（顺序由链式任务保证）。
+    /// 字幕行先挂在 `pendingLines`，等该片段真正起播（SpeechPlayer.onStart）时才上屏，
+    /// 保证字幕与语音一一对应、同步出现；片段在队列里被丢弃时其字幕也不会提前出现。
     private func enqueuePartialSpeech(_ text: String) {
         let chunk = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !chunk.isEmpty else { return }
         let generation = partialGeneration
+        let finalizedAt = Date()
         let previous = partialTask
         partialTask = Task { [weak self] in
             await previous?.value
             guard let self, self.partialGeneration == generation,
-                  self.status == .listening, let translator = self.partialTranslator
+                  self.status == .listening, let translator = self.translator
             else { return }
             guard let translation = try? await translator.translate(chunk),
                   !translation.isEmpty,
                   self.partialGeneration == generation,
                   self.status == .listening
-            else { return }
-            self.player.speak(translation, language: self.targetSpeechLanguage)
+            else {
+                self.diagnostics.noteDrop()
+                return
+            }
+            // 粤语播报（中文 → 粤语）：字幕显示简体原文，粤语译文只用于语音播报。
+            let subtitleTranslation: String
+            if self.targetSpeechLanguage == .foreign(.cantonese) {
+                subtitleTranslation = CantoneseFallbackTranslator.simplified(chunk)
+            } else {
+                subtitleTranslation = translation
+            }
+            let sourceSpeech: SpeechLanguage
+            switch self.targetSpeechLanguage {
+            case .chinese:
+                sourceSpeech = .foreign(self.sourceLanguage)
+            case .foreign:
+                sourceSpeech = .chinese
+            }
+            // 字幕逐字节奏只看播报语速档位，与之前整句字幕的估算口径一致。
+            let revealDuration = Self.revealDuration(
+                for: chunk,
+                language: sourceSpeech,
+                rate: self.speechRate.rate
+            )
+            let traceID = self.diagnostics.record(
+                source: chunk,
+                translation: translation,
+                finalizedAt: finalizedAt,
+                translatedAt: Date()
+            )
+            self.pendingLines[traceID] = Line(
+                source: self.subtitleSourceText(chunk),
+                translation: subtitleTranslation,
+                sourceDuration: revealDuration,
+                translationDuration: revealDuration
+            )
+            self.player.speak(translation, id: traceID, language: self.targetSpeechLanguage)
         }
     }
 
-    /// 丢弃在途的增量片段任务并清空本句增量状态（暂停、结束、重新开始时调用）。
+    /// 播报开始 / 播完时把对应字幕行上屏：字幕出现时机 = 语音出声时机（幂等，上屏后即从待办移除）。
+    private func revealLineIfNeeded(_ id: UUID?) {
+        guard let id, let line = pendingLines.removeValue(forKey: id) else { return }
+        lines.append(line)
+        if lines.count > 60 {
+            lines.removeFirst(lines.count - 60)
+        }
+    }
+
+    /// 丢弃在途的增量片段任务、待上屏字幕与当前句增量状态（暂停、结束、重新开始时调用）。
     private func resetPartialPlayback() {
         partialGeneration &+= 1
         partialTask?.cancel()
         partialTask = nil
         partialLastVolatile = ""
         partialCommittedSource = ""
+        pendingLines.removeAll()
     }
 
     private static func commonPrefixCount(_ lhs: String, _ rhs: String) -> Int {
@@ -597,65 +544,8 @@ final class Interpreter: ObservableObject {
         return count
     }
 
-    /// 优先复用 volatile 阶段的预翻译结果（含仍在进行的预翻译任务），未命中再走正式翻译。
-    private func translationFor(_ text: String, using translator: TranslationEngine) async throws -> String {
-        let key = Self.speculationKey(text)
-        if !key.isEmpty {
-            if speculativeTranslationKey == key, let cached = speculativeTranslation {
-                return cached
-            }
-            if speculativeTask != nil, Self.speculationKey(speculativeSource) == key {
-                await speculativeTask?.value
-                if speculativeTranslationKey == key, let cached = speculativeTranslation {
-                    return cached
-                }
-            }
-        }
-        return try await translator.translate(text)
-    }
-
-    /// 预翻译缓存匹配键：去掉首尾空白与末尾标点、转小写，兼容定稿与实时原文在末尾标点 / 大小写上的差异。
-    private static func speculationKey(_ text: String) -> String {
-        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trailing: Set<Character> = [".", ",", "!", "?", ";", ":", "。", "，", "！", "？", "；", "：", "、", "…"]
-        while let last = trimmed.last, trailing.contains(last) || last.isWhitespace {
-            trimmed.removeLast()
-        }
-        return trimmed.lowercased()
-    }
-
-    /// 丢弃在途与已缓存的预翻译（暂停、结束或重新开始时调用）。
-    private func resetSpeculativeTranslation() {
-        speculativeTask?.cancel()
-        speculativeTask = nil
-        speculativeSource = ""
-        speculativeTranslation = nil
-        speculativeTranslationKey = ""
-    }
-
-    /// 是否以句末标点结尾（中文 / 英文 / 日文 / 韩文通用）。
-    private static func hasSentenceEnding(_ text: String) -> Bool {
-        guard let last = text.last else { return false }
-        return "。！？.!?…；;".contains(last)
-    }
-
-    /// 合并两个 final 片段：先做重复 / 重叠去重，再在拉丁字母 / 数字之间补空格（英文等空格分词语言），
-    /// 中文 / 日文 / 韩文直接拼接，避免 “Hello” + “world” 变成 “Helloworld”。
-    private static func mergeText(_ lhs: String, _ rhs: String) -> String {
-        // 去重：端点检测偶尔会把同一段话重发（lhs 是 rhs 的前缀、或 rhs 是 lhs 的重复）。
-        if lhs == rhs { return lhs }
-        if rhs.hasPrefix(lhs) { return rhs }
-        if lhs.hasSuffix(rhs) { return lhs }
-
-        guard let last = lhs.last, let first = rhs.first else { return lhs + rhs }
-        if isAsciiAlphaNumeric(last), isAsciiAlphaNumeric(first) {
-            return lhs + " " + rhs
-        }
-        return lhs + rhs
-    }
-
     /// 中英感知的“句长”：中文 / 日文 / 韩文等无空格语言按字数，英文等按单词数，
-    /// 让 flush 阈值对各类语言语义一致（一个字 ≈ 一个词的信息量）。
+    /// 让片段阈值对各类语言语义一致（一个字 ≈ 一个词的信息量）。
     private static func perceivedLength(_ text: String) -> Int {
         if containsCJK(text) {
             return text.count
@@ -671,16 +561,6 @@ final class Interpreter: ObservableObject {
                 || (0x3040...0x30FF).contains(value)      // 平假名 / 片假名
                 || (0xAC00...0xD7AF).contains(value)      // 谚文
         }
-    }
-
-    private static func isAsciiAlphaNumeric(_ character: Character) -> Bool {
-        guard character.unicodeScalars.count == 1,
-              let scalar = character.unicodeScalars.first
-        else { return false }
-        let value = scalar.value
-        return (0x30...0x39).contains(value)      // 0-9
-            || (0x41...0x5A).contains(value)      // A-Z
-            || (0x61...0x7A).contains(value)      // a-z
     }
 
     // MARK: - 字幕逐字显现时长
@@ -731,73 +611,9 @@ final class Interpreter: ObservableObject {
         return (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value)
     }
 
-    private func translateAndSpeak(_ sentence: PendingSentence) async {
-        guard status == .listening, let translator else {
-            diagnostics.noteDrop()
-            return
-        }
-        do {
-            let translation = try await translationFor(sentence.text, using: translator)
-            guard !translation.isEmpty, status == .listening else {
-                diagnostics.noteDrop()
-                return
-            }
-
-            // 粤语播报（中文 → 粤语）：字幕直接显示简体中文（普通话原文），
-            // 粤语转换文本只用于语音播报，避免字幕出现粤语口语/繁体字。
-            let subtitleTranslation: String
-            if targetSpeechLanguage == .foreign(.cantonese) {
-                subtitleTranslation = CantoneseFallbackTranslator.simplified(sentence.text)
-            } else {
-                subtitleTranslation = translation
-            }
-
-            let translatedAt = Date()
-            let sourceSpeech: SpeechLanguage
-            switch targetSpeechLanguage {
-            case .chinese:
-                sourceSpeech = .foreign(sourceLanguage)
-            case .foreign:
-                sourceSpeech = .chinese
-            }
-            // 字幕逐字节奏只看播报语速档位：X1.0 = 正常速度，X0.8 / X1.25 / X1.5 等比缩放，
-            // 与播报语音的倍率一致，不再跟随原文说话语速。
-            let revealDuration = Self.revealDuration(
-                for: sentence.text,
-                language: sourceSpeech,
-                rate: speechRate.rate
-            )
-            lines.append(
-                Line(
-                    source: subtitleSourceText(sentence.text),
-                    translation: subtitleTranslation,
-                    sourceDuration: revealDuration,
-                    translationDuration: revealDuration
-                )
-            )
-            if lines.count > 60 {
-                lines.removeFirst(lines.count - 60)
-            }
-
-            // 字幕按整句显示与诊断；播报已由增片段路径（advancePartialPlayback / flushPartialOnFinal）完成，
-            // 这里不再重复播报整句。
-            _ = diagnostics.record(
-                source: sentence.text,
-                translation: translation,
-                finalizedAt: sentence.finalizedAt,
-                translatedAt: translatedAt
-            )
-        } catch {
-            diagnostics.noteDrop()
-            errorMessage = "翻译失败：\(error.localizedDescription)"
-        }
-    }
-
     // MARK: - 控制
 
     private func cleanup() async {
-        flushPendingFinal()
-        resetSpeculativeTranslation()
         resetPartialPlayback()
         // 先摘掉回调，避免停止采集时再次触发 onStopped 形成递归。
         capture.onBuffer = nil
@@ -808,16 +624,9 @@ final class Interpreter: ObservableObject {
         await capture.stop()
         capture.flushPendingAudio()
 
-        sentenceContinuation?.finish()
-        sentenceContinuation = nil
-        pipelineTask?.cancel()
-        pipelineTask = nil
-
         await engine?.finish()
         engine = nil
         translator = nil
-        speculativeTranslator = nil
-        partialTranslator = nil
 
         player.stop()
         player.deactivateSession()
