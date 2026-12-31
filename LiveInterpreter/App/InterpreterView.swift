@@ -222,16 +222,7 @@ struct InterpreterView: View {
                 Label("实时字幕", systemImage: "text.bubble")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                if interpreter.status == .listening {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(Palette.teal)
-                            .frame(width: 6, height: 6)
-                        Text("聆听中")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                subtitleStatus
             }
 
             if interpreter.lines.isEmpty {
@@ -271,6 +262,35 @@ struct InterpreterView: View {
         }
         .padding(16)
         .cardSurface()
+    }
+
+    /// 字幕卡片右上角状态：聆听中为闪烁红点，暂停中为不闪的黄点。
+    @ViewBuilder
+    private var subtitleStatus: some View {
+        switch interpreter.status {
+        case .listening:
+            statusIndicator(text: "聆听中", dotColor: .red, blinking: true)
+        case .paused:
+            statusIndicator(text: "暂停中", dotColor: .yellow, blinking: false)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func statusIndicator(text: String, dotColor: Color, blinking: Bool) -> some View {
+        HStack(spacing: 5) {
+            PhaseAnimator([false, true]) { phase in
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .opacity(blinking && phase ? 0.2 : 1)
+            } animation: { _ in
+                .easeInOut(duration: 0.55)
+            }
+            Text(text)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var recentLines: [Interpreter.Line] {
