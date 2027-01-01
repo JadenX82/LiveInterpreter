@@ -347,7 +347,7 @@ struct InterpreterView: View {
                 .easeInOut(duration: 0.55)
             }
             Text(text)
-                .font(.caption2)
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }
     }

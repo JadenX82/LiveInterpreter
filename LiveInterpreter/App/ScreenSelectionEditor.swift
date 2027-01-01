@@ -100,7 +100,7 @@ struct ScreenSelectionEditor: View {
         VStack {
             Spacer(minLength: 0)
             Text(isLandscape ? "拖动选区框调整需要翻译的区域" : "拖动绘制矩形框调整需要\n翻译的区域")
-                .font(.system(size: isLandscape ? 10.5 : 11.5))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Color(red: 0.62, green: 0.64, blue: 0.68))
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
@@ -124,7 +124,7 @@ struct ScreenSelectionEditor: View {
                 )
                 .overlay(
                     Text("待翻译区域")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Palette.blue)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

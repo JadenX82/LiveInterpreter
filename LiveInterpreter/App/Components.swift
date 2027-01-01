@@ -74,7 +74,7 @@ struct FeatureCard: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(subtitle)
-                    .font(.system(size: 10))
+                    .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.92))
                     .padding(.top, 4)
                     .lineLimit(1)
@@ -239,7 +239,7 @@ private struct LanguagePickerPanel: View {
                 .font(.system(size: 16, weight: .bold))
 
             Text(subtitle)
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
                 .padding(.bottom, 14)
@@ -297,7 +297,7 @@ private struct LanguagePickerPanel: View {
                     .font(.system(size: 15.5, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(caption(for: option))
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
@@ -507,7 +507,7 @@ struct LanguageDirectionBar: View {
                         .foregroundStyle(.secondary)
                 }
                 Text(choice.nativeName)
-                    .font(.caption2)
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)

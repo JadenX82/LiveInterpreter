@@ -87,7 +87,7 @@ struct VoicePickerView: View {
                         Text("标准女声")
                             .font(.system(size: 16, weight: .semibold))
                         Text("小雅 · 自然亲切")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)

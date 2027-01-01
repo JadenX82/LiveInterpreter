@@ -232,7 +232,7 @@ struct ImmersiveView: View {
                 .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(.primary)
             Text("实时翻译播客、生肉视频、直播内容")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
 
@@ -269,7 +269,7 @@ struct ImmersiveView: View {
                 .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(.primary)
             Text("框选区域，实时翻译屏幕文本内容")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
 
@@ -398,7 +398,7 @@ struct ImmersiveView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Palette.blue)
             Text("实时翻译播客、生肉视频、直播内容")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -608,7 +608,7 @@ struct ImmersiveView: View {
             VStack(spacing: compact ? 6 : 8) {
                 ThemeSwatch(theme: theme)
                 Text(theme.title)
-                    .font(.system(size: compact ? 12 : 13, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Palette.blue : Color.primary.opacity(0.75))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)

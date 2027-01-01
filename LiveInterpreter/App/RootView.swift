@@ -188,19 +188,19 @@ struct RootView: View {
                     HStack(spacing: 5) {
                         Circle().fill(Palette.teal).frame(width: 6, height: 6)
                         Text("同传中")
-                            .font(.caption2)
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                 } else if immersive.isBusy || screenContent.isBusy {
                     HStack(spacing: 5) {
                         Circle().fill(Palette.purple).frame(width: 6, height: 6)
                         Text("浮窗中")
-                            .font(.caption2)
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                 } else {
                     Text("长按卡片拖动可换位")
-                        .font(.caption2)
+                        .font(.system(size: 12))
                         .foregroundStyle(.tertiary)
                 }
             }

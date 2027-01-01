@@ -109,7 +109,7 @@ struct ConversationView: View {
                     .foregroundStyle(.secondary)
             }
             Text(native)
-                .font(.caption2)
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -295,7 +295,7 @@ struct ConversationView: View {
             Text(conversation.isListening
                  ? "聆听中 · \(conversation.myLanguage.displayName)进右耳、\(conversation.otherLanguage.displayName)进左耳"
                  : "开始后自动识别双方语言并互译")
-                .font(.caption2)
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)

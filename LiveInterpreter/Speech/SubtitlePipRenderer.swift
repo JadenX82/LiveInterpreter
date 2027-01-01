@@ -1006,8 +1006,8 @@ final class SubtitlePipRenderer {
     private func drawEmptyState(in rect: CGRect, colors: PipColors, size: CGSize, state: PipEmptyState) {
         switch state {
         case .audio:
-            let titleSize = max(15, size.height * 0.105)
-            let subSize = max(10, size.height * 0.056)
+            let titleSize = max(15, size.height * 0.100)
+            let subSize = max(12, size.height * 0.072)
             let titleAttrs = textAttributes(size: titleSize, weight: .semibold, color: colors.primaryText, alignment: .center)
             let subAttrs = textAttributes(size: subSize, weight: .regular, color: colors.secondaryText, alignment: .center)
             let title = "正在聆听音频" as NSString
