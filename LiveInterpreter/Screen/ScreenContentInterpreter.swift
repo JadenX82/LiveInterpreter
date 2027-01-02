@@ -29,10 +29,6 @@ final class ScreenContentInterpreter: ObservableObject {
     private var direction: TranslationDirection = .foreignToChinese
     /// 当前选区（归一化 0...1，相对共享画面）。运行中可在 App 内调整，下一帧按新选区识别。
     private var selection: CGRect = ScreenSelectionStore.load()
-    /// 选区对应的屏幕方向；切换竖屏 / 横屏时同步，用于浮窗顶部小地图的默认外框比例。
-    private var selectionOrientation: ScreenOrientation = ScreenSelectionStore.loadOrientation()
-    /// 共享画面宽高比（宽 / 高）：默认按选区方向取示意比例，收到后台画面后按真实帧校正。
-    private var screenAspect: CGFloat = 0
     private var isCleaningUp = false
     private var pipStartTimeoutTask: Task<Void, Never>?
     private var warmupTask: Task<Void, Never>?
@@ -58,7 +54,6 @@ final class ScreenContentInterpreter: ObservableObject {
     }
 
     init() {
-        screenAspect = Self.defaultScreenAspect(for: selectionOrientation)
         // 画中画启动失败时转发到本对象，让界面能显示具体错误。
         pip.onError = { [weak self] message in
             Task { @MainActor [weak self] in
@@ -89,8 +84,6 @@ final class ScreenContentInterpreter: ObservableObject {
         self.sourceLanguage = sourceLanguage
         self.direction = direction
         self.selection = ScreenSelectionStore.clamped(selection)
-        syncSelectionOrientation()
-        syncSelectionMap()
         status = .preparing
         errorMessage = nil
         isProcessingFrame = false
@@ -215,39 +208,17 @@ final class ScreenContentInterpreter: ObservableObject {
         status = .idle
     }
 
-    /// 运行中调整选区：下一帧按新选区重新识别，旧译文立即失效；浮窗顶部小地图同步更新。
+    /// 运行中调整选区：下一帧按新选区重新识别，旧译文立即失效。
     func updateSelection(_ rect: CGRect) {
         let clamped = ScreenSelectionStore.clamped(rect)
-        syncSelectionOrientation()
-        guard clamped != selection else {
-            syncSelectionMap()
-            return
-        }
+        guard clamped != selection else { return }
         selection = clamped
         lastRecognizedText = ""
         pendingFrame = nil
         generation &+= 1
         pip.log("切换翻译区")
-        syncSelectionMap()
         guard status == .listening else { return }
         pip.updateLiveTranslation("", forSource: "")
-    }
-
-    /// 把当前选区与整屏宽高比同步到浮窗顶部小地图。
-    private func syncSelectionMap() {
-        pip.selectionMap = PipSelectionMap(rect: selection, screenAspect: screenAspect)
-    }
-
-    /// 竖屏 ↔ 横屏切换后恢复该方向的示意比例，下一帧收到共享画面后再按真实比例校正。
-    private func syncSelectionOrientation() {
-        let orientation = ScreenSelectionStore.loadOrientation()
-        guard orientation != selectionOrientation else { return }
-        selectionOrientation = orientation
-        screenAspect = Self.defaultScreenAspect(for: orientation)
-    }
-
-    private static func defaultScreenAspect(for orientation: ScreenOrientation) -> CGFloat {
-        orientation == .portrait ? 390.0 / 844.0 : 844.0 / 390.0
     }
 
     // MARK: - 采集回调
@@ -352,14 +323,6 @@ final class ScreenContentInterpreter: ObservableObject {
     private func handleFrame(_ image: CGImage) {
         // 只识别后台（已最小化）时的画面；前台时直接丢弃，画中画保持提示文案。
         guard status == .listening, isAppInBackground else { return }
-        // 后台共享画面反映其他 App 的实际方向：按真实帧宽高比校正小地图外框。
-        if image.height > 0 {
-            let aspect = CGFloat(image.width) / CGFloat(image.height)
-            if abs(aspect - screenAspect) > 0.02 {
-                screenAspect = aspect
-                syncSelectionMap()
-            }
-        }
         if isProcessingFrame {
             pendingFrame = image
             return
