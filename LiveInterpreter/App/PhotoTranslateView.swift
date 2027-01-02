@@ -14,13 +14,12 @@ struct PhotoTranslateView: View {
     @State private var showCaptureError = false
     @State private var showFullText = false
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         ZStack {
             Color(uiColor: .systemGroupedBackground)
                 .ignoresSafeArea()
-            content(isLandscape: isLandscape)
+            content
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             PageHeader(title: "拍照翻译", onBack: handleBack, backdrop: .grouped)
@@ -39,8 +38,12 @@ struct PhotoTranslateView: View {
                 }
             }
         )
-        .onAppear { camera.start() }
+        .onAppear {
+            OrientationLock.lockPortrait()
+            camera.start()
+        }
         .onDisappear {
+            OrientationLock.unlock()
             camera.stop()
             copyResetTask?.cancel()
         }
@@ -61,11 +64,6 @@ struct PhotoTranslateView: View {
         }
     }
 
-    /// 横屏判定：iPhone 横屏时垂直尺寸类别为紧凑；不依赖 GeometryReader，避免旋转过程中布局反复协商。
-    private var isLandscape: Bool {
-        verticalSizeClass == .compact
-    }
-
     private var isCameraStage: Bool {
         if case .camera = translator.stage { return true }
         return false
@@ -73,44 +71,26 @@ struct PhotoTranslateView: View {
 
     // MARK: - 页面布局
 
-    private func content(isLandscape: Bool) -> some View {
-        // 用 AnyLayout 只切换排布方向，不换子视图结构：旋转时取景层 UIView 保持同一实例，不销毁重建。
-        let layout = isLandscape
-            ? AnyLayout(HStackLayout(spacing: 0))
-            : AnyLayout(VStackLayout(spacing: 12))
-        return layout {
+    /// 仅竖屏布局：拍照翻译页锁定竖屏，不再有横屏排布。
+    private var content: some View {
+        VStack(spacing: 12) {
             viewfinder
-                .padding(.leading, isLandscape ? 12 : 16)
-                .padding(.trailing, isLandscape ? 8 : 16)
-            VStack(spacing: isLandscape ? 14 : 12) {
-                if isLandscape {
-                    Spacer(minLength: 0)
-                }
-                languageRow
-                    .padding(.horizontal, isLandscape ? 0 : 16)
-                    .disabled(!isCameraStage)
-                    .opacity(isCameraStage ? 1 : 0.45)
-                if isLandscape {
-                    stageControls(isLandscape: true)
-                    Spacer(minLength: 0)
+                .padding(.horizontal, 16)
+            languageRow
+                .padding(.horizontal, 16)
+                .disabled(!isCameraStage)
+                .opacity(isCameraStage ? 1 : 0.45)
+            // 底部操作区固定高度：拍照后取景框不上下跳动。
+            ZStack {
+                if isCameraStage {
+                    shutterBar
                 } else {
-                    // 竖屏底部操作区固定高度：拍照后取景框不上下跳动。
-                    ZStack {
-                        if isCameraStage {
-                            shutterBar
-                        } else {
-                            stageControls(isLandscape: false)
-                        }
-                    }
-                    .frame(height: 102)
+                    stageControls
                 }
             }
-            // 横屏右侧控制区收窄，把宽度让给取景框。
-            .frame(width: isLandscape ? 210 : nil)
-            .padding(.trailing, isLandscape ? 12 : 0)
+            .frame(height: 102)
         }
-        .padding(.top, isLandscape ? 8 : 6)
-        .padding(.bottom, isLandscape ? 8 : 0)
+        .padding(.top, 6)
     }
 
     private var viewfinder: some View {
@@ -152,12 +132,8 @@ struct PhotoTranslateView: View {
     private var cameraLiveContent: some View {
         switch camera.state {
         case .ready:
-            CameraPreviewView(
-                session: camera.session,
-                device: camera.device,
-                onCaptureAngleChange: camera.updateCaptureRotationAngle
-            )
-            .overlay { viewfinderOverlay }
+            CameraPreviewView(session: camera.session)
+                .overlay { viewfinderOverlay }
         case .idle, .preparing:
             cameraNotice(
                 systemImage: "camera.fill",
@@ -430,16 +406,16 @@ struct PhotoTranslateView: View {
     // MARK: - 拍照后的操作区
 
     @ViewBuilder
-    private func stageControls(isLandscape: Bool) -> some View {
+    private var stageControls: some View {
         switch translator.stage {
         case .camera:
             shutterBar
         case .processing:
             processingControl
         case .result(_, let result):
-            resultControls(result, isLandscape: isLandscape)
+            resultControls(result)
         case .failure:
-            failureControls(isLandscape: isLandscape)
+            failureControls
         }
     }
 
@@ -451,42 +427,25 @@ struct PhotoTranslateView: View {
             .padding(.vertical, 28)
     }
 
-    @ViewBuilder
-    private func resultControls(_ result: PhotoTranslator.Result, isLandscape: Bool) -> some View {
-        let height: CGFloat = isLandscape ? 42 : 48
-        if isLandscape {
-            VStack(spacing: 8) {
-                primaryAction("重新拍照", systemImage: "camera.fill", height: height) { retake() }
-                secondaryAction(
-                    copied ? "已复制" : "复制译文",
-                    systemImage: copied ? "checkmark" : "doc.on.doc",
-                    tint: copied ? Palette.teal : .primary,
-                    height: height
-                ) { copy(result.translatedText) }
-                secondaryAction("原文与译文", systemImage: "doc.text", height: height) {
-                    showFullText = true
-                }
+    private func resultControls(_ result: PhotoTranslator.Result) -> some View {
+        HStack(spacing: 8) {
+            secondaryAction(
+                copied ? "已复制" : "复制译文",
+                systemImage: copied ? "checkmark" : "doc.on.doc",
+                tint: copied ? Palette.teal : .primary,
+                height: 48
+            ) { copy(result.translatedText) }
+            secondaryAction("全文", systemImage: "doc.text", height: 48) {
+                showFullText = true
             }
-        } else {
-            HStack(spacing: 8) {
-                secondaryAction(
-                    copied ? "已复制" : "复制译文",
-                    systemImage: copied ? "checkmark" : "doc.on.doc",
-                    tint: copied ? Palette.teal : .primary,
-                    height: height
-                ) { copy(result.translatedText) }
-                secondaryAction("全文", systemImage: "doc.text", height: height) {
-                    showFullText = true
-                }
-                primaryAction("重新拍照", systemImage: "camera.fill", height: height) { retake() }
-            }
-            .padding(.horizontal, 16)
+            primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
         }
+        .padding(.horizontal, 16)
     }
 
-    private func failureControls(isLandscape: Bool) -> some View {
-        primaryAction("重新拍照", systemImage: "camera.fill", height: isLandscape ? 42 : 48) { retake() }
-            .padding(.horizontal, isLandscape ? 0 : 16)
+    private var failureControls: some View {
+        primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
+            .padding(.horizontal, 16)
     }
 
     private func primaryAction(
@@ -858,62 +817,15 @@ private struct TranslatedLineChip: View {
 
 // MARK: - 相机取景层
 
-/// 相机实时取景层（AVCaptureVideoPreviewLayer）：用系统 RotationCoordinator 跟随设备朝向，
-/// 竖屏 / 横屏都能得到正向的预览，并把拍照角度回传给控制器。
+/// 相机实时取景层（AVCaptureVideoPreviewLayer）：页面仅竖屏，预览固定 90° 正向。
 private struct CameraPreviewView: UIViewRepresentable {
     let session: AVCaptureSession
-    let device: AVCaptureDevice?
-    let onCaptureAngleChange: (CGFloat) -> Void
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
 
         var previewLayer: AVCaptureVideoPreviewLayer {
             layer as! AVCaptureVideoPreviewLayer
-        }
-
-        private var device: AVCaptureDevice?
-        private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
-        private var previewAngleObservation: NSKeyValueObservation?
-        private var captureAngleObservation: NSKeyValueObservation?
-        var onCaptureAngleChange: ((CGFloat) -> Void)?
-
-        func attach(device: AVCaptureDevice?) {
-            guard let device, self.device !== device else { return }
-            self.device = device
-            buildCoordinatorIfNeeded()
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            buildCoordinatorIfNeeded()
-        }
-
-        /// 协调器按重力给出预览 / 拍照角度（主队列回调），竖持 90°，横持 0° / 180°。
-        /// 整个视图生命周期只建一次；配置完成前（未入窗）保持为空，入窗后再建。
-        private func buildCoordinatorIfNeeded() {
-            guard window != nil, rotationCoordinator == nil, let device else { return }
-            let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
-            rotationCoordinator = coordinator
-            applyPreviewAngle(coordinator.videoRotationAngleForHorizonLevelPreview)
-            previewAngleObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] coordinator, _ in
-                let angle = coordinator.videoRotationAngleForHorizonLevelPreview
-                // 放到下一轮主队列再写 connection：避免在系统旋转 / 布局过程当中同步改预览连接。
-                DispatchQueue.main.async { self?.applyPreviewAngle(angle) }
-            }
-            captureAngleObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { [weak self] coordinator, _ in
-                let angle = coordinator.videoRotationAngleForHorizonLevelCapture
-                DispatchQueue.main.async { self?.onCaptureAngleChange?(angle) }
-            }
-            onCaptureAngleChange?(coordinator.videoRotationAngleForHorizonLevelCapture)
-        }
-
-        private func applyPreviewAngle(_ angle: CGFloat) {
-            guard let connection = previewLayer.connection,
-                  connection.isVideoRotationAngleSupported(angle) else { return }
-            if connection.videoRotationAngle != angle {
-                connection.videoRotationAngle = angle
-            }
         }
     }
 
@@ -922,8 +834,7 @@ private struct CameraPreviewView: UIViewRepresentable {
         view.backgroundColor = .black
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
-        view.onCaptureAngleChange = onCaptureAngleChange
-        view.attach(device: device)
+        applyPortraitRotation(to: view)
         return view
     }
 
@@ -931,8 +842,14 @@ private struct CameraPreviewView: UIViewRepresentable {
         if uiView.previewLayer.session !== session {
             uiView.previewLayer.session = session
         }
-        uiView.onCaptureAngleChange = onCaptureAngleChange
-        uiView.attach(device: device)
+        applyPortraitRotation(to: uiView)
+    }
+
+    private func applyPortraitRotation(to view: PreviewView) {
+        guard let connection = view.previewLayer.connection,
+              connection.isVideoRotationAngleSupported(90),
+              connection.videoRotationAngle != 90 else { return }
+        connection.videoRotationAngle = 90
     }
 }
 
