@@ -75,17 +75,19 @@ struct PhotoTranslateView: View {
 
     /// 顶栏：左侧返回，右侧语言选择栏（不显示页面标题）。
     private var topBar: some View {
-        HStack(spacing: 0) {
-            HeaderXButton(accessibilityLabel: "返回", action: handleBack)
-            Spacer(minLength: 4)
+        // 语言栏整组按屏幕居中，使 ⇄ 位于屏幕水平中线；返回键浮在左侧。
+        ZStack {
             headerLanguageRow
                 .disabled(!isCameraStage)
                 .opacity(isCameraStage ? 1 : 0.45)
-            Spacer(minLength: 4)
+            HStack(spacing: 0) {
+                HeaderXButton(accessibilityLabel: "返回", action: handleBack)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 4)
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 44)
-        .padding(.leading, 4)
-        .padding(.trailing, 16)
     }
 
     /// 仅竖屏布局：拍照翻译页锁定竖屏，不再有横屏排布。
