@@ -92,7 +92,7 @@ struct PhotoTranslateView: View {
 
     /// 仅竖屏布局：拍照翻译页锁定竖屏，不再有横屏排布。
     private var content: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             viewfinder
                 .padding(.horizontal, 16)
             // 底部操作区固定高度：拍照后取景框不上下跳动；加高后容纳取景框正下方的 X 与整行按钮。
@@ -450,9 +450,10 @@ struct PhotoTranslateView: View {
     }
 
     private func resultControls(_ result: PhotoTranslator.Result) -> some View {
-        VStack(spacing: 6) {
-            // X 取消按钮放在取景框正下方居中，继续识别；下面整行按钮随之靠下。
+        // X 贴近取景框正下方（顶对齐），与前一行同处屏幕水平中线；功能按钮整行靠底居中。
+        VStack(spacing: 4) {
             CancelResultButton { retake() }
+            Spacer(minLength: 0)
             HStack(spacing: 8) {
                 secondaryAction(
                     copied ? "已复制" : "复制译文",
@@ -467,6 +468,7 @@ struct PhotoTranslateView: View {
             }
             .padding(.horizontal, 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var failureControls: some View {
