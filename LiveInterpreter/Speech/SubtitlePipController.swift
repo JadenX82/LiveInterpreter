@@ -31,6 +31,9 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 宿主据此结束采集并提示用户结束屏幕共享。
     var onDidStop: (() -> Void)?
 
+    /// 字幕版式：音视频翻译为原文 + 译文双窗格，屏幕内容翻译只用译文静态显示。
+    let renderMode: PipRenderMode
+
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
     @Published var appearance: PipAppearance {
         didSet {
@@ -94,7 +97,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
         sourceView.sampleBufferDisplayLayer
     }
 
-    override init() {
+    init(renderMode: PipRenderMode = .transcript) {
+        self.renderMode = renderMode
         self.appearance = Self.load()
         super.init()
         isSupported = AVPictureInPictureController.isPictureInPictureSupported()
@@ -338,7 +342,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
             appearance: appearance,
             size: renderSize,
             pts: pts,
-            emptyState: emptyState
+            emptyState: emptyState,
+            mode: renderMode
         ) else { return }
         displayLayer.flush()
         displayLayer.enqueue(sampleBuffer)

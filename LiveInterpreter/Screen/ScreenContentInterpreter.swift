@@ -19,8 +19,8 @@ final class ScreenContentInterpreter: ObservableObject {
     @Published private(set) var status: Status = .idle
     @Published var errorMessage: String?
 
-    /// 画中画浮窗（复用音视频翻译的浮窗能力）。
-    let pip = SubtitlePipController()
+    /// 画中画浮窗（复用音视频翻译的浮窗能力，版式改为只显示译文、静态不上滚）。
+    let pip = SubtitlePipController(renderMode: .screenTranslation)
     private let capture = SystemAudioCapture(mode: .screen)
     /// 后台静音保活：切到其他 App 浏览内容时保持进程与共享会话活跃，混音且不压低原声。
     private let keepAlive = AudioKeepAlive(categoryOptions: [.mixWithOthers], sessionMode: .default)
@@ -218,7 +218,6 @@ final class ScreenContentInterpreter: ObservableObject {
         generation &+= 1
         pip.log("切换翻译区")
         guard status == .listening else { return }
-        pip.updateLiveSource("")
         pip.updateLiveTranslation("", forSource: "")
     }
 
@@ -281,7 +280,6 @@ final class ScreenContentInterpreter: ObservableObject {
         generation &+= 1
         pip.log("应用进入后台，开始识别屏幕内容")
         pip.setEmptyState(recognizingEmptyState)
-        pip.updateLiveSource("")
         pip.updateLiveTranslation("", forSource: "")
     }
 
@@ -294,7 +292,6 @@ final class ScreenContentInterpreter: ObservableObject {
         generation &+= 1
         pip.log("应用回到前台，暂停识别屏幕内容")
         pip.setEmptyState(foregroundHintState)
-        pip.updateLiveSource("")
         pip.updateLiveTranslation("", forSource: "")
     }
 
@@ -360,7 +357,6 @@ final class ScreenContentInterpreter: ObservableObject {
             if !lastRecognizedText.isEmpty {
                 lastRecognizedText = ""
                 generation &+= 1
-                pip.updateLiveSource("")
                 pip.updateLiveTranslation("", forSource: "")
             }
             return
@@ -376,8 +372,7 @@ final class ScreenContentInterpreter: ObservableObject {
                   !translation.isEmpty
             else { return }
             lastRecognizedText = text
-            // 原文与译文一起上屏，避免只看到一半的半成品状态。
-            pip.updateLiveSource(text)
+            // 屏幕内容翻译的浮窗只显示译文：直接把整段译文一次性上屏。
             pip.updateLiveTranslation(translation, forSource: text)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             pip.log("屏幕识别翻译（\(text.count)字，端到端 +\(ms)ms）：\(Self.preview(translation))")

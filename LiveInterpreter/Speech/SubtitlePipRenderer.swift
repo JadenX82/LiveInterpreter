@@ -83,6 +83,14 @@ enum PipEmptyState: Equatable {
     case regionSelection(title: String, subtitle: String)
 }
 
+/// 浮窗字幕版式：
+/// - transcript：音视频翻译，原文 + 分割线 + 译文两个窗格逐词揭示、写满后整行上滚；
+/// - screenTranslation：屏幕内容翻译，只显示译文字幕、无原文与分割线，整段静态排版不上滚。
+enum PipRenderMode: Equatable {
+    case transcript
+    case screenTranslation
+}
+
 /// 把字幕行列表渲染成画中画视频帧（CMSampleBuffer）。
 ///
 /// 版面为上下两个独立区域：上方原文、下方译文。每个区域是一个「从左上角开始、从左到右逐词出现、
@@ -188,7 +196,8 @@ final class SubtitlePipRenderer {
         appearance: PipAppearance,
         size: CGSize,
         pts: CMTime,
-        emptyState: PipEmptyState = .audio
+        emptyState: PipEmptyState = .audio,
+        mode: PipRenderMode = .transcript
     ) -> CMSampleBuffer? {
         guard size.width > 0, size.height > 0 else { return nil }
         guard let image = renderImage(
@@ -197,7 +206,8 @@ final class SubtitlePipRenderer {
             liveTranslation: liveTranslation,
             appearance: appearance,
             size: size,
-            emptyState: emptyState
+            emptyState: emptyState,
+            mode: mode
         ),
         let pixelBuffer = makePixelBuffer(from: image, size: size)
         else { return nil }
@@ -212,7 +222,8 @@ final class SubtitlePipRenderer {
         liveTranslation: String,
         appearance: PipAppearance,
         size: CGSize,
-        emptyState: PipEmptyState
+        emptyState: PipEmptyState,
+        mode: PipRenderMode
     ) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -275,6 +286,36 @@ final class SubtitlePipRenderer {
 
             let baseTranslation = max(14, size.height * appearance.fontSize.translationScale)
             let baseSource = max(12, baseTranslation * 0.80)
+
+            // 屏幕内容翻译：只画译文字幕（无原文、无分割线），整段静态适配、不逐词揭示也不上滚。
+            if mode == .screenTranslation {
+                sourceScroll = ScrollChannel()
+                translationScroll = ScrollChannel()
+                let translation: String = {
+                    let live = liveTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !live.isEmpty { return live }
+                    return lines
+                        .map { $0.translation.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n")
+                }()
+                let textTop = contentRect.minY + textTopPadding
+                let paneRect = CGRect(
+                    x: contentRect.minX,
+                    y: textTop,
+                    width: contentRect.width,
+                    height: max(1, contentRect.maxY - textTop)
+                )
+                drawStaticTranslation(
+                    translation,
+                    in: paneRect,
+                    colors: colors,
+                    baseFontSize: baseTranslation
+                )
+                isAnimating = false
+                hasRendered = true
+                return
+            }
 
             var sourceChannel = sourceScroll
             var translationChannel = translationScroll
@@ -361,6 +402,46 @@ final class SubtitlePipRenderer {
             }
             hasRendered = true
         }
+    }
+
+    /// 静态译文绘制（屏幕内容翻译）：从基准字号起逐步缩小，让整段译文完整放进内容区；
+    /// 不滚动、不逐词漏出，文字直接一次性上屏。缩到下限仍放不下时尾部截断。
+    private func drawStaticTranslation(
+        _ text: String,
+        in rect: CGRect,
+        colors: PipColors,
+        baseFontSize: CGFloat
+    ) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, rect.width > 1, rect.height > 1 else { return }
+        let minSize = max(10, baseFontSize * 0.45)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        var size = baseFontSize
+        var attributed = NSAttributedString()
+        var measuredHeight: CGFloat = 0
+        while true {
+            let font = UIFont.systemFont(ofSize: size, weight: .regular)
+            paragraph.lineSpacing = max(1, size * Self.lineSpacingRatio)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: colors.primaryText,
+                .paragraphStyle: paragraph,
+            ]
+            attributed = styledLine(trimmed, attrs: attrs)
+            measuredHeight = attributed.boundingRect(
+                with: CGSize(width: rect.width, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            ).height
+            if ceil(measuredHeight) <= rect.height || size <= minSize { break }
+            size = max(minSize, size * 0.94)
+        }
+        attributed.draw(
+            with: rect,
+            options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine],
+            context: nil
+        )
     }
 
     // MARK: - 固定行文本流窗格

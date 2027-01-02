@@ -415,14 +415,14 @@ struct ImmersiveView: View {
 
     // MARK: - 浮窗效果预览
 
-    private func previewCard(compact: Bool = false) -> some View {
+    private func previewCard(compact: Bool = false, showsSource: Bool = true) -> some View {
         let appearance = immersive.pip.appearance
         let isDark = appearance.theme.resolvedIsDark
         let sample = previewSample
         let textSize = previewTextSize(for: appearance.fontSize) - (compact ? 1 : 0)
         let cornerRadius: CGFloat = compact ? 16 : 18
         return VStack(alignment: .leading, spacing: 6) {
-            if appearance.showSource {
+            if showsSource && appearance.showSource {
                 Text(sample.source)
                     .font(.system(size: textSize))
                     .foregroundStyle(isDark ? Color.white.opacity(0.58) : Color(red: 0.36, green: 0.39, blue: 0.45))
@@ -564,17 +564,19 @@ struct ImmersiveView: View {
 
     // MARK: - 浮窗设置卡片
 
-    private func settingsCard(compact: Bool = false) -> some View {
+    private func settingsCard(compact: Bool = false, showsSourceToggle: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Toggle("显示原文", isOn: showSourceBinding)
-                .font(.system(size: compact ? 14 : 15))
-                .tint(Palette.blue)
-                .frame(minHeight: compact ? 28 : 32)
+            if showsSourceToggle {
+                Toggle("显示原文", isOn: showSourceBinding)
+                    .font(.system(size: compact ? 14 : 15))
+                    .tint(Palette.blue)
+                    .frame(minHeight: compact ? 28 : 32)
+            }
 
             Text("背景色")
                 .font(.system(size: compact ? 13 : 14))
                 .foregroundStyle(.primary)
-                .padding(.top, compact ? 14 : 18)
+                .padding(.top, showsSourceToggle ? (compact ? 14 : 18) : 0)
                 .padding(.bottom, compact ? 8 : 10)
 
             HStack(spacing: 8) {
@@ -857,9 +859,9 @@ struct ImmersiveView: View {
                 if let error = screen.errorMessage, !error.isEmpty {
                     errorBanner(error)
                 }
-                previewCard(compact: true)
+                previewCard(compact: true, showsSource: false)
                 languageRow(compact: true)
-                settingsCard(compact: true)
+                settingsCard(compact: true, showsSourceToggle: false)
             }
             .padding(.horizontal, 14)
             .padding(.top, 2)
