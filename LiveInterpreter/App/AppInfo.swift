@@ -8,7 +8,7 @@ enum AppInfo {
     static let issuesURL = URL(string: "https://github.com/JadenX82/LiveInterpreter/issues")!
     static let latestReleaseAPI = URL(string: "https://api.github.com/repos/JadenX82/LiveInterpreter/releases/latest")!
 
-    /// 发布版本号（如 0.3.2），由工程 MARKETING_VERSION 写入 Info.plist。
+    /// 发布版本号（如 0.3.3），由工程 MARKETING_VERSION 写入 Info.plist。
     static var releaseVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     }
@@ -18,7 +18,7 @@ enum AppInfo {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
 
-    /// 对外展示的版本，例如 `V0.3.2 (Build 37)`。
+    /// 对外展示的版本，例如 `V0.3.3 (Build 71)`。
     static var versionDisplay: String {
         "V\(releaseVersion) (Build \(buildNumber))"
     }
