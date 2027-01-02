@@ -18,10 +18,15 @@ final class CameraController: NSObject, ObservableObject {
     /// 预览与采集共用的会话；CameraPreviewView 直接挂载该会话。
     let session = AVCaptureSession()
 
+    /// 当前摄像头设备，供预览层建立旋转协调器（横竖屏自动适配）。
+    private(set) var device: AVCaptureDevice?
+
     private let sessionQueue = DispatchQueue(label: "com.example.liveinterpreter.camera", qos: .userInitiated)
     private let photoOutput = AVCapturePhotoOutput()
     private var isConfigured = false
     private var photoCompletion: ((UIImage?) -> Void)?
+    /// 拍照旋转角度：由预览层的 RotationCoordinator 跟随设备朝向更新，默认竖屏 90°。
+    private var captureRotationAngle: CGFloat = 90
 
     /// 检查相机权限并启动相机（可重复调用：已授权时幂等重启会话）。
     func start() {
@@ -57,10 +62,16 @@ final class CameraController: NSObject, ObservableObject {
         }
     }
 
+    /// 预览层根据设备朝向算出的拍照角度，主线程调用。
+    func updateCaptureRotationAngle(_ angle: CGFloat) {
+        captureRotationAngle = angle
+    }
+
     /// 拍照；回调在主线程，失败时 `image` 为 nil。
     func capturePhoto(completion: @escaping (UIImage?) -> Void) {
         guard state == .ready, !isCapturing else { return }
         isCapturing = true
+        let angle = captureRotationAngle
         sessionQueue.async { [weak self] in
             guard let self else { return }
             guard self.isConfigured, self.session.isRunning else {
@@ -69,6 +80,11 @@ final class CameraController: NSObject, ObservableObject {
                     completion(nil)
                 }
                 return
+            }
+            // 拍照前同步当前朝向：横屏拍出的照片才是正向的。
+            if let connection = self.photoOutput.connection(with: .video),
+               connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
             }
             let settings = AVCapturePhotoSettings()
             settings.photoQualityPrioritization = .quality
@@ -115,12 +131,15 @@ final class CameraController: NSObject, ObservableObject {
         session.addOutput(photoOutput)
         // AVCapturePhotoOutput 默认最高质量为 .balanced；不先提升就请求 .quality 会抛 NSInvalidArgumentException 闪退。
         photoOutput.maxPhotoQualityPrioritization = .quality
-        // 竖屏取景与拍照：iOS 17+ 以旋转角度描述设备方向（竖屏 = 90°）。
+        // 默认竖屏 90°；横屏时由预览层的 RotationCoordinator 在拍照前更新。
         if let connection = photoOutput.connection(with: .video),
            connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
         session.commitConfiguration()
+        DispatchQueue.main.async { [weak self] in
+            self?.device = device
+        }
         isConfigured = true
         return true
     }
