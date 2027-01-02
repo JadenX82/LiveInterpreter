@@ -23,7 +23,7 @@ struct PhotoTranslateView: View {
             content(isLandscape: isLandscape)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "拍照翻译", onBack: onBack, backdrop: .grouped)
+            PageHeader(title: "拍照翻译", onBack: handleBack, backdrop: .grouped)
         }
         .languagePickerOverlay(
             side: $languagePickerSide,
@@ -657,6 +657,15 @@ struct PhotoTranslateView: View {
         }
     }
 
+    /// 顶栏返回：取景中返回首页；识别中 / 结果 / 失败时先取消当前识别并回到取景继续拍。
+    private func handleBack() {
+        if isCameraStage {
+            onBack()
+        } else {
+            retake()
+        }
+    }
+
     private func retake() {
         copyResetTask?.cancel()
         copied = false
@@ -683,6 +692,58 @@ struct PhotoTranslateView: View {
 }
 
 // MARK: - 识别动画与译文叠加
+
+/// 点阵微粒：均匀细小底点 + 稀疏冷白闪烁亮点，叠在识别画面上，轻且不遮挡内容。
+private struct DotMatrixOverlay: View {
+    @State private var twinkle = false
+
+    var body: some View {
+        ZStack {
+            Canvas { context, size in
+                // 均匀底点：11pt 网格，直径约 1.8pt，透明度 30%。
+                let step: CGFloat = 11
+                let radius: CGFloat = 0.9
+                var dots = Path()
+                var y = step / 2
+                while y < size.height {
+                    var x = step / 2
+                    while x < size.width {
+                        dots.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+                        x += step
+                    }
+                    y += step
+                }
+                context.fill(dots, with: .color(.white.opacity(0.30)))
+            }
+            Canvas { context, size in
+                // 稀疏亮点：两组错开的网格，偏冷蓝白。
+                let grids: [(x: CGFloat, y: CGFloat, stepX: CGFloat, stepY: CGFloat)] = [
+                    (5, 9, 37, 41),
+                    (21, 27, 53, 47),
+                ]
+                var dots = Path()
+                for grid in grids {
+                    var y = grid.y
+                    while y < size.height {
+                        var x = grid.x
+                        while x < size.width {
+                            dots.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
+                            x += grid.stepX
+                        }
+                        y += grid.stepY
+                    }
+                }
+                context.fill(dots, with: .color(Color(red: 0.67, green: 0.84, blue: 1).opacity(0.9)))
+            }
+            .opacity(twinkle ? 0.95 : 0.28)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                twinkle = true
+            }
+        }
+    }
+}
 
 /// 识别 / 翻译进行中的取景动画：扫描光带上下往复、四角标线呼吸闪烁，底部显示当前步骤。
 private struct ScanAnimationOverlay: View {
@@ -719,6 +780,7 @@ private struct ScanAnimationOverlay: View {
                         style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
                     )
                     .padding(52)
+                DotMatrixOverlay()
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
@@ -757,28 +819,40 @@ private struct TranslatedLineChip: View {
         let boxHeight = max(line.box.height * imageRect.height + 4, 12)
         let centerX = imageRect.minX + line.box.midX * imageRect.width
         let centerY = imageRect.minY + (1 - line.box.midY) * imageRect.height
-        let fontSize = min(max(boxHeight * 0.58, 8), 22)
+        let fontSize = min(max(boxHeight * 0.52, 8), 20)
         Text(line.translated)
-            .font(.system(size: fontSize, weight: .semibold))
-            .foregroundStyle(.white)
+            .font(.system(size: fontSize, weight: .medium))
+            .foregroundStyle(Color.black.opacity(0.86))
             .multilineTextAlignment(.center)
             .lineLimit(2)
-            .minimumScaleFactor(0.4)
-            .padding(.horizontal, 2)
-            .frame(width: boxWidth, height: boxHeight)
-            .background(
-                .ultraThinMaterial,
-                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-            )
-            .environment(\.colorScheme, .dark)
+            .minimumScaleFactor(0.5)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(chipBackground)
+            .frame(maxWidth: boxWidth)
+            .environment(\.colorScheme, .light)
             .opacity(shown ? 1 : 0)
-            .scaleEffect(shown ? 1 : 0.92)
+            .scaleEffect(shown ? 1 : 0.94)
             .position(x: centerX, y: centerY)
             .onAppear {
                 withAnimation(.easeOut(duration: 0.26).delay(Double(line.id % 6) * 0.035)) {
                     shown = true
                 }
             }
+    }
+
+    /// 轻微毛玻璃：浅色超薄材质 + 少量白色提亮 + 细描边，紧贴文字而不压满整行。
+    private var chipBackground: some View {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(.ultraThinMaterial)
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(0.30))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.5), lineWidth: 0.5)
+            )
     }
 }
 
