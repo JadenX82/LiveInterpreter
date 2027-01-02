@@ -24,7 +24,7 @@ struct PhotoTranslateView: View {
             content
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(title: "拍照翻译", onBack: handleBack, backdrop: .grouped)
+            topBar
         }
         .languagePickerOverlay(
             side: $languagePickerSide,
@@ -73,15 +73,24 @@ struct PhotoTranslateView: View {
 
     // MARK: - 页面布局
 
-    /// 仅竖屏布局：拍照翻译页锁定竖屏，不再有横屏排布。
-    private var content: some View {
-        VStack(spacing: 12) {
-            viewfinder
-                .padding(.horizontal, 16)
-            languageRow
-                .padding(.horizontal, 16)
+    /// 顶栏：左侧返回，右侧语言选择栏（不显示页面标题）。
+    private var topBar: some View {
+        HStack(spacing: 2) {
+            HeaderXButton(accessibilityLabel: "返回", action: handleBack)
+            headerLanguageRow
                 .disabled(!isCameraStage)
                 .opacity(isCameraStage ? 1 : 0.45)
+                .padding(.trailing, 12)
+        }
+        .frame(height: 44)
+        .padding(.leading, 4)
+    }
+
+    /// 仅竖屏布局：拍照翻译页锁定竖屏，不再有横屏排布。
+    private var content: some View {
+        VStack(spacing: 10) {
+            viewfinder
+                .padding(.horizontal, 16)
             // 底部操作区固定高度：拍照后取景框不上下跳动。
             ZStack {
                 if isCameraStage {
@@ -92,7 +101,7 @@ struct PhotoTranslateView: View {
             }
             .frame(height: 102)
         }
-        .padding(.top, 6)
+        .padding(.top, 4)
     }
 
     private var viewfinder: some View {
@@ -123,6 +132,10 @@ struct PhotoTranslateView: View {
                     detectedBadge(result)
                         .padding(.top, 16)
                         .padding(.horizontal, 16)
+                }
+                .overlay(alignment: .bottom) {
+                    CancelResultButton { retake() }
+                        .padding(.bottom, 18)
                 }
         case .failure(let image, let message):
             capturedPhoto(image)
@@ -226,8 +239,8 @@ struct PhotoTranslateView: View {
         }
     }
 
-    private var languageRow: some View {
-        HStack(spacing: 8) {
+    private var headerLanguageRow: some View {
+        HStack(spacing: 6) {
             languagePill(
                 side: .source,
                 choice: translator.sourceChoice,
@@ -238,9 +251,9 @@ struct PhotoTranslateView: View {
                 translator.toggleDirection()
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 36, height: 44)
+                    .frame(width: 32, height: 40)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -264,7 +277,7 @@ struct PhotoTranslateView: View {
         } label: {
             HStack(spacing: 5) {
                 Text(choice.displayName)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Image(systemName: "chevron.down")
@@ -273,17 +286,17 @@ struct PhotoTranslateView: View {
             }
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
-            .frame(height: 46)
+            .frame(height: 38)
             .background(
                 Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(accessibilityName)：\(choice.displayName)")
@@ -430,46 +443,19 @@ struct PhotoTranslateView: View {
     }
 
     private func resultControls(_ result: PhotoTranslator.Result) -> some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 8) {
-                secondaryAction(
-                    copied ? "已复制" : "复制译文",
-                    systemImage: copied ? "checkmark" : "doc.on.doc",
-                    tint: copied ? Palette.teal : .primary,
-                    height: 48
-                ) { copy(result.translatedText) }
-                secondaryAction("全文", systemImage: "doc.text", height: 48) {
-                    showFullText = true
-                }
-                primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
+        HStack(spacing: 8) {
+            secondaryAction(
+                copied ? "已复制" : "复制译文",
+                systemImage: copied ? "checkmark" : "doc.on.doc",
+                tint: copied ? Palette.teal : .primary,
+                height: 48
+            ) { copy(result.translatedText) }
+            secondaryAction("全文", systemImage: "doc.text", height: 48) {
+                showFullText = true
             }
-            .padding(.horizontal, 16)
-            cancelResultButton
+            primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
         }
-    }
-
-    /// 翻译结束后正下方中间的 X 返回按钮：取消当前结果，回到取景继续识别。
-    private var cancelResultButton: some View {
-        Button {
-            retake()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 40, height: 40)
-                .background(
-                    Color(uiColor: .secondarySystemGroupedBackground),
-                    in: Circle()
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.05), radius: 6, x: 0, y: 2)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("取消结果，返回取景")
+        .padding(.horizontal, 16)
     }
 
     private var failureControls: some View {
@@ -844,6 +830,48 @@ private struct TranslatedLineChip: View {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.5), lineWidth: 0.5)
             )
+    }
+}
+
+/// 结果态取景框内正下方的 X 取消按钮：出现时弹性放大，按下缩放，点击带触感反馈。
+private struct CancelResultButton: View {
+    let action: () -> Void
+    @State private var appeared = false
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            action()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Color.black.opacity(0.85))
+                .frame(width: 58, height: 58)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().fill(Color.white.opacity(0.72)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.24), radius: 12, x: 0, y: 4)
+                .environment(\.colorScheme, .light)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScaleButtonStyle())
+        .scaleEffect(appeared ? 1 : 0.6)
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.62)) {
+                appeared = true
+            }
+        }
+        .accessibilityLabel("取消结果，返回取景")
+    }
+}
+
+/// 按下缩小回弹的按钮样式。
+private struct PressScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 
