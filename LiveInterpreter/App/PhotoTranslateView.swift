@@ -12,6 +12,7 @@ struct PhotoTranslateView: View {
     @State private var copied = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var showCaptureError = false
+    @State private var showFullText = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -55,6 +56,9 @@ struct PhotoTranslateView: View {
         } message: {
             Text("未能获取照片，请重试。")
         }
+        .sheet(isPresented: $showFullText) {
+            fullTextSheet
+        }
     }
 
     /// 横屏判定：iPhone 横屏时垂直尺寸类别为紧凑；不依赖 GeometryReader，避免旋转过程中布局反复协商。
@@ -67,32 +71,9 @@ struct PhotoTranslateView: View {
         return false
     }
 
-    // MARK: - 页面状态
+    // MARK: - 页面布局
 
-    @ViewBuilder
     private func content(isLandscape: Bool) -> some View {
-        switch translator.stage {
-        case .camera:
-            cameraStage(isLandscape: isLandscape)
-        case .processing(let image, let step):
-            reviewStage(image: image, isLandscape: isLandscape) {
-                processingCard(step)
-            }
-        case .result(let image, let result):
-            reviewStage(image: image, lines: result.lines, isLandscape: isLandscape) {
-                sourceCard(result)
-                translationCard(result)
-            }
-        case .failure(let image, let message):
-            reviewStage(image: image, isLandscape: isLandscape) {
-                failureCard(message)
-            }
-        }
-    }
-
-    // MARK: - 取景拍照
-
-    private func cameraStage(isLandscape: Bool) -> some View {
         // 用 AnyLayout 只切换排布方向，不换子视图结构：旋转时取景层 UIView 保持同一实例，不销毁重建。
         let layout = isLandscape
             ? AnyLayout(HStackLayout(spacing: 0))
@@ -107,9 +88,21 @@ struct PhotoTranslateView: View {
                 }
                 languageRow
                     .padding(.horizontal, isLandscape ? 0 : 16)
-                shutterBar
+                    .disabled(!isCameraStage)
+                    .opacity(isCameraStage ? 1 : 0.45)
                 if isLandscape {
+                    stageControls(isLandscape: true)
                     Spacer(minLength: 0)
+                } else {
+                    // 竖屏底部操作区固定高度：拍照后取景框不上下跳动。
+                    ZStack {
+                        if isCameraStage {
+                            shutterBar
+                        } else {
+                            stageControls(isLandscape: false)
+                        }
+                    }
+                    .frame(height: 102)
                 }
             }
             // 横屏右侧控制区收窄，把宽度让给取景框。
@@ -133,8 +126,30 @@ struct PhotoTranslateView: View {
         )
     }
 
+    /// 取景框内容：拍照后不跳页，直接在取景框内冻结照片、播放识别动画并叠加译文。
     @ViewBuilder
     private var viewfinderContent: some View {
+        switch translator.stage {
+        case .camera:
+            cameraLiveContent
+        case .processing(let image, let step):
+            capturedPhoto(image)
+                .overlay { ScanAnimationOverlay(step: step) }
+        case .result(let image, let result):
+            capturedPhoto(image, lines: result.lines)
+                .overlay(alignment: .top) {
+                    detectedBadge(result)
+                        .padding(.top, 16)
+                        .padding(.horizontal, 16)
+                }
+        case .failure(let image, let message):
+            capturedPhoto(image)
+                .overlay { failureOverlay(message) }
+        }
+    }
+
+    @ViewBuilder
+    private var cameraLiveContent: some View {
         switch camera.state {
         case .ready:
             CameraPreviewView(
@@ -332,102 +347,36 @@ struct PhotoTranslateView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - 结果页
+    // MARK: - 拍照后（取景框内叠加）
 
-    @ViewBuilder
-    private func reviewStage<Content: View>(
-        image: UIImage,
-        lines: [PhotoTranslator.TranslatedLine] = [],
-        isLandscape: Bool,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        if isLandscape {
-            // 横屏：左侧照片，右侧原文 / 译文与重新拍照。
-            HStack(alignment: .top, spacing: 16) {
-                photoCard(image, lines: lines, fillsHeight: true)
-                ScrollView {
-                    VStack(spacing: 12) {
-                        content()
-                        retakeButton
-                            .padding(.top, 2)
-                    }
-                    .padding(.vertical, 4)
-                }
-                .scrollIndicators(.hidden)
-                .frame(width: 300)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        } else {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(spacing: 14) {
-                        photoCard(image, lines: lines)
-                        content()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
-                }
-                .scrollIndicators(.hidden)
-                retakeBar
-            }
-        }
-    }
-
-    /// 照片卡片：识别完成后在对应文字位置覆盖模糊底板并叠加译文；无译文时只展示照片。
-    private func photoCard(
+    /// 冻结的取景画面：按照片铺满取景框（与相机预览一致），有译文时在对应文字位置叠加译文。
+    private func capturedPhoto(
         _ image: UIImage,
-        lines: [PhotoTranslator.TranslatedLine] = [],
-        fillsHeight: Bool = false
+        lines: [PhotoTranslator.TranslatedLine] = []
     ) -> some View {
-        ZStack {
-            Color.black.opacity(0.06)
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-            if !lines.isEmpty {
-                GeometryReader { geometry in
-                    let imageRect = Self.fittedRect(imageSize: image.size, in: geometry.size)
+        GeometryReader { geometry in
+            ZStack {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                if !lines.isEmpty {
+                    let imageRect = Self.filledRect(imageSize: image.size, in: geometry.size)
                     ForEach(lines) { line in
-                        let boxWidth = max(line.box.width * imageRect.width + 6, 12)
-                        let boxHeight = max(line.box.height * imageRect.height + 4, 12)
-                        let centerX = imageRect.minX + line.box.midX * imageRect.width
-                        let centerY = imageRect.minY + (1 - line.box.midY) * imageRect.height
-                        let fontSize = min(max(boxHeight * 0.58, 8), 22)
-                        Text(line.translated)
-                            .font(.system(size: fontSize, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.4)
-                            .padding(.horizontal, 2)
-                            .frame(width: boxWidth, height: boxHeight)
-                            .background(
-                                .ultraThinMaterial,
-                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            )
-                            .environment(\.colorScheme, .dark)
-                            .position(x: centerX, y: centerY)
+                        TranslatedLineChip(line: line, imageRect: imageRect)
                     }
                 }
             }
         }
-        .aspectRatio(max(image.size.width, 1) / max(image.size.height, 1), contentMode: .fit)
-        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : 300)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-        )
     }
 
-    /// 照片按 scaledToFit 放入容器后实际占据的矩形。
-    private static func fittedRect(imageSize: CGSize, in container: CGSize) -> CGRect {
+    /// 照片按 scaledToFill 铺满容器后，图片实际占据的矩形（超出容器的部分被裁剪）。
+    private static func filledRect(imageSize: CGSize, in container: CGSize) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0, container.width > 0, container.height > 0 else {
             return CGRect(origin: .zero, size: container)
         }
-        let scale = min(container.width / imageSize.width, container.height / imageSize.height)
+        let scale = max(container.width / imageSize.width, container.height / imageSize.height)
         let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         return CGRect(
             x: (container.width - size.width) / 2,
@@ -437,20 +386,188 @@ struct PhotoTranslateView: View {
         )
     }
 
-    private func processingCard(_ step: PhotoTranslator.Step) -> some View {
-        HStack(spacing: 12) {
-            ProgressView()
-            VStack(alignment: .leading, spacing: 2) {
-                Text(step == .recognizing ? "正在识别文字…" : "正在翻译…")
-                    .font(.system(size: 16, weight: .semibold))
-                Text(step == .recognizing ? "在本机识别照片中的文字" : "在本机翻译，不上传照片和文字")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+    private func detectedBadge(_ result: PhotoTranslator.Result) -> some View {
+        let text: String = {
+            if let detected = result.detectedSource {
+                return "检测到 \(detected.displayName) · 译文 → \(result.targetLanguage.displayName)"
             }
-            Spacer(minLength: 0)
+            return "译文 → \(result.targetLanguage.displayName)"
+        }()
+        return Text(text)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color.black.opacity(0.55), in: Capsule())
+    }
+
+    private func failureOverlay(_ message: String) -> some View {
+        ZStack {
+            Color.black.opacity(0.3)
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.orange)
+                Text("翻译未完成")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
+            .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 24)
         }
-        .padding(16)
-        .background(cardBackground)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - 拍照后的操作区
+
+    @ViewBuilder
+    private func stageControls(isLandscape: Bool) -> some View {
+        switch translator.stage {
+        case .camera:
+            shutterBar
+        case .processing:
+            processingControl
+        case .result(_, let result):
+            resultControls(result, isLandscape: isLandscape)
+        case .failure:
+            failureControls(isLandscape: isLandscape)
+        }
+    }
+
+    private var processingControl: some View {
+        ProgressView()
+            .tint(Palette.blue)
+            .controlSize(.large)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+    }
+
+    @ViewBuilder
+    private func resultControls(_ result: PhotoTranslator.Result, isLandscape: Bool) -> some View {
+        let height: CGFloat = isLandscape ? 42 : 48
+        if isLandscape {
+            VStack(spacing: 8) {
+                primaryAction("重新拍照", systemImage: "camera.fill", height: height) { retake() }
+                secondaryAction(
+                    copied ? "已复制" : "复制译文",
+                    systemImage: copied ? "checkmark" : "doc.on.doc",
+                    tint: copied ? Palette.teal : .primary,
+                    height: height
+                ) { copy(result.translatedText) }
+                secondaryAction("原文与译文", systemImage: "doc.text", height: height) {
+                    showFullText = true
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                secondaryAction(
+                    copied ? "已复制" : "复制译文",
+                    systemImage: copied ? "checkmark" : "doc.on.doc",
+                    tint: copied ? Palette.teal : .primary,
+                    height: height
+                ) { copy(result.translatedText) }
+                secondaryAction("全文", systemImage: "doc.text", height: height) {
+                    showFullText = true
+                }
+                primaryAction("重新拍照", systemImage: "camera.fill", height: height) { retake() }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func failureControls(isLandscape: Bool) -> some View {
+        primaryAction("重新拍照", systemImage: "camera.fill", height: isLandscape ? 42 : 48) { retake() }
+            .padding(.horizontal, isLandscape ? 0 : 16)
+    }
+
+    private func primaryAction(
+        _ title: String,
+        systemImage: String,
+        height: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(Palette.blue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func secondaryAction(
+        _ title: String,
+        systemImage: String,
+        tint: Color = .primary,
+        height: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 原文与译文
+
+    @ViewBuilder
+    private var fullTextSheet: some View {
+        if case .result(_, let result) = translator.stage {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 14) {
+                        sourceCard(result)
+                        translationCard(result)
+                    }
+                    .padding(16)
+                }
+                .scrollIndicators(.hidden)
+                .background(Color(uiColor: .systemGroupedBackground))
+                .navigationTitle("原文与译文")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { showFullText = false }
+                    }
+                }
+            }
+        }
     }
 
     private func sourceCard(_ result: PhotoTranslator.Result) -> some View {
@@ -521,56 +638,10 @@ struct PhotoTranslateView: View {
         .background(cardBackground)
     }
 
-    private func failureCard(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.orange)
-                Text("翻译未完成")
-                    .font(.system(size: 16, weight: .semibold))
-            }
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(cardBackground)
-    }
-
     private var cardBackground: some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
             .fill(Color(uiColor: .secondarySystemGroupedBackground))
             .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
-    }
-
-    private var retakeButton: some View {
-        Button(action: retake) {
-            HStack(spacing: 6) {
-                Image(systemName: "camera.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                Text("重新拍照")
-                    .font(.system(size: 17, weight: .semibold))
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background(Palette.blue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var retakeBar: some View {
-        retakeButton
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
-            .background(
-                Color(uiColor: .systemGroupedBackground)
-                    .ignoresSafeArea(edges: .bottom)
-            )
     }
 
     // MARK: - 操作
@@ -589,6 +660,7 @@ struct PhotoTranslateView: View {
     private func retake() {
         copyResetTask?.cancel()
         copied = false
+        showFullText = false
         translator.reset()
         camera.start()
     }
@@ -607,6 +679,106 @@ struct PhotoTranslateView: View {
     private func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
+    }
+}
+
+// MARK: - 识别动画与译文叠加
+
+/// 识别 / 翻译进行中的取景动画：扫描光带上下往复、四角标线呼吸闪烁，底部显示当前步骤。
+private struct ScanAnimationOverlay: View {
+    let step: PhotoTranslator.Step
+    @State private var atBottom = false
+    @State private var pulse = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let bandHeight: CGFloat = 110
+            let travel = max(geometry.size.height - bandHeight, 0)
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.18)
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [Palette.blue.opacity(0), Palette.blue.opacity(0.42)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: bandHeight)
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(Color.white)
+                            .frame(height: 2)
+                            .shadow(color: Palette.blue, radius: 6)
+                            .shadow(color: Palette.blue.opacity(0.9), radius: 14)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .offset(y: atBottom ? travel : 0)
+                ScanCorners()
+                    .stroke(
+                        Palette.blue.opacity(pulse ? 0.95 : 0.5),
+                        style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
+                    )
+                    .padding(52)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(0.85)
+                        Text(step == .recognizing ? "正在识别文字…" : "正在翻译…")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .padding(.bottom, 16)
+                }
+            }
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: true)) {
+                    atBottom = true
+                    pulse = true
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// 叠加在照片对应文字位置上的译文条目：出现时淡入并轻微放大。
+private struct TranslatedLineChip: View {
+    let line: PhotoTranslator.TranslatedLine
+    let imageRect: CGRect
+    @State private var shown = false
+
+    var body: some View {
+        let boxWidth = max(line.box.width * imageRect.width + 6, 12)
+        let boxHeight = max(line.box.height * imageRect.height + 4, 12)
+        let centerX = imageRect.minX + line.box.midX * imageRect.width
+        let centerY = imageRect.minY + (1 - line.box.midY) * imageRect.height
+        let fontSize = min(max(boxHeight * 0.58, 8), 22)
+        Text(line.translated)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.4)
+            .padding(.horizontal, 2)
+            .frame(width: boxWidth, height: boxHeight)
+            .background(
+                .ultraThinMaterial,
+                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+            )
+            .environment(\.colorScheme, .dark)
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown ? 1 : 0.92)
+            .position(x: centerX, y: centerY)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.26).delay(Double(line.id % 6) * 0.035)) {
+                    shown = true
+                }
+            }
     }
 }
 
