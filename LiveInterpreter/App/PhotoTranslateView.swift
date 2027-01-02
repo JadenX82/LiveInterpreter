@@ -217,19 +217,55 @@ struct PhotoTranslateView: View {
         ZStack {
             ScanCorners()
                 .stroke(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                .padding(44)
-            VStack {
+                .padding(52)
+                .allowsHitTesting(false)
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    if camera.supportsMacro {
+                        macroButton
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.trailing, 12)
                 Spacer(minLength: 0)
-                Text("将文字放入取景框内，点按快门拍照")
+                Text(camera.isMacroEnabled ? "微距模式：靠近文字，点按快门拍照" : "将文字放入取景框内，点按快门拍照")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(Color.black.opacity(0.45), in: Capsule())
                     .padding(.bottom, 16)
+                    .allowsHitTesting(false)
             }
         }
-        .allowsHitTesting(false)
+    }
+
+    private var macroButton: some View {
+        Button {
+            camera.setMacro(!camera.isMacroEnabled)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "camera.macro")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("微距")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(
+                camera.isMacroEnabled ? Palette.blue : Color.black.opacity(0.45),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(camera.isMacroEnabled ? 0 : 0.25), lineWidth: 1)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(camera.isMacroEnabled ? "关闭微距模式" : "开启微距模式")
     }
 
     private var languageRow: some View {
@@ -634,6 +670,10 @@ private struct CameraPreviewView: UIViewRepresentable {
         func attach(device: AVCaptureDevice?) {
             guard let device, self.device !== device else { return }
             self.device = device
+            // 切换镜头（广角 ⇄ 超广角微距）时按新设备重建旋转协调器。
+            rotationCoordinator = nil
+            previewAngleObservation = nil
+            captureAngleObservation = nil
             buildCoordinatorIfNeeded()
         }
 

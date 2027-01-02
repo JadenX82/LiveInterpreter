@@ -631,10 +631,7 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
         case .conversation: return [Palette.teal, Palette.green]
         case .immersive: return [Palette.indigo, Palette.purple]
         case .photoTranslate:
-            return [
-                Color(red: 0.98, green: 0.56, blue: 0.24),
-                Color(red: 0.93, green: 0.35, blue: 0.45)
-            ]
+            return [Palette.blue, Palette.indigo]
         }
     }
 

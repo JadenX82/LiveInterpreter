@@ -14,6 +14,10 @@ final class CameraController: NSObject, ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var isCapturing = false
+    /// 后置超广角可用（可聚焦更近的文字，用于微距模式）。
+    @Published private(set) var supportsMacro = false
+    /// 是否已切换到超广角微距镜头。
+    @Published private(set) var isMacroEnabled = false
 
     /// 预览与采集共用的会话；CameraPreviewView 直接挂载该会话。
     let session = AVCaptureSession()
@@ -25,6 +29,10 @@ final class CameraController: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private var isConfigured = false
     private var photoCompletion: ((UIImage?) -> Void)?
+    /// 以下设备与输入只在 sessionQueue 上读写。
+    private var wideDevice: AVCaptureDevice?
+    private var macroDevice: AVCaptureDevice?
+    private var currentInput: AVCaptureDeviceInput?
     /// 拍照旋转角度：由预览层的 RotationCoordinator 跟随设备朝向更新，默认竖屏 90°。
     private var captureRotationAngle: CGFloat = 90
 
@@ -67,6 +75,25 @@ final class CameraController: NSObject, ObservableObject {
         captureRotationAngle = angle
     }
 
+    /// 切换微距模式：普通模式用广角主摄，微距模式换超广角（可近距离对焦文字）。主线程调用。
+    func setMacro(_ enabled: Bool) {
+        guard supportsMacro, enabled != isMacroEnabled else { return }
+        isMacroEnabled = enabled
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            let target = enabled ? self.macroDevice : self.wideDevice
+            guard let target, self.isConfigured, self.switchInput(to: target) else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.isMacroEnabled = !enabled
+                }
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.device = target
+            }
+        }
+    }
+
     /// 拍照；回调在主线程，失败时 `image` 为 nil。
     func capturePhoto(completion: @escaping (UIImage?) -> Void) {
         guard state == .ready, !isCapturing else { return }
@@ -107,12 +134,15 @@ final class CameraController: NSObject, ObservableObject {
     }
 
     private func configureSession() -> Bool {
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-            ?? AVCaptureDevice.default(for: .video)
-        else {
+        let backWide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        guard let device = backWide ?? AVCaptureDevice.default(for: .video) else {
             setState(.unavailable)
             return false
         }
+        // 只有后置主摄存在时才启用后置超广角作为微距镜头。
+        let ultraWide = backWide == nil
+            ? nil
+            : AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
         let input: AVCaptureDeviceInput
         do {
             input = try AVCaptureDeviceInput(device: device)
@@ -129,6 +159,9 @@ final class CameraController: NSObject, ObservableObject {
         }
         session.addInput(input)
         session.addOutput(photoOutput)
+        self.wideDevice = device
+        self.macroDevice = ultraWide
+        self.currentInput = input
         // AVCapturePhotoOutput 默认最高质量为 .balanced；不先提升就请求 .quality 会抛 NSInvalidArgumentException 闪退。
         photoOutput.maxPhotoQualityPrioritization = .quality
         // 默认竖屏 90°；横屏时由预览层的 RotationCoordinator 在拍照前更新。
@@ -139,9 +172,31 @@ final class CameraController: NSObject, ObservableObject {
         session.commitConfiguration()
         DispatchQueue.main.async { [weak self] in
             self?.device = device
+            self?.supportsMacro = ultraWide != nil
         }
         isConfigured = true
         return true
+    }
+
+    /// 在同一会话里替换摄像头输入（需在 sessionQueue 调用）；失败时回滚原输入。
+    private func switchInput(to device: AVCaptureDevice) -> Bool {
+        guard let currentInput, currentInput.device !== device else { return false }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.removeInput(currentInput)
+        do {
+            let newInput = try AVCaptureDeviceInput(device: device)
+            guard session.canAddInput(newInput) else {
+                session.addInput(currentInput)
+                return false
+            }
+            session.addInput(newInput)
+            self.currentInput = newInput
+            return true
+        } catch {
+            session.addInput(currentInput)
+            return false
+        }
     }
 
     private func setState(_ newState: State) {
