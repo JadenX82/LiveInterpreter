@@ -85,10 +85,19 @@ enum PipEmptyState: Equatable {
 
 /// 浮窗字幕版式：
 /// - transcript：音视频翻译，原文 + 分割线 + 译文两个窗格逐词揭示、写满后整行上滚；
-/// - screenTranslation：屏幕内容翻译，只显示译文字幕、无原文与分割线，整段静态排版不上滚。
+/// - screenTranslation：屏幕内容翻译，顶部选区小地图 + 下方只显示译文字幕（无原文与分割线），
+///   译文按原句换行、整段静态排版不上滚。
 enum PipRenderMode: Equatable {
     case transcript
     case screenTranslation
+}
+
+/// 屏幕内容翻译：浮窗顶部选区小地图的数据。
+struct PipSelectionMap: Equatable {
+    /// 选区矩形，归一化 0...1，原点在左上角。
+    var rect: CGRect
+    /// 共享画面的宽高比（宽 / 高），决定小地图外框形状。
+    var screenAspect: CGFloat
 }
 
 /// 把字幕行列表渲染成画中画视频帧（CMSampleBuffer）。
@@ -189,6 +198,8 @@ final class SubtitlePipRenderer {
     ///   - size: 渲染像素尺寸（已是显示尺寸的若干倍，缩小显示后依然清晰）。
     ///   - pts: 该帧的展示时间戳，需单调递增。
     ///   - emptyState: 尚无文字时显示的引导样式（音频聆听 / 屏幕内容翻译的选择翻译区）。
+    ///   - mode: 字幕版式（音视频双窗格 / 屏幕内容翻译）。
+    ///   - selectionMap: 屏幕内容翻译顶部选区小地图数据；nil 时不绘制小地图。
     func makeFrame(
         lines: [PipSubtitleLine],
         liveSource: String,
@@ -197,7 +208,8 @@ final class SubtitlePipRenderer {
         size: CGSize,
         pts: CMTime,
         emptyState: PipEmptyState = .audio,
-        mode: PipRenderMode = .transcript
+        mode: PipRenderMode = .transcript,
+        selectionMap: PipSelectionMap? = nil
     ) -> CMSampleBuffer? {
         guard size.width > 0, size.height > 0 else { return nil }
         guard let image = renderImage(
@@ -207,7 +219,8 @@ final class SubtitlePipRenderer {
             appearance: appearance,
             size: size,
             emptyState: emptyState,
-            mode: mode
+            mode: mode,
+            selectionMap: selectionMap
         ),
         let pixelBuffer = makePixelBuffer(from: image, size: size)
         else { return nil }
@@ -223,7 +236,8 @@ final class SubtitlePipRenderer {
         appearance: PipAppearance,
         size: CGSize,
         emptyState: PipEmptyState,
-        mode: PipRenderMode
+        mode: PipRenderMode,
+        selectionMap: PipSelectionMap?
     ) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -270,6 +284,62 @@ final class SubtitlePipRenderer {
             }
             let hasLiveText = !liveSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !liveTranslation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+            // 屏幕内容翻译：顶部选区小地图 + 下方静态译文（无原文、无分割线）。
+            // 译文按原句换行、整段适配不滚动；尚无文字时小地图照常显示，下方显示引导文案。
+            if mode == .screenTranslation {
+                sourceScroll = ScrollChannel()
+                translationScroll = ScrollChannel()
+                isAnimating = false
+                let mapHeight = selectionMap == nil ? 0 : (contentRect.height * 0.28).rounded()
+                let mapGap = max(6, size.height * 0.022)
+                let textTop = contentRect.minY
+                    + (mapHeight > 0 ? mapHeight + mapGap : max(6, size.height * 0.026))
+                let textRect = CGRect(
+                    x: contentRect.minX,
+                    y: textTop,
+                    width: contentRect.width,
+                    height: max(1, contentRect.maxY - textTop)
+                )
+                if let selectionMap, mapHeight > 0 {
+                    drawSelectionMap(
+                        selectionMap,
+                        in: CGRect(
+                            x: contentRect.minX,
+                            y: contentRect.minY,
+                            width: contentRect.width,
+                            height: mapHeight
+                        ),
+                        colors: colors,
+                        size: size
+                    )
+                }
+                guard hasHistoryText || hasLiveText else {
+                    hasRendered = false
+                    drawEmptyState(in: textRect, colors: colors, size: size, state: emptyState)
+                    return
+                }
+                let translation: String = {
+                    let live = liveTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !live.isEmpty { return live }
+                    return lines
+                        .map { $0.translation.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n")
+                }()
+                // 译文基准字号比双窗格模式再放大一档，缩到可读下限后不再继续缩小（超出部分截断）。
+                let baseScreen = max(16, size.height * appearance.fontSize.translationScale * 1.25)
+                drawStaticTranslation(
+                    translation,
+                    in: textRect,
+                    colors: colors,
+                    baseFontSize: baseScreen,
+                    minimumFontSize: max(12, baseScreen * 0.72)
+                )
+                hasRendered = true
+                return
+            }
+
             guard hasHistoryText || hasLiveText else {
                 sourceScroll = ScrollChannel()
                 translationScroll = ScrollChannel()
@@ -286,36 +356,6 @@ final class SubtitlePipRenderer {
 
             let baseTranslation = max(14, size.height * appearance.fontSize.translationScale)
             let baseSource = max(12, baseTranslation * 0.80)
-
-            // 屏幕内容翻译：只画译文字幕（无原文、无分割线），整段静态适配、不逐词揭示也不上滚。
-            if mode == .screenTranslation {
-                sourceScroll = ScrollChannel()
-                translationScroll = ScrollChannel()
-                let translation: String = {
-                    let live = liveTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !live.isEmpty { return live }
-                    return lines
-                        .map { $0.translation.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                        .joined(separator: "\n")
-                }()
-                let textTop = contentRect.minY + textTopPadding
-                let paneRect = CGRect(
-                    x: contentRect.minX,
-                    y: textTop,
-                    width: contentRect.width,
-                    height: max(1, contentRect.maxY - textTop)
-                )
-                drawStaticTranslation(
-                    translation,
-                    in: paneRect,
-                    colors: colors,
-                    baseFontSize: baseTranslation
-                )
-                isAnimating = false
-                hasRendered = true
-                return
-            }
 
             var sourceChannel = sourceScroll
             var translationChannel = translationScroll
@@ -404,25 +444,31 @@ final class SubtitlePipRenderer {
         }
     }
 
-    /// 静态译文绘制（屏幕内容翻译）：从基准字号起逐步缩小，让整段译文完整放进内容区；
-    /// 不滚动、不逐词漏出，文字直接一次性上屏。缩到下限仍放不下时尾部截断。
+    /// 静态译文绘制（屏幕内容翻译）：按原句换行（句间保留换行符，句内按宽度折行、遵守中文避头尾规则），
+    /// 从基准字号起逐步缩小让整段译文放进内容区；不滚动、不逐词漏出，文字直接一次性上屏。
+    /// 缩到可读下限仍放不下时不再继续缩小，尾部截断。
     private func drawStaticTranslation(
         _ text: String,
         in rect: CGRect,
         colors: PipColors,
-        baseFontSize: CGFloat
+        baseFontSize: CGFloat,
+        minimumFontSize: CGFloat
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, rect.width > 1, rect.height > 1 else { return }
-        let minSize = max(10, baseFontSize * 0.45)
+        let minSize = max(10, minimumFontSize)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
+        // 遵守中日韩文本换行规则（标点不落行首、数字与拉丁词不拆开）。
+        paragraph.lineBreakStrategy = .standard
         var size = baseFontSize
         var attributed = NSAttributedString()
         var measuredHeight: CGFloat = 0
         while true {
             let font = UIFont.systemFont(ofSize: size, weight: .regular)
             paragraph.lineSpacing = max(1, size * Self.lineSpacingRatio)
+            // 句间（段落）间距与句内行距一致，整段排版疏密均匀。
+            paragraph.paragraphSpacing = max(1, size * Self.lineSpacingRatio)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: colors.primaryText,
@@ -442,6 +488,60 @@ final class SubtitlePipRenderer {
             options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine],
             context: nil
         )
+    }
+
+    /// 屏幕内容翻译顶部：选区小地图。整屏轮廓 + 蓝色虚线选区框，与 App 内「选区」页的「待翻译区域」样式一致。
+    private func drawSelectionMap(
+        _ map: PipSelectionMap,
+        in band: CGRect,
+        colors: PipColors,
+        size: CGSize
+    ) {
+        guard band.width > 1, band.height > 1 else { return }
+        let aspect = min(max(map.screenAspect, 0.3), 4)
+        var mapWidth = band.height * aspect
+        var mapHeight = band.height
+        if mapWidth > band.width {
+            mapWidth = band.width
+            mapHeight = band.width / aspect
+        }
+        let screenRect = CGRect(
+            x: band.midX - mapWidth / 2,
+            y: band.midY - mapHeight / 2,
+            width: mapWidth,
+            height: mapHeight
+        )
+        let outlineWidth = max(1.5, size.height * 0.008)
+        let outline = UIBezierPath(
+            roundedRect: screenRect,
+            cornerRadius: min(screenRect.width, screenRect.height) * 0.12
+        )
+        colors.secondaryText.withAlphaComponent(0.14).setFill()
+        outline.fill()
+        colors.secondaryText.withAlphaComponent(0.42).setStroke()
+        outline.lineWidth = outlineWidth
+        outline.stroke()
+
+        let clamped = map.rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !clamped.isNull, clamped.width > 0, clamped.height > 0 else { return }
+        let selectionRect = CGRect(
+            x: screenRect.minX + clamped.minX * screenRect.width,
+            y: screenRect.minY + clamped.minY * screenRect.height,
+            width: clamped.width * screenRect.width,
+            height: clamped.height * screenRect.height
+        )
+        let selection = UIBezierPath(
+            roundedRect: selectionRect,
+            cornerRadius: max(2, min(selectionRect.width, selectionRect.height) * 0.12)
+        )
+        let blue = UIColor(red: 0.10, green: 0.38, blue: 0.98, alpha: 1)
+        blue.withAlphaComponent(0.20).setFill()
+        selection.fill()
+        blue.setStroke()
+        selection.lineWidth = max(2, size.height * 0.011)
+        let dash = max(4, size.height * 0.024)
+        selection.setLineDash([dash, dash * 0.66], count: 2, phase: 0)
+        selection.stroke()
     }
 
     // MARK: - 固定行文本流窗格
@@ -1117,7 +1217,7 @@ final class SubtitlePipRenderer {
         }
     }
 
-    /// 屏幕内容翻译空态：标题 + 提示文字（居中，不绘制选区框）。
+    /// 屏幕内容翻译空态：标题 + 提示文字（居中；选区小地图由顶部区域单独绘制）。
     private func drawRegionGuide(
         in rect: CGRect,
         colors: PipColors,

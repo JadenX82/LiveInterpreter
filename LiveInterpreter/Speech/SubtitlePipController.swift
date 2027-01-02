@@ -34,6 +34,14 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 字幕版式：音视频翻译为原文 + 译文双窗格，屏幕内容翻译只用译文静态显示。
     let renderMode: PipRenderMode
 
+    /// 屏幕内容翻译：浮窗顶部选区小地图的数据（选区 + 整屏宽高比），改动后立即重绘。
+    var selectionMap: PipSelectionMap? {
+        didSet {
+            guard selectionMap != oldValue else { return }
+            if isActive { refresh() }
+        }
+    }
+
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
     @Published var appearance: PipAppearance {
         didSet {
@@ -343,7 +351,8 @@ final class SubtitlePipController: NSObject, ObservableObject {
             size: renderSize,
             pts: pts,
             emptyState: emptyState,
-            mode: renderMode
+            mode: renderMode,
+            selectionMap: selectionMap
         ) else { return }
         displayLayer.flush()
         displayLayer.enqueue(sampleBuffer)

@@ -29,6 +29,10 @@ final class ScreenContentInterpreter: ObservableObject {
     private var direction: TranslationDirection = .foreignToChinese
     /// 当前选区（归一化 0...1，相对共享画面）。运行中可在 App 内调整，下一帧按新选区识别。
     private var selection: CGRect = ScreenSelectionStore.load()
+    /// 选区对应的屏幕方向；切换竖屏 / 横屏时同步，用于浮窗顶部小地图的默认外框比例。
+    private var selectionOrientation: ScreenOrientation = ScreenSelectionStore.loadOrientation()
+    /// 共享画面宽高比（宽 / 高）：默认按选区方向取示意比例，收到后台画面后按真实帧校正。
+    private var screenAspect: CGFloat = 0
     private var isCleaningUp = false
     private var pipStartTimeoutTask: Task<Void, Never>?
     private var warmupTask: Task<Void, Never>?
@@ -54,6 +58,7 @@ final class ScreenContentInterpreter: ObservableObject {
     }
 
     init() {
+        screenAspect = Self.defaultScreenAspect(for: selectionOrientation)
         // 画中画启动失败时转发到本对象，让界面能显示具体错误。
         pip.onError = { [weak self] message in
             Task { @MainActor [weak self] in
@@ -84,6 +89,8 @@ final class ScreenContentInterpreter: ObservableObject {
         self.sourceLanguage = sourceLanguage
         self.direction = direction
         self.selection = ScreenSelectionStore.clamped(selection)
+        syncSelectionOrientation()
+        syncSelectionMap()
         status = .preparing
         errorMessage = nil
         isProcessingFrame = false
@@ -208,17 +215,39 @@ final class ScreenContentInterpreter: ObservableObject {
         status = .idle
     }
 
-    /// 运行中调整选区：下一帧按新选区重新识别，旧译文立即失效。
+    /// 运行中调整选区：下一帧按新选区重新识别，旧译文立即失效；浮窗顶部小地图同步更新。
     func updateSelection(_ rect: CGRect) {
         let clamped = ScreenSelectionStore.clamped(rect)
-        guard clamped != selection else { return }
+        syncSelectionOrientation()
+        guard clamped != selection else {
+            syncSelectionMap()
+            return
+        }
         selection = clamped
         lastRecognizedText = ""
         pendingFrame = nil
         generation &+= 1
         pip.log("切换翻译区")
+        syncSelectionMap()
         guard status == .listening else { return }
         pip.updateLiveTranslation("", forSource: "")
+    }
+
+    /// 把当前选区与整屏宽高比同步到浮窗顶部小地图。
+    private func syncSelectionMap() {
+        pip.selectionMap = PipSelectionMap(rect: selection, screenAspect: screenAspect)
+    }
+
+    /// 竖屏 ↔ 横屏切换后恢复该方向的示意比例，下一帧收到共享画面后再按真实比例校正。
+    private func syncSelectionOrientation() {
+        let orientation = ScreenSelectionStore.loadOrientation()
+        guard orientation != selectionOrientation else { return }
+        selectionOrientation = orientation
+        screenAspect = Self.defaultScreenAspect(for: orientation)
+    }
+
+    private static func defaultScreenAspect(for orientation: ScreenOrientation) -> CGFloat {
+        orientation == .portrait ? 390.0 / 844.0 : 844.0 / 390.0
     }
 
     // MARK: - 采集回调
@@ -323,6 +352,14 @@ final class ScreenContentInterpreter: ObservableObject {
     private func handleFrame(_ image: CGImage) {
         // 只识别后台（已最小化）时的画面；前台时直接丢弃，画中画保持提示文案。
         guard status == .listening, isAppInBackground else { return }
+        // 后台共享画面反映其他 App 的实际方向：按真实帧宽高比校正小地图外框。
+        if image.height > 0 {
+            let aspect = CGFloat(image.width) / CGFloat(image.height)
+            if abs(aspect - screenAspect) > 0.02 {
+                screenAspect = aspect
+                syncSelectionMap()
+            }
+        }
         if isProcessingFrame {
             pendingFrame = image
             return
@@ -365,17 +402,29 @@ final class ScreenContentInterpreter: ObservableObject {
         generation &+= 1
         let currentGeneration = generation
         do {
-            let translation = try await translator.translate(text)
+            // 按原句切分后逐句翻译，浮窗里每句译文独立成行（句内超宽再自动折行），
+            // 避免 OCR 视觉折行把同一句译文切碎。
+            let sentences = Self.sentenceSegments(fromOCRText: text)
+            let translated: [String]
+            if sentences.count > 1 {
+                translated = try await translator.translateBatch(sentences)
+            } else {
+                translated = [try await translator.translate(text)]
+            }
+            let translation = translated
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
             guard status == .listening,
                   isAppInBackground,
                   generation == currentGeneration,
                   !translation.isEmpty
             else { return }
             lastRecognizedText = text
-            // 屏幕内容翻译的浮窗只显示译文：直接把整段译文一次性上屏。
+            // 屏幕内容翻译的浮窗只显示译文：按原句换行的整段译文一次性上屏。
             pip.updateLiveTranslation(translation, forSource: text)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
-            pip.log("屏幕识别翻译（\(text.count)字，端到端 +\(ms)ms）：\(Self.preview(translation))")
+            pip.log("屏幕识别翻译（\(text.count)字，\(sentences.count)句，端到端 +\(ms)ms）：\(Self.preview(translation))")
         } catch {
             pip.log("翻译失败：\(error.localizedDescription)")
         }
@@ -399,6 +448,116 @@ final class ScreenContentInterpreter: ObservableObject {
     private static func preview(_ text: String) -> String {
         let flat = text.replacingOccurrences(of: "\n", with: " / ")
         return flat.count > 40 ? String(flat.prefix(40)) + "…" : flat
+    }
+
+    // MARK: - OCR 文本 → 原文句子
+
+    /// 把屏幕 OCR 文本整理成「原文句子」数组，供逐句翻译并在浮窗里按原句换行：
+    /// 1. 按换行拆出 OCR 的视觉行；
+    /// 2. 把视觉折行拼回段落（行尾连字符去连字符、中文直接相连、拉丁文之间补空格）；
+    /// 3. 按句末标点切句（排除小数点与常见缩写）；整段没有任何句末标点时退回按 OCR 行分段。
+    static func sentenceSegments(fromOCRText text: String) -> [String] {
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return [] }
+
+        var paragraph = ""
+        for line in lines {
+            guard let last = paragraph.last, let first = line.first else {
+                paragraph += line
+                continue
+            }
+            if last == "-", first.isLowercase {
+                paragraph.removeLast()
+                paragraph += line
+            } else if Self.isCJKText(last) || Self.isCJKText(first) {
+                paragraph += line
+            } else {
+                paragraph += " " + line
+            }
+        }
+
+        let sentences = Self.splitSentences(paragraph)
+        if sentences.count > 1 || Self.containsSentenceTerminator(paragraph) {
+            return sentences
+        }
+        return lines
+    }
+
+    /// 按句末标点切句；紧跟的闭引号 / 闭括号并入前一句。
+    private static func splitSentences(_ text: String) -> [String] {
+        let chars = Array(text)
+        var sentences: [String] = []
+        var current = ""
+        var index = 0
+        while index < chars.count {
+            current.append(chars[index])
+            let isTerminator = Self.isSentenceTerminator(chars, at: index)
+            index += 1
+            guard isTerminator else { continue }
+            while index < chars.count, Self.closingSentencePunctuation.contains(chars[index]) {
+                current.append(chars[index])
+                index += 1
+            }
+            let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { sentences.append(trimmed) }
+            current = ""
+        }
+        let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { sentences.append(tail) }
+        return sentences
+    }
+
+    private static let sentenceTerminators: Set<Character> = ["。", "！", "？", "!", "?", "；", ";"]
+    private static let closingSentencePunctuation: Set<Character> = [
+        "”", "’", "」", "』", "）", "】", "》", "〉", ")", "]", "}", "\""
+    ]
+    /// 常见英文缩写：其后句点不视为句末。
+    private static let sentenceAbbreviations: Set<String> = [
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "no", "fig",
+        "etc", "eg", "ie", "e.g", "i.e", "a.m", "p.m", "u.s", "u.k"
+    ]
+
+    private static func isSentenceTerminator(_ chars: [Character], at index: Int) -> Bool {
+        let character = chars[index]
+        if sentenceTerminators.contains(character) { return true }
+        guard character == "." else { return false }
+        // 小数点（3.5）、域名 / 编号中的句点不切句：后面不是空白或已是文本结尾。
+        if index > 0, chars[index - 1].isNumber { return false }
+        if index + 1 < chars.count {
+            let next = chars[index + 1]
+            guard next.isWhitespace || next.isNewline else { return false }
+        }
+        var start = index
+        while start > 0, (chars[start - 1].isLetter || chars[start - 1] == ".") {
+            start -= 1
+        }
+        let word = String(chars[start..<index]).lowercased()
+        if sentenceAbbreviations.contains(word) { return false }
+        // 单个大写字母（人名缩写 J. / 机构缩写 U.S. 等）后的句点不切句。
+        if word.count == 1, let only = chars[start..<index].first, only.isUppercase { return false }
+        return true
+    }
+
+    private static func containsSentenceTerminator(_ text: String) -> Bool {
+        let chars = Array(text)
+        for index in chars.indices where Self.isSentenceTerminator(chars, at: index) {
+            return true
+        }
+        return false
+    }
+
+    private static func isCJKText(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        let value = scalar.value
+        return (0x3000...0x303F).contains(value)
+            || (0x4E00...0x9FFF).contains(value)
+            || (0x3400...0x4DBF).contains(value)
+            || (0x3040...0x30FF).contains(value)
+            || (0xAC00...0xD7AF).contains(value)
+            || (0xFF00...0xFFEF).contains(value)
     }
 
     // MARK: - 清理
