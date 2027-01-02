@@ -468,6 +468,7 @@ struct PhotoTranslateView: View {
             }
             .padding(.horizontal, 16)
         }
+        .padding(.top, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
