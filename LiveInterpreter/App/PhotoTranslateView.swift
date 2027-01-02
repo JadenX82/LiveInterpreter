@@ -75,15 +75,17 @@ struct PhotoTranslateView: View {
 
     /// 顶栏：左侧返回，右侧语言选择栏（不显示页面标题）。
     private var topBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             HeaderXButton(accessibilityLabel: "返回", action: handleBack)
+            Spacer(minLength: 4)
             headerLanguageRow
                 .disabled(!isCameraStage)
                 .opacity(isCameraStage ? 1 : 0.45)
-                .padding(.trailing, 14)
+            Spacer(minLength: 4)
         }
         .frame(height: 44)
         .padding(.leading, 4)
+        .padding(.trailing, 16)
     }
 
     /// 仅竖屏布局：拍照翻译页锁定竖屏，不再有横屏排布。
@@ -123,9 +125,11 @@ struct PhotoTranslateView: View {
         switch translator.stage {
         case .camera:
             cameraLiveContent
+                .transition(.opacity)
         case .processing(let image, let step):
             capturedPhoto(image)
                 .overlay { ScanAnimationOverlay(step: step) }
+                .transition(.opacity)
         case .result(let image, let result):
             capturedPhoto(image, lines: result.lines)
                 .overlay(alignment: .top) {
@@ -133,9 +137,11 @@ struct PhotoTranslateView: View {
                         .padding(.top, 16)
                         .padding(.horizontal, 16)
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
         case .failure(let image, let message):
             capturedPhoto(image)
                 .overlay { failureOverlay(message) }
+                .transition(.opacity)
         }
     }
 
@@ -281,8 +287,7 @@ struct PhotoTranslateView: View {
                     .foregroundStyle(.secondary)
             }
             .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 34)
+            .frame(width: 106, height: 34)
             .background(
                 Color(uiColor: .secondarySystemGroupedBackground),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -421,12 +426,16 @@ struct PhotoTranslateView: View {
         switch translator.stage {
         case .camera:
             shutterBar
+                .transition(.opacity)
         case .processing:
             processingControl
+                .transition(.opacity)
         case .result(_, let result):
             resultControls(result)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
         case .failure:
             failureControls
+                .transition(.opacity)
         }
     }
 
@@ -647,7 +656,10 @@ struct PhotoTranslateView: View {
         copyResetTask?.cancel()
         copied = false
         showFullText = false
-        translator.reset()
+        // 结果 / 识别画面淡出、实时取景淡入，避免点 X 后瞬间跳回取景。
+        withAnimation(.easeInOut(duration: 0.3)) {
+            translator.reset()
+        }
         camera.start()
     }
 
