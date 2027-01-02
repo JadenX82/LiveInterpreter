@@ -43,4 +43,20 @@ final class TranslationEngine {
         let response = try await session.translate(text)
         return response.targetText
     }
+
+    /// 批量翻译多行文本，返回顺序与入参一致；个别行缺失时回退原文。
+    func translateBatch(_ texts: [String]) async throws -> [String] {
+        guard !texts.isEmpty else { return [] }
+        let requests = texts.enumerated().map { index, text in
+            TranslationSession.Request(sourceText: text, clientIdentifier: String(index))
+        }
+        let responses = try await session.translations(from: requests)
+        var output = texts
+        for response in responses {
+            if let id = response.clientIdentifier, let index = Int(id), output.indices.contains(index) {
+                output[index] = response.targetText
+            }
+        }
+        return output
+    }
 }

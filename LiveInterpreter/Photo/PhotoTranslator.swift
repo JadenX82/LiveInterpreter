@@ -1,14 +1,28 @@
 import ImageIO
+import NaturalLanguage
 import Translation
 import UIKit
 
 /// 拍照翻译：照片在本机完成 Vision 文字识别 + 系统本地翻译，不联网、不上传。
-/// 语言方向与屏幕内容翻译一致：只支持中文与英语 / 日语 / 韩语互译，不支持自动识别。
+/// 源语言支持「自动识别」：自动判断照片中的中文 / 英语 / 日语 / 韩语，再按方向栏翻译。
 @MainActor
 final class PhotoTranslator: ObservableObject {
+    struct TranslatedLine: Identifiable, Equatable {
+        let id: Int
+        let text: String
+        let translated: String
+        /// Vision 归一化坐标（原点在左下），与照片显示区域对应。
+        let box: CGRect
+    }
+
     struct Result: Equatable {
         let sourceText: String
         let translatedText: String
+        let lines: [TranslatedLine]
+        /// 自动识别出的源语言；手动选择源语言时为 nil。
+        let detectedSource: LanguageChoice?
+        /// 实际使用的译文语言。
+        let targetLanguage: LanguageChoice
     }
 
     enum Step: Equatable {
@@ -26,62 +40,79 @@ final class PhotoTranslator: ObservableObject {
 
     @Published private(set) var stage: Stage = .camera
 
-    /// 当前外语与翻译方向（中文 ↔ 该外语）。
-    private(set) var sourceLanguage: SourceLanguage = .english
-    private(set) var direction: TranslationDirection = .foreignToChinese
+    /// 方向栏左侧（源语言，默认自动识别）与右侧（译文语言，默认中文）。
+    @Published private(set) var sourceChoice: LanguageChoice = .auto
+    @Published private(set) var targetChoice: LanguageChoice = .chinese
+
+    /// 最近选中的外语：自动识别到中文时译成它，也用于中文与外语之间切换方向。
+    private var lastForeign: SourceLanguage = .english
 
     private var translator: TranslationEngine?
+    private var translatorKey = ""
     private var generation = 0
 
-    /// 单次送往系统翻译的文本块上限，超长文档自动分块，避免单次请求过长。
-    private static let chunkLimit = 320
+    /// 行级批量翻译每批最多行数；照片长边缩到该像素内再做 OCR 与叠加显示。
+    private static let batchLimit = 24
+    private static let maxPixelDimension: CGFloat = 2400
 
     // MARK: - 语言方向（与同传 / 沉浸式一致）
 
-    /// 方向栏左侧（源语言）。
-    var sourceChoice: LanguageChoice {
-        direction == .foreignToChinese ? LanguageChoice(sourceLanguage: sourceLanguage) : .chinese
-    }
-
-    /// 方向栏右侧（译文语言）。
-    var targetChoice: LanguageChoice {
-        direction == .foreignToChinese ? .chinese : LanguageChoice(sourceLanguage: sourceLanguage)
-    }
-
-    /// 从语言面板选择源语言：选外语即「外语 → 中文」，选中文即「中文 → 外语」。
+    /// 从语言面板选择源语言：选自动识别 / 外语即翻译成中文，选中文即翻译成外语。
     func selectSourceLanguage(_ choice: LanguageChoice) {
-        if let foreign = choice.sourceLanguage {
-            sourceLanguage = foreign
-            direction = .foreignToChinese
-        } else if choice == .chinese {
-            direction = .chineseToForeign
-        } else {
-            return
+        switch choice {
+        case .auto:
+            sourceChoice = .auto
+            targetChoice = .chinese
+        case .chinese:
+            sourceChoice = .chinese
+            if targetChoice == .chinese {
+                targetChoice = LanguageChoice(sourceLanguage: lastForeign)
+            }
+        case .english, .japanese, .korean:
+            if let foreign = choice.sourceLanguage {
+                lastForeign = foreign
+                sourceChoice = choice
+                targetChoice = .chinese
+            }
         }
         invalidateTranslator()
     }
 
-    /// 从语言面板选择译文语言：选中文即「外语 → 中文」，选外语即「中文 → 该外语」。
+    /// 从语言面板选择译文语言：选中文即自动识别 / 外语 → 中文，选外语即中文 → 该外语。
     func selectTargetLanguage(_ choice: LanguageChoice) {
+        guard choice != .auto else { return }
         if let foreign = choice.sourceLanguage {
-            sourceLanguage = foreign
-            direction = .chineseToForeign
-        } else if choice == .chinese {
-            direction = .foreignToChinese
+            lastForeign = foreign
+            targetChoice = choice
+            sourceChoice = .chinese
         } else {
-            return
+            targetChoice = .chinese
+            if sourceChoice == .chinese {
+                sourceChoice = .auto
+            }
         }
         invalidateTranslator()
     }
 
-    /// 左右对调翻译方向（中文 ⇄ 当前外语）。
+    /// 左右对调翻译方向（自动识别到外语 → 中文；中文 ⇄ 当前外语）。
     func toggleDirection() {
-        direction = direction.isReverse ? .foreignToChinese : .chineseToForeign
+        if sourceChoice == .auto {
+            sourceChoice = .chinese
+            targetChoice = LanguageChoice(sourceLanguage: lastForeign)
+        } else {
+            let oldSource = sourceChoice
+            sourceChoice = targetChoice
+            targetChoice = oldSource
+            if let foreign = sourceChoice.sourceLanguage {
+                lastForeign = foreign
+            }
+        }
         invalidateTranslator()
     }
 
     private func invalidateTranslator() {
         translator = nil
+        translatorKey = ""
     }
 
     // MARK: - 拍照翻译
@@ -92,58 +123,162 @@ final class PhotoTranslator: ObservableObject {
         stage = .camera
     }
 
-    /// 处理一张刚拍下的照片：本机 OCR → 语言包检查 → 系统翻译。
+    /// 处理一张刚拍下的照片：本机 OCR → 语言判断 → 语言包检查 → 系统批量翻译（行级，供原图叠加）。
     func translate(image: UIImage) async {
         generation &+= 1
         let current = generation
-        stage = .processing(image: image, step: .recognizing)
-
-        guard let cgImage = image.cgImage else {
+        guard let upright = Self.uprightImage(image, maxDimension: Self.maxPixelDimension),
+              let cgImage = upright.cgImage else {
             stage = .failure(image: image, message: "照片读取失败，请重新拍摄。")
             return
         }
+        stage = .processing(image: upright, step: .recognizing)
 
-        let languages = ScreenTextRecognizer.recognitionLanguages(for: sourceLanguage, direction: direction)
-        let recognized = await ScreenTextRecognizer.recognizeText(
+        let languages: [String]?
+        switch sourceChoice {
+        case .auto:
+            // 让 Vision 自动判断文字语言（中 / 英 / 日 / 韩）。
+            languages = nil
+        case .chinese:
+            languages = ScreenTextRecognizer.recognitionLanguages(for: .english, direction: .chineseToForeign)
+        case .english, .japanese, .korean:
+            languages = ScreenTextRecognizer.recognitionLanguages(
+                for: sourceChoice.sourceLanguage ?? .english,
+                direction: .foreignToChinese
+            )
+        }
+        let recognized = await ScreenTextRecognizer.recognizeLines(
             in: cgImage,
-            orientation: image.cgImagePropertyOrientation,
             languages: languages
         )
         guard current == generation else { return }
 
-        let sourceText = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sourceText.isEmpty else {
-            stage = .failure(image: image, message: "未识别到文字，请对准文字重新拍摄。")
+        guard !recognized.isEmpty else {
+            stage = .failure(image: upright, message: "未识别到文字，请对准文字重新拍摄。")
             return
         }
 
-        stage = .processing(image: image, step: .translating)
+        let sourceText = recognized.map(\.text).joined(separator: "\n")
+        let detected = sourceChoice == .auto ? Self.detectLanguage(in: sourceText) : nil
+        let plan = resolvePlan(detected: detected)
+
+        stage = .processing(image: upright, step: .translating)
         do {
-            let engine = try await readyTranslator()
-            let translatedText = try await translateLongText(sourceText, using: engine)
+            let engine = try await readyTranslator(foreign: plan.foreign, direction: plan.direction)
+            var translated: [String] = []
+            for start in stride(from: 0, to: recognized.count, by: Self.batchLimit) {
+                let end = min(start + Self.batchLimit, recognized.count)
+                let batch = recognized[start..<end].map(\.text)
+                translated.append(contentsOf: try await engine.translateBatch(batch))
+            }
             guard current == generation else { return }
+
+            let lines = zip(recognized, translated).enumerated().map { index, pair in
+                TranslatedLine(
+                    id: index,
+                    text: pair.0.text,
+                    translated: pair.1.trimmingCharacters(in: .whitespacesAndNewlines),
+                    box: pair.0.box
+                )
+            }
+            let translatedText = lines.map(\.translated).joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             stage = .result(
-                image: image,
+                image: upright,
                 result: Result(
                     sourceText: sourceText,
-                    translatedText: translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    translatedText: translatedText,
+                    lines: lines,
+                    detectedSource: detected,
+                    targetLanguage: plan.target
                 )
             )
         } catch {
             guard current == generation else { return }
-            stage = .failure(image: image, message: error.localizedDescription)
+            stage = .failure(image: upright, message: error.localizedDescription)
         }
+    }
+
+    // MARK: - 语言判断与翻译方向
+
+    private struct Plan {
+        let foreign: SourceLanguage
+        let direction: TranslationDirection
+        let target: LanguageChoice
+    }
+
+    /// 结合方向栏与（自动识别时的）检测结果，确定实际翻译语言对。
+    private func resolvePlan(detected: LanguageChoice?) -> Plan {
+        switch sourceChoice {
+        case .auto:
+            if let detected, detected != .chinese, let foreign = detected.sourceLanguage {
+                return Plan(foreign: foreign, direction: .foreignToChinese, target: .chinese)
+            }
+            // 自动识别到中文：译为最近选中的外语（默认英语）。
+            let foreign = targetChoice.sourceLanguage ?? lastForeign
+            return Plan(
+                foreign: foreign,
+                direction: .chineseToForeign,
+                target: LanguageChoice(sourceLanguage: foreign)
+            )
+        case .chinese:
+            let foreign = targetChoice.sourceLanguage ?? lastForeign
+            return Plan(
+                foreign: foreign,
+                direction: .chineseToForeign,
+                target: LanguageChoice(sourceLanguage: foreign)
+            )
+        case .english, .japanese, .korean:
+            let foreign = sourceChoice.sourceLanguage ?? .english
+            return Plan(foreign: foreign, direction: .foreignToChinese, target: .chinese)
+        }
+    }
+
+    /// 判断文字主要语言：优先系统语言识别，失败时按字符集统计兜底。
+    private static func detectLanguage(in text: String) -> LanguageChoice {
+        if let dominant = NLLanguageRecognizer.dominantLanguage(for: text) {
+            switch dominant {
+            case .simplifiedChinese, .traditionalChinese: return .chinese
+            case .japanese: return .japanese
+            case .korean: return .korean
+            case .english: return .english
+            default: break
+            }
+        }
+        var han = 0, kana = 0, hangul = 0, latin = 0
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x3040...0x309F, 0x30A0...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9D:
+                kana += 1
+            case 0xAC00...0xD7A3, 0x1100...0x11FF, 0x3130...0x318F:
+                hangul += 1
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF:
+                han += 1
+            case 0x41...0x5A, 0x61...0x7A:
+                latin += 1
+            default:
+                break
+            }
+        }
+        if kana > 0 { return .japanese }
+        if hangul > 0 && hangul >= han && hangul >= latin { return .korean }
+        if han > 0 && han >= latin { return .chinese }
+        if latin > 0 { return .english }
+        if hangul > 0 { return .korean }
+        if han > 0 { return .chinese }
+        return .english
     }
 
     // MARK: - 翻译准备（与屏幕内容翻译一致）
 
-    private func readyTranslator() async throws -> TranslationEngine {
-        if let translator {
+    private func readyTranslator(foreign: SourceLanguage, direction: TranslationDirection) async throws -> TranslationEngine {
+        let key = "\(foreign.rawValue)-\(direction.rawValue)"
+        if let translator, translatorKey == key {
             return translator
         }
-        let pair = sourceLanguage.pairTitle(direction: direction)
-        let source = sourceLanguage.resolvedTranslationSourceLanguage(direction: direction)
-        let target = sourceLanguage.resolvedTranslationTargetLanguage(direction: direction)
+        let pair = foreign.pairTitle(direction: direction)
+        let source = foreign.resolvedTranslationSourceLanguage(direction: direction)
+        let target = foreign.resolvedTranslationTargetLanguage(direction: direction)
         // 系统偶发在模型已安装时仍返回 .supported（翻译守护进程未就绪或模型正在刷新），
         // 短间隔复查几次，避免误报「语言包尚未安装」。
         var status = await LanguageAvailability().status(from: source, to: target)
@@ -172,78 +307,30 @@ final class PhotoTranslator: ObservableObject {
         @unknown default:
             throw InterpreterError.translationUnsupported(pair)
         }
-        let engine = TranslationEngine(source: sourceLanguage, direction: direction)
+        let engine = TranslationEngine(source: foreign, direction: direction)
         translator = engine
+        translatorKey = key
         return engine
     }
 
-    /// 逐块翻译长文本：按识别行聚合到块上限，超长行尽量在句末标点或空白处切开。
-    private func translateLongText(_ text: String, using engine: TranslationEngine) async throws -> String {
-        var translated: [String] = []
-        for chunk in Self.chunks(of: text, limit: Self.chunkLimit) {
-            translated.append(try await engine.translate(chunk))
-        }
-        return translated.joined(separator: "\n")
-    }
+    // MARK: - 照片预处理
 
-    private static func chunks(of text: String, limit: Int) -> [String] {
-        let lines = text.split(separator: "\n").map(String.init)
-        var chunks: [String] = []
-        var current = ""
-        for line in lines {
-            let candidate = current.isEmpty ? line : current + " " + line
-            if candidate.count <= limit {
-                current = candidate
-                continue
-            }
-            if !current.isEmpty {
-                chunks.append(current)
-                current = ""
-            }
-            var rest = line
-            while rest.count > limit {
-                let cut = splitIndex(in: rest, limit: limit)
-                chunks.append(String(rest.prefix(cut)))
-                rest = String(rest.dropFirst(cut))
-            }
-            current = rest
-        }
-        if !current.isEmpty {
-            chunks.append(current)
-        }
-        return chunks
-    }
-
-    /// 在不超过 `limit` 的范围内找断句点：优先句末标点，其次逗号 / 空白，找不到直接按上限切。
-    private static func splitIndex(in text: String, limit: Int) -> Int {
-        let prefix = String(text.prefix(limit))
-        let strong: Set<Character> = ["。", "！", "？", ".", "!", "?", "；", ";"]
-        let weak: Set<Character> = ["，", ",", "、", " "]
-        if let index = prefix.lastIndex(where: { strong.contains($0) }) {
-            let cut = prefix.distance(from: prefix.startIndex, to: index) + 1
-            if cut >= limit / 2 { return cut }
-        }
-        if let index = prefix.lastIndex(where: { weak.contains($0) }) {
-            let cut = prefix.distance(from: prefix.startIndex, to: index) + 1
-            if cut >= limit / 2 { return cut }
-        }
-        return max(1, limit)
-    }
-}
-
-private extension UIImage {
-    /// UIImage 方向 → Vision 需要的 CGImagePropertyOrientation（相机照片常带旋转信息）。
-    var cgImagePropertyOrientation: CGImagePropertyOrientation {
-        switch imageOrientation {
-        case .up: return .up
-        case .upMirrored: return .upMirrored
-        case .down: return .down
-        case .downMirrored: return .downMirrored
-        case .left: return .left
-        case .leftMirrored: return .leftMirrored
-        case .right: return .right
-        case .rightMirrored: return .rightMirrored
-        @unknown default: return .up
+    /// 把照片转成正向、最长边不超过 `maxDimension` 的图：显示、OCR 与译文叠加共用同一套坐标。
+    private static func uprightImage(_ image: UIImage, maxDimension: CGFloat) -> UIImage? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let ratio = min(1, maxDimension / max(size.width, size.height))
+        let target = CGSize(
+            width: max(1, (size.width * ratio).rounded()),
+            height: max(1, (size.height * ratio).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(origin: .zero, size: target))
+            image.draw(in: CGRect(origin: .zero, size: target))
         }
     }
 }

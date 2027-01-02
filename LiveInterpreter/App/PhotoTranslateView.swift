@@ -28,7 +28,7 @@ struct PhotoTranslateView: View {
             side: $languagePickerSide,
             title: { $0 == .source ? "选择源语言" : "选择译文语言" },
             subtitle: { $0 == .source ? "照片中要识别的文字语言" : "翻译后的目标语言" },
-            options: { _ in LanguageChoice.allCases },
+            options: { side in side == .source ? LanguageChoice.sourceCases : LanguageChoice.allCases },
             selected: { $0 == .source ? translator.sourceChoice : translator.targetChoice },
             onSelect: { side, choice in
                 if side == .source {
@@ -79,9 +79,9 @@ struct PhotoTranslateView: View {
                 processingCard(step)
             }
         case .result(let image, let result):
-            reviewStage(image: image, isLandscape: isLandscape) {
-                sourceCard(result.sourceText)
-                translationCard(result.translatedText)
+            reviewStage(image: image, lines: result.lines, isLandscape: isLandscape) {
+                sourceCard(result)
+                translationCard(result)
             }
         case .failure(let image, let message):
             reviewStage(image: image, isLandscape: isLandscape) {
@@ -99,6 +99,8 @@ struct PhotoTranslateView: View {
             : AnyLayout(VStackLayout(spacing: 12))
         return layout {
             viewfinder
+                .padding(.leading, isLandscape ? 12 : 16)
+                .padding(.trailing, isLandscape ? 8 : 16)
             VStack(spacing: isLandscape ? 14 : 12) {
                 if isLandscape {
                     Spacer(minLength: 0)
@@ -110,8 +112,9 @@ struct PhotoTranslateView: View {
                     Spacer(minLength: 0)
                 }
             }
-            .frame(width: isLandscape ? 280 : nil)
-            .padding(.trailing, isLandscape ? 16 : 0)
+            // 横屏右侧控制区收窄，把宽度让给取景框。
+            .frame(width: isLandscape ? 210 : nil)
+            .padding(.trailing, isLandscape ? 12 : 0)
         }
         .padding(.top, isLandscape ? 8 : 6)
         .padding(.bottom, isLandscape ? 8 : 0)
@@ -128,7 +131,6 @@ struct PhotoTranslateView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
         )
-        .padding(.horizontal, 16)
     }
 
     @ViewBuilder
@@ -231,7 +233,7 @@ struct PhotoTranslateView: View {
     }
 
     private var languageRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             languagePill(
                 side: .source,
                 choice: translator.sourceChoice,
@@ -321,6 +323,9 @@ struct PhotoTranslateView: View {
             Text("点按快门拍照，自动识别并翻译文字")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 2)
         .padding(.bottom, 8)
@@ -331,13 +336,14 @@ struct PhotoTranslateView: View {
     @ViewBuilder
     private func reviewStage<Content: View>(
         image: UIImage,
+        lines: [PhotoTranslator.TranslatedLine] = [],
         isLandscape: Bool,
         @ViewBuilder content: () -> Content
     ) -> some View {
         if isLandscape {
             // 横屏：左侧照片，右侧原文 / 译文与重新拍照。
             HStack(alignment: .top, spacing: 16) {
-                photoCard(image, fillsHeight: true)
+                photoCard(image, lines: lines, fillsHeight: true)
                 ScrollView {
                     VStack(spacing: 12) {
                         content()
@@ -347,7 +353,7 @@ struct PhotoTranslateView: View {
                     .padding(.vertical, 4)
                 }
                 .scrollIndicators(.hidden)
-                .frame(width: 320)
+                .frame(width: 300)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -355,7 +361,7 @@ struct PhotoTranslateView: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(spacing: 14) {
-                        photoCard(image)
+                        photoCard(image, lines: lines)
                         content()
                     }
                     .padding(.horizontal, 16)
@@ -368,17 +374,66 @@ struct PhotoTranslateView: View {
         }
     }
 
-    private func photoCard(_ image: UIImage, fillsHeight: Bool = false) -> some View {
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : 260)
-            .background(Color.black.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-            )
+    /// 照片卡片：识别完成后在对应文字位置覆盖模糊底板并叠加译文；无译文时只展示照片。
+    private func photoCard(
+        _ image: UIImage,
+        lines: [PhotoTranslator.TranslatedLine] = [],
+        fillsHeight: Bool = false
+    ) -> some View {
+        ZStack {
+            Color.black.opacity(0.06)
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+            if !lines.isEmpty {
+                GeometryReader { geometry in
+                    let imageRect = Self.fittedRect(imageSize: image.size, in: geometry.size)
+                    ForEach(lines) { line in
+                        let boxWidth = max(line.box.width * imageRect.width + 6, 12)
+                        let boxHeight = max(line.box.height * imageRect.height + 4, 12)
+                        let centerX = imageRect.minX + line.box.midX * imageRect.width
+                        let centerY = imageRect.minY + (1 - line.box.midY) * imageRect.height
+                        let fontSize = min(max(boxHeight * 0.58, 8), 22)
+                        Text(line.translated)
+                            .font(.system(size: fontSize, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.4)
+                            .padding(.horizontal, 2)
+                            .frame(width: boxWidth, height: boxHeight)
+                            .background(
+                                .ultraThinMaterial,
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            )
+                            .environment(\.colorScheme, .dark)
+                            .position(x: centerX, y: centerY)
+                    }
+                }
+            }
+        }
+        .aspectRatio(max(image.size.width, 1) / max(image.size.height, 1), contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : 300)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        )
+    }
+
+    /// 照片按 scaledToFit 放入容器后实际占据的矩形。
+    private static func fittedRect(imageSize: CGSize, in container: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, container.width > 0, container.height > 0 else {
+            return CGRect(origin: .zero, size: container)
+        }
+        let scale = min(container.width / imageSize.width, container.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(
+            x: (container.width - size.width) / 2,
+            y: (container.height - size.height) / 2,
+            width: size.width,
+            height: size.height
+        )
     }
 
     private func processingCard(_ step: PhotoTranslator.Step) -> some View {
@@ -397,12 +452,22 @@ struct PhotoTranslateView: View {
         .background(cardBackground)
     }
 
-    private func sourceCard(_ text: String) -> some View {
+    private func sourceCard(_ result: PhotoTranslator.Result) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("原文")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Palette.blue)
-            Text(text)
+            HStack(spacing: 6) {
+                Text("原文")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.blue)
+                if let detected = result.detectedSource {
+                    Text("检测到 \(detected.displayName)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(Color.primary.opacity(0.05), in: Capsule())
+                }
+            }
+            Text(result.sourceText)
                 .font(.system(size: 15))
                 .foregroundStyle(.primary)
                 .lineSpacing(4)
@@ -413,12 +478,18 @@ struct PhotoTranslateView: View {
         .background(cardBackground)
     }
 
-    private func translationCard(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func translationCard(_ result: PhotoTranslator.Result) -> some View {
+        let text = result.translatedText
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("译文")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.teal)
+                HStack(spacing: 6) {
+                    Text("译文")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.teal)
+                    Text("→ \(result.targetLanguage.displayName)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 8)
                 Button {
                     copy(text)
