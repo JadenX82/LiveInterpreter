@@ -27,8 +27,10 @@ final class CameraController: NSObject, ObservableObject {
     func start() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            // 先回到「准备中」：重拍 / 从后台回来尚未真正 startRunning 前，避免快门在停流会话上被按下。
-            setState(.preparing)
+            // 已就绪时直接确保会话在跑，不再回到「准备中」：重拍 / 返回时取景框不会闪「正在开启相机…」。
+            if state != .ready {
+                setState(.preparing)
+            }
             configureIfNeededAndStart()
         case .notDetermined:
             setState(.preparing)

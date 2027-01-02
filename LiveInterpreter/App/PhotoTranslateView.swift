@@ -75,12 +75,12 @@ struct PhotoTranslateView: View {
 
     /// 顶栏：左侧返回，右侧语言选择栏（不显示页面标题）。
     private var topBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             HeaderXButton(accessibilityLabel: "返回", action: handleBack)
             headerLanguageRow
                 .disabled(!isCameraStage)
                 .opacity(isCameraStage ? 1 : 0.45)
-                .padding(.trailing, 12)
+                .padding(.trailing, 14)
         }
         .frame(height: 44)
         .padding(.leading, 4)
@@ -91,7 +91,7 @@ struct PhotoTranslateView: View {
         VStack(spacing: 10) {
             viewfinder
                 .padding(.horizontal, 16)
-            // 底部操作区固定高度：拍照后取景框不上下跳动。
+            // 底部操作区固定高度：拍照后取景框不上下跳动；加高后容纳取景框正下方的 X 与整行按钮。
             ZStack {
                 if isCameraStage {
                     shutterBar
@@ -99,7 +99,7 @@ struct PhotoTranslateView: View {
                     stageControls
                 }
             }
-            .frame(height: 102)
+            .frame(height: 118)
         }
         .padding(.top, 4)
     }
@@ -132,10 +132,6 @@ struct PhotoTranslateView: View {
                     detectedBadge(result)
                         .padding(.top, 16)
                         .padding(.horizontal, 16)
-                }
-                .overlay(alignment: .bottom) {
-                    CancelResultButton { retake() }
-                        .padding(.bottom, 18)
                 }
         case .failure(let image, let message):
             capturedPhoto(image)
@@ -240,7 +236,7 @@ struct PhotoTranslateView: View {
     }
 
     private var headerLanguageRow: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             languagePill(
                 side: .source,
                 choice: translator.sourceChoice,
@@ -251,9 +247,9 @@ struct PhotoTranslateView: View {
                 translator.toggleDirection()
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 32, height: 40)
+                    .frame(width: 28, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -275,28 +271,28 @@ struct PhotoTranslateView: View {
         Button {
             languagePickerSide = side
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(choice.displayName)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
-            .frame(height: 38)
+            .frame(height: 34)
             .background(
                 Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(accessibilityName)：\(choice.displayName)")
@@ -443,19 +439,23 @@ struct PhotoTranslateView: View {
     }
 
     private func resultControls(_ result: PhotoTranslator.Result) -> some View {
-        HStack(spacing: 8) {
-            secondaryAction(
-                copied ? "已复制" : "复制译文",
-                systemImage: copied ? "checkmark" : "doc.on.doc",
-                tint: copied ? Palette.teal : .primary,
-                height: 48
-            ) { copy(result.translatedText) }
-            secondaryAction("全文", systemImage: "doc.text", height: 48) {
-                showFullText = true
+        VStack(spacing: 6) {
+            // X 取消按钮放在取景框正下方居中，继续识别；下面整行按钮随之靠下。
+            CancelResultButton { retake() }
+            HStack(spacing: 8) {
+                secondaryAction(
+                    copied ? "已复制" : "复制译文",
+                    systemImage: copied ? "checkmark" : "doc.on.doc",
+                    tint: copied ? Palette.teal : .primary,
+                    height: 48
+                ) { copy(result.translatedText) }
+                secondaryAction("全文", systemImage: "doc.text", height: 48) {
+                    showFullText = true
+                }
+                primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
             }
-            primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
+            .padding(.horizontal, 16)
         }
-        .padding(.horizontal, 16)
     }
 
     private var failureControls: some View {
@@ -626,7 +626,7 @@ struct PhotoTranslateView: View {
                 showCaptureError = true
                 return
             }
-            camera.stop()
+            // 不再停止会话：识别 / 结果期间保留相机流，重拍或返回时取景立即恢复，不会闪「正在开启相机…」。
             Task { await translator.translate(image: image) }
         }
     }
@@ -833,7 +833,7 @@ private struct TranslatedLineChip: View {
     }
 }
 
-/// 结果态取景框内正下方的 X 取消按钮：出现时弹性放大，按下缩放，点击带触感反馈。
+/// 结果态取景框正下方的 X 取消按钮：出现时弹性放大，按下缩放，点击带触感反馈。
 private struct CancelResultButton: View {
     let action: () -> Void
     @State private var appeared = false
@@ -844,9 +844,9 @@ private struct CancelResultButton: View {
             action()
         } label: {
             Image(systemName: "xmark")
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 21, weight: .bold))
                 .foregroundStyle(Color.black.opacity(0.85))
-                .frame(width: 58, height: 58)
+                .frame(width: 54, height: 54)
                 .background(.ultraThinMaterial, in: Circle())
                 .overlay(Circle().fill(Color.white.opacity(0.72)))
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1))
