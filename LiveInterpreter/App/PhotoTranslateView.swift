@@ -670,53 +670,31 @@ struct PhotoTranslateView: View {
 
 // MARK: - 识别动画与译文叠加
 
-/// 点阵微粒：均匀细小底点 + 稀疏冷白闪烁亮点，叠在识别画面上，轻且不遮挡内容。
+/// 点阵微粒：单一均匀网格的细小圆点，间距、大小、亮度完全一致，整层轻微明暗呼吸。
 private struct DotMatrixOverlay: View {
-    @State private var twinkle = false
+    @State private var dim = false
 
     var body: some View {
-        ZStack {
-            Canvas { context, size in
-                // 均匀底点：11pt 网格，直径约 1.8pt，透明度 30%。
-                let step: CGFloat = 11
-                let radius: CGFloat = 0.9
-                var dots = Path()
-                var y = step / 2
-                while y < size.height {
-                    var x = step / 2
-                    while x < size.width {
-                        dots.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-                        x += step
-                    }
-                    y += step
+        Canvas { context, size in
+            let step: CGFloat = 12
+            let radius: CGFloat = 1
+            var dots = Path()
+            // 网格从左上角整点起步，行列严格对齐，不设偏移量。
+            var y: CGFloat = 0
+            while y <= size.height {
+                var x: CGFloat = 0
+                while x <= size.width {
+                    dots.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+                    x += step
                 }
-                context.fill(dots, with: .color(.white.opacity(0.30)))
+                y += step
             }
-            Canvas { context, size in
-                // 稀疏亮点：两组错开的网格，偏冷蓝白。
-                let grids: [(x: CGFloat, y: CGFloat, stepX: CGFloat, stepY: CGFloat)] = [
-                    (5, 9, 37, 41),
-                    (21, 27, 53, 47),
-                ]
-                var dots = Path()
-                for grid in grids {
-                    var y = grid.y
-                    while y < size.height {
-                        var x = grid.x
-                        while x < size.width {
-                            dots.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
-                            x += grid.stepX
-                        }
-                        y += grid.stepY
-                    }
-                }
-                context.fill(dots, with: .color(Color(red: 0.67, green: 0.84, blue: 1).opacity(0.9)))
-            }
-            .opacity(twinkle ? 0.95 : 0.28)
+            context.fill(dots, with: .color(.white))
         }
+        .opacity(dim ? 0.26 : 0.42)
         .onAppear {
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
-                twinkle = true
+            withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) {
+                dim = true
             }
         }
     }
