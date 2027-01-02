@@ -31,7 +31,7 @@ final class SubtitlePipController: NSObject, ObservableObject {
     /// 宿主据此结束采集并提示用户结束屏幕共享。
     var onDidStop: (() -> Void)?
 
-    /// 字幕版式：音视频翻译为原文 + 译文双窗格，屏幕内容翻译只用译文静态显示。
+    /// 字幕版式：音视频翻译为原文 + 译文双窗格（逐词上滚），屏幕内容翻译同为双窗格但整段静态显示。
     let renderMode: PipRenderMode
 
     /// 浮窗外观设置，改动后持久化并（若浮窗已开启）立即重绘。
@@ -335,9 +335,11 @@ final class SubtitlePipController: NSObject, ObservableObject {
         guard pipController != nil, !isStoppingByHost else { return }
         frameIndex += 1
         let pts = CMTime(value: frameIndex, timescale: 30)
+        // 屏幕内容翻译不走 updateLiveSource，原文快照由 updateLiveTranslation(forSource:) 一并传入。
+        let renderedSource = renderMode == .screenTranslation ? liveTranslationSource : liveSource
         guard let sampleBuffer = renderer.makeFrame(
             lines: history,
-            liveSource: liveSource,
+            liveSource: renderedSource,
             liveTranslation: liveTranslation,
             appearance: appearance,
             size: renderSize,

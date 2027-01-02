@@ -384,7 +384,7 @@ final class ScreenContentInterpreter: ObservableObject {
                   !translation.isEmpty
             else { return }
             lastRecognizedText = text
-            // 屏幕内容翻译的浮窗只显示译文：按原句换行的整段译文一次性上屏。
+            // 屏幕内容翻译的浮窗：原文快照（forSource）+ 按原句换行的整段译文一次性上屏。
             pip.updateLiveTranslation(translation, forSource: text)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             pip.log("屏幕识别翻译（\(text.count)字，\(sentences.count)句，端到端 +\(ms)ms）：\(Self.preview(translation))")

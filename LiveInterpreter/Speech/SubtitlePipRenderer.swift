@@ -85,8 +85,7 @@ enum PipEmptyState: Equatable {
 
 /// 浮窗字幕版式：
 /// - transcript：音视频翻译，原文 + 分割线 + 译文两个窗格逐词揭示、写满后整行上滚；
-/// - screenTranslation：屏幕内容翻译，只显示译文字幕（无原文与分割线），
-///   译文按原句换行、整段静态排版不上滚。
+/// - screenTranslation：屏幕内容翻译，原文 + 分割线 + 译文双窗格，按原句换行、整段静态排版不上滚。
 enum PipRenderMode: Equatable {
     case transcript
     case screenTranslation
@@ -273,7 +272,8 @@ final class SubtitlePipRenderer {
             let hasLiveText = !liveSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !liveTranslation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-            // 屏幕内容翻译：只画译文字幕（无原文、无分割线），译文按原句换行、整段静态适配不上滚。
+            // 屏幕内容翻译：与音视频一致的上原文 / 分割线 / 下译文双栏，
+            // 但两栏都按原句换行、整段静态适配、不逐词揭示也不上滚。
             if mode == .screenTranslation {
                 sourceScroll = ScrollChannel()
                 translationScroll = ScrollChannel()
@@ -283,13 +283,21 @@ final class SubtitlePipRenderer {
                     drawEmptyState(in: contentRect, colors: colors, size: size, state: emptyState)
                     return
                 }
-                let textTop = contentRect.minY + max(6, size.height * 0.026)
-                let textRect = CGRect(
+                let textTopPadding = max(6, size.height * 0.026)
+                let area = CGRect(
                     x: contentRect.minX,
-                    y: textTop,
+                    y: contentRect.minY + textTopPadding,
                     width: contentRect.width,
-                    height: max(1, contentRect.maxY - textTop)
+                    height: max(1, contentRect.height - textTopPadding)
                 )
+                let source: String = {
+                    let live = liveSource.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !live.isEmpty { return live }
+                    return lines
+                        .map { $0.source.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n")
+                }()
                 let translation: String = {
                     let live = liveTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !live.isEmpty { return live }
@@ -298,15 +306,59 @@ final class SubtitlePipRenderer {
                         .filter { !$0.isEmpty }
                         .joined(separator: "\n")
                 }()
-                // 译文基准字号比双窗格模式再放大一档，缩到可读下限后不再继续缩小（超出部分截断）。
+                // 译文字号比音视频模式放大一档；两栏各自缩到可读下限后不再继续缩小（超出部分截断）。
                 let baseScreen = max(16, size.height * appearance.fontSize.translationScale * 1.25)
-                drawStaticTranslation(
-                    translation,
-                    in: textRect,
-                    colors: colors,
-                    baseFontSize: baseScreen,
-                    minimumFontSize: max(12, baseScreen * 0.72)
-                )
+                if appearance.showSource {
+                    // 上下分栏比例与分割线样式与音视频模式一致：原文 37.5%、译文 62.5%。
+                    let gap = max(12, size.height * 0.020)
+                    let usableHeight = max(1, area.height - gap)
+                    let sourceHeight = (usableHeight * 0.375).rounded()
+                    let sourceRect = CGRect(
+                        x: area.minX,
+                        y: area.minY,
+                        width: area.width,
+                        height: sourceHeight
+                    )
+                    let translationRect = CGRect(
+                        x: area.minX,
+                        y: sourceRect.maxY + gap,
+                        width: area.width,
+                        height: usableHeight - sourceHeight
+                    )
+                    let dividerHeight = max(1.5, size.height * 0.003)
+                    colors.secondaryText.withAlphaComponent(0.16).setFill()
+                    cg.fill(
+                        CGRect(
+                            x: area.minX,
+                            y: sourceRect.maxY + (gap - dividerHeight) / 2,
+                            width: area.width,
+                            height: dividerHeight
+                        )
+                    )
+                    let baseSourceScreen = baseScreen * 0.80
+                    drawStaticText(
+                        source,
+                        in: sourceRect,
+                        color: colors.secondaryText,
+                        baseFontSize: baseSourceScreen,
+                        minimumFontSize: max(11, baseSourceScreen * 0.60)
+                    )
+                    drawStaticText(
+                        translation,
+                        in: translationRect,
+                        color: colors.primaryText,
+                        baseFontSize: baseScreen,
+                        minimumFontSize: max(12, baseScreen * 0.72)
+                    )
+                } else {
+                    drawStaticText(
+                        translation,
+                        in: area,
+                        color: colors.primaryText,
+                        baseFontSize: baseScreen,
+                        minimumFontSize: max(12, baseScreen * 0.72)
+                    )
+                }
                 hasRendered = true
                 return
             }
@@ -415,13 +467,13 @@ final class SubtitlePipRenderer {
         }
     }
 
-    /// 静态译文绘制（屏幕内容翻译）：按原句换行（句间保留换行符，句内按宽度折行、遵守中文避头尾规则），
-    /// 从基准字号起逐步缩小让整段译文放进内容区；不滚动、不逐词漏出，文字直接一次性上屏。
-    /// 缩到可读下限仍放不下时不再继续缩小，尾部截断。
-    private func drawStaticTranslation(
+    /// 静态文本绘制（屏幕内容翻译，原文与译文共用）：按原句换行（句间保留换行符，句内按宽度折行、
+    /// 遵守中文避头尾规则），从基准字号起逐步缩小让整段文字放进给定窗格；不滚动、不逐词漏出，
+    /// 文字直接一次性上屏。缩到可读下限仍放不下时不再继续缩小，尾部截断。
+    private func drawStaticText(
         _ text: String,
         in rect: CGRect,
-        colors: PipColors,
+        color: UIColor,
         baseFontSize: CGFloat,
         minimumFontSize: CGFloat
     ) {
@@ -442,7 +494,7 @@ final class SubtitlePipRenderer {
             paragraph.paragraphSpacing = max(1, size * Self.lineSpacingRatio)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: colors.primaryText,
+                .foregroundColor: color,
                 .paragraphStyle: paragraph,
             ]
             attributed = styledLine(trimmed, attrs: attrs)
