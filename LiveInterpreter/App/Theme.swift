@@ -10,6 +10,8 @@ enum Palette {
     static let blue = Color(red: 0.10, green: 0.38, blue: 0.98)
     static let green = Color(red: 0.15, green: 0.62, blue: 0.42)
     static let purple = Color(red: 0.55, green: 0.36, blue: 0.92)
+    /// 拍照翻译卡片渐变起点：玫红，配紫色组成玫紫渐变，和其他卡片的冷色渐变区分开。
+    static let pink = Color(red: 0.93, green: 0.36, blue: 0.62)
 }
 
 /// 外观主题：浅色 / 深色 / 跟随系统。默认浅色。
