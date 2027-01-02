@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     MARKETING_VERSION: "0.3.2"
-    CURRENT_PROJECT_VERSION: "48"
+    CURRENT_PROJECT_VERSION: "49"
     DEVELOPMENT_TEAM: ""
 
 targets:
@@ -59,6 +59,7 @@ targets:
         NSScreenCaptureUsageDescription: 用于采集你选择的屏幕内容（正在播放的音视频声音或屏幕画面），在本机实时生成双语字幕与译文，不保存也不上传原始内容。
         NSSpeechRecognitionUsageDescription: 用于在本机把英语、日语、韩语或中文语音转写成文字，音频不会离开设备。
         NSMicrophoneUsageDescription: 用于在对话模式中采集面对面的说话声，在本机实时互译并分声道播报，音频不会离开设备。
+        NSCameraUsageDescription: 用于拍照识别并翻译照片中的文字，照片只在本机处理，不会上传。
     dependencies:
       - target: LiveInterpreterLiveActivity
         embed: true

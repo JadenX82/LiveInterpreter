@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 根视图（主屏）：无底部导航，顶部问候 + 右上角「设置」+ 2×2 功能卡片（含「即将上线」占位卡，长按拖动可换位，不支持删除）。
+/// 根视图（主屏）：无底部导航，顶部问候 + 右上角「设置」+ 2×2 功能卡片（长按拖动可换位，不支持删除）。
 /// 同传（Interpreter）、对话（ConversationController）、沉浸式音视频翻译（ImmersiveInterpreter）
 /// 三个实例都提升到这里，保证切页时各自状态不中断。
 /// 子页面用自定义 route + PushNavigation 实现横向推入转场与左边缘右滑返回。
@@ -118,6 +118,10 @@ struct RootView: View {
             }
         case .immersive:
             ImmersiveView(immersive: immersive, interpreter: interpreter, screen: screenContent) {
+                route = nil
+            }
+        case .photo:
+            PhotoTranslateView {
                 route = nil
             }
         }
@@ -277,7 +281,7 @@ struct RootView: View {
 
     /// 按落点换算出对应的卡片：取离落点最近的格子。越界坐标会被夹到棋盘内。
     private func card(at point: CGPoint, cell: CGSize, order: [FeatureKind]) -> FeatureKind {
-        guard !order.isEmpty else { return .comingSoon }
+        guard !order.isEmpty else { return .photoTranslate }
         let strideX = cell.width + featureSpacing
         let strideY = cell.height + featureSpacing
         let col = min(max(Int(((point.x - cell.width / 2) / strideX).rounded()), 0), 1)
@@ -526,7 +530,7 @@ struct RootView: View {
             Text("功能介绍")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Palette.blue)
-            Text("实时同传播报、面对面翻译、音视频字幕")
+            Text("同传、对话、字幕与拍照翻译")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -582,6 +586,7 @@ private enum AppRoute: Hashable {
     case interpreter
     case conversation
     case immersive
+    case photo
 }
 
 /// 首页功能卡片类型；rawValue 用于持久化卡片顺序。
@@ -589,7 +594,7 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
     case interpreter
     case conversation
     case immersive
-    case comingSoon
+    case photoTranslate
 
     var id: String { rawValue }
 
@@ -598,7 +603,7 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
         case .interpreter: return "同声传译"
         case .conversation: return "对话翻译"
         case .immersive: return "沉浸式翻译"
-        case .comingSoon: return "文档翻译"
+        case .photoTranslate: return "拍照翻译"
         }
     }
 
@@ -607,7 +612,7 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
         case .interpreter: return "实时互译播报"
         case .conversation: return "面对面互译"
         case .immersive: return "音视频实时字幕"
-        case .comingSoon: return "敬请期待"
+        case .photoTranslate: return "拍下文字即时翻译"
         }
     }
 
@@ -616,7 +621,7 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
         case .interpreter: return "waveform"
         case .conversation: return "person.2.fill"
         case .immersive: return "pip.enter"
-        case .comingSoon: return "doc.text"
+        case .photoTranslate: return "camera.viewfinder"
         }
     }
 
@@ -625,21 +630,21 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
         case .interpreter: return [Palette.blue, Palette.teal]
         case .conversation: return [Palette.teal, Palette.green]
         case .immersive: return [Palette.indigo, Palette.purple]
-        case .comingSoon:
+        case .photoTranslate:
             return [
-                Color(red: 0.52, green: 0.55, blue: 0.62),
-                Color(red: 0.36, green: 0.39, blue: 0.47)
+                Color(red: 0.98, green: 0.56, blue: 0.24),
+                Color(red: 0.93, green: 0.35, blue: 0.45)
             ]
         }
     }
 
-    /// 可进入的二级页面；nil 表示暂未开放（仅占位、可参与换位，不可点按进入）。
+    /// 可进入的二级页面；nil 表示占位卡（不可进入）。
     var route: AppRoute? {
         switch self {
         case .interpreter: return .interpreter
         case .conversation: return .conversation
         case .immersive: return .immersive
-        case .comingSoon: return nil
+        case .photoTranslate: return .photo
         }
     }
 
@@ -648,7 +653,9 @@ private enum FeatureKind: String, CaseIterable, Identifiable {
         var seen = Set<FeatureKind>()
         var result: [FeatureKind] = []
         for token in raw.split(separator: ",") {
-            if let kind = FeatureKind(rawValue: String(token)), seen.insert(kind).inserted {
+            // 旧版本占位卡「文档翻译」（comingSoon）就地升级为「拍照翻译」，保持原卡片位置。
+            let value = token == "comingSoon" ? FeatureKind.photoTranslate.rawValue : String(token)
+            if let kind = FeatureKind(rawValue: value), seen.insert(kind).inserted {
                 result.append(kind)
             }
         }

@@ -1,0 +1,150 @@
+import AVFoundation
+import UIKit
+
+/// 拍照翻译的相机控制：权限 → 配置后置摄像头预览会话 → 拍照输出 UIImage。
+/// 会话操作全部放在内部串行队列，`state` / `isCapturing` 统一回到主线程更新。
+final class CameraController: NSObject, ObservableObject {
+    enum State: Equatable {
+        case idle
+        case preparing
+        case ready
+        case denied
+        case unavailable
+    }
+
+    @Published private(set) var state: State = .idle
+    @Published private(set) var isCapturing = false
+
+    /// 预览与采集共用的会话；CameraPreviewView 直接挂载该会话。
+    let session = AVCaptureSession()
+
+    private let sessionQueue = DispatchQueue(label: "com.example.liveinterpreter.camera", qos: .userInitiated)
+    private let photoOutput = AVCapturePhotoOutput()
+    private var isConfigured = false
+    private var photoCompletion: ((UIImage?) -> Void)?
+
+    /// 检查相机权限并启动相机（可重复调用：已授权时幂等重启会话）。
+    func start() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            // 先回到「准备中」：重拍 / 从后台回来尚未真正 startRunning 前，避免快门在停流会话上被按下。
+            setState(.preparing)
+            configureIfNeededAndStart()
+        case .notDetermined:
+            setState(.preparing)
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                guard let self else { return }
+                if granted {
+                    self.configureIfNeededAndStart()
+                } else {
+                    self.setState(.denied)
+                }
+            }
+        case .denied, .restricted:
+            setState(.denied)
+        @unknown default:
+            setState(.denied)
+        }
+    }
+
+    /// 停止取景（拍照完成或页面退出时调用，省电并释放摄像头；再次 `start()` 可恢复）。
+    func stop() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+
+    /// 拍照；回调在主线程，失败时 `image` 为 nil。
+    func capturePhoto(completion: @escaping (UIImage?) -> Void) {
+        guard state == .ready, !isCapturing else { return }
+        isCapturing = true
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.isConfigured, self.session.isRunning else {
+                DispatchQueue.main.async {
+                    self.isCapturing = false
+                    completion(nil)
+                }
+                return
+            }
+            let settings = AVCapturePhotoSettings()
+            settings.photoQualityPrioritization = .quality
+            self.photoCompletion = completion
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
+    // MARK: - 会话配置
+
+    private func configureIfNeededAndStart() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.isConfigured, !self.configureSession() { return }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+            self.setState(.ready)
+        }
+    }
+
+    private func configureSession() -> Bool {
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(for: .video)
+        else {
+            setState(.unavailable)
+            return false
+        }
+        let input: AVCaptureDeviceInput
+        do {
+            input = try AVCaptureDeviceInput(device: device)
+        } catch {
+            setState(.unavailable)
+            return false
+        }
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+        guard session.canAddInput(input), session.canAddOutput(photoOutput) else {
+            session.commitConfiguration()
+            setState(.unavailable)
+            return false
+        }
+        session.addInput(input)
+        session.addOutput(photoOutput)
+        // 竖屏取景与拍照：iOS 17+ 以旋转角度描述设备方向（竖屏 = 90°）。
+        if let connection = photoOutput.connection(with: .video),
+           connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90
+        }
+        session.commitConfiguration()
+        isConfigured = true
+        return true
+    }
+
+    private func setState(_ newState: State) {
+        DispatchQueue.main.async { [weak self] in
+            self?.state = newState
+        }
+    }
+}
+
+extension CameraController: AVCapturePhotoCaptureDelegate {
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didFinishProcessingPhoto photo: AVCapturePhoto,
+        error: Error?
+    ) {
+        let image: UIImage? = {
+            guard error == nil, let data = photo.fileDataRepresentation() else { return nil }
+            return UIImage(data: data)
+        }()
+        let completion = photoCompletion
+        photoCompletion = nil
+        DispatchQueue.main.async { [weak self] in
+            self?.isCapturing = false
+            completion?(image)
+        }
+    }
+}
