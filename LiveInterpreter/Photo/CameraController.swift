@@ -113,6 +113,8 @@ final class CameraController: NSObject, ObservableObject {
         }
         session.addInput(input)
         session.addOutput(photoOutput)
+        // AVCapturePhotoOutput 默认最高质量为 .balanced；不先提升就请求 .quality 会抛 NSInvalidArgumentException 闪退。
+        photoOutput.maxPhotoQualityPrioritization = .quality
         // 竖屏取景与拍照：iOS 17+ 以旋转角度描述设备方向（竖屏 = 90°）。
         if let connection = photoOutput.connection(with: .video),
            connection.isVideoRotationAngleSupported(90) {
