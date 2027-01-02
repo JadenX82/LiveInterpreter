@@ -1,0 +1,255 @@
+status: success
+commit: 1b7fcaa80b8ca8ed91aab0390a8502533e89e1f7
+date: 2027-01-02T13:16:30Z
+xcode: Xcode 27.1 Build version 27A9275 
+--- last 250 lines ---
+169 |                             try? self.activateSession()
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:623:34: warning: conformance of 'SubtitlePipController' to protocol 'AVPictureInPictureControllerDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+621 | // MARK: - AVPictureInPictureControllerDelegate
+622 | 
+623 | extension SubtitlePipController: AVPictureInPictureControllerDelegate {
+    |                                  |- warning: conformance of 'SubtitlePipController' to protocol 'AVPictureInPictureControllerDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+    |                                  |- note: isolate this conformance to the main actor with '@MainActor'
+    |                                  `- note: turn data races into runtime errors with '@preconcurrency'
+624 |     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    |          |- note: main actor-isolated instance method 'pictureInPictureControllerWillStartPictureInPicture' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureControllerWillStartPictureInPicture' 'nonisolated'
+625 |         willStartNotified = true
+626 |         log("willStartPictureInPicture：系统已受理启动")
+    :
+631 |     }
+632 | 
+633 |     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    |          |- note: main actor-isolated instance method 'pictureInPictureControllerDidStartPictureInPicture' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureControllerDidStartPictureInPicture' 'nonisolated'
+634 |         log("didStartPictureInPicture：画中画已启动")
+635 |         lastErrorMessage = nil
+    :
+645 |     }
+646 | 
+647 |     func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
+    |          |- note: main actor-isolated instance method 'pictureInPictureControllerWillStopPictureInPicture' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureControllerWillStopPictureInPicture' 'nonisolated'
+648 |         log("willStopPictureInPicture：画中画即将停止")
+649 |     }
+650 | 
+651 |     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+    |          |- note: main actor-isolated instance method 'pictureInPictureControllerDidStopPictureInPicture' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureControllerDidStopPictureInPicture' 'nonisolated'
+652 |         log("didStopPictureInPicture：画中画已停止")
+653 |         finishStop()
+    :
+657 |     }
+658 | 
+659 |     func pictureInPictureController(
+    |          |- note: main actor-isolated instance method 'pictureInPictureController(_:failedToStartPictureInPictureWithError:)' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureController(_:failedToStartPictureInPictureWithError:)' 'nonisolated'
+660 |         _ controller: AVPictureInPictureController,
+661 |         failedToStartPictureInPictureWithError error: Error
+    :
+667 |     }
+668 | 
+669 |     func pictureInPictureController(
+    |          |- note: main actor-isolated instance method 'pictureInPictureController(_:restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:)' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureController(_:restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:)' 'nonisolated'
+670 |         _ controller: AVPictureInPictureController,
+671 |         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:697:34: warning: conformance of 'SubtitlePipController' to protocol 'AVPictureInPictureSampleBufferPlaybackDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+695 | // MARK: - AVPictureInPictureSampleBufferPlaybackDelegate
+696 | 
+697 | extension SubtitlePipController: AVPictureInPictureSampleBufferPlaybackDelegate {
+    |                                  |- warning: conformance of 'SubtitlePipController' to protocol 'AVPictureInPictureSampleBufferPlaybackDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+    |                                  |- note: isolate this conformance to the main actor with '@MainActor'
+    |                                  `- note: turn data races into runtime errors with '@preconcurrency'
+698 |     /// 用户点画中画窗口的播放 / 暂停按钮：字幕流无暂停语义，收到播放请求时补一帧确保有内容。
+699 |     func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+    |          |- note: main actor-isolated instance method 'pictureInPictureController(_:setPlaying:)' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureController(_:setPlaying:)' 'nonisolated'
+700 |         log("setPlaying(\(playing))")
+701 |         isPaused = !playing
+    :
+704 | 
+705 |     /// 返回可播放时间范围。字幕是「直播式」内容，用无限时长表示持续可用，避免系统判定播放结束而关闭浮窗。
+706 |     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+    |          |- note: main actor-isolated instance method 'pictureInPictureControllerTimeRangeForPlayback' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureControllerTimeRangeForPlayback' 'nonisolated'
+707 |         CMTimeRange(start: .zero, duration: .positiveInfinity)
+708 |     }
+709 | 
+710 |     /// 字幕流始终处于「播放中」，返回 false 让画中画 UI 显示播放状态。
+711 |     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
+    |          |- note: main actor-isolated instance method 'pictureInPictureControllerIsPlaybackPaused' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureControllerIsPlaybackPaused' 'nonisolated'
+712 |         isPaused
+713 |     }
+714 | 
+715 |     /// 画中画窗口尺寸变化（如双指缩放）：更新渲染尺寸并按新尺寸重绘字幕。
+716 |     func pictureInPictureController(
+    |          |- note: main actor-isolated instance method 'pictureInPictureController(_:didTransitionToRenderSize:)' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureController(_:didTransitionToRenderSize:)' 'nonisolated'
+717 |         _ controller: AVPictureInPictureController,
+718 |         didTransitionToRenderSize newRenderSize: CMVideoDimensions
+    :
+733 | 
+734 |     /// 用户点快进 / 快退：字幕流不支持跳转，直接完成。
+735 |     func pictureInPictureController(
+    |          |- note: main actor-isolated instance method 'pictureInPictureController(_:skipByInterval:completion:)' cannot satisfy nonisolated requirement
+    |          `- note: mark instance method 'pictureInPictureController(_:skipByInterval:completion:)' 'nonisolated'
+736 |         _ controller: AVPictureInPictureController,
+737 |         skipByInterval skipInterval: CMTime,
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:162:95: warning: 'isReadyForMoreMediaData' was deprecated in iOS 18.0: Use sampleBufferRenderer's readyForMoreMediaData instead [#DeprecatedDeclaration]
+160 | 
+161 |         let ready = displayLayer.isReadyForDisplay
+162 |         log("首帧入队：isReadyForDisplay=\(ready)，readyForMoreMediaData=\(displayLayer.isReadyForMoreMediaData)，layerStatus=\(displayLayer.status.rawValue)")
+    |                                                                                   `- warning: 'isReadyForMoreMediaData' was deprecated in iOS 18.0: Use sampleBufferRenderer's readyForMoreMediaData instead [#DeprecatedDeclaration]
+163 |         log("App 状态：applicationState=\(UIApplication.shared.applicationState.rawValue)，sceneActivation=\(Self.sceneActivationDescription)")
+164 |         log("isPictureInPicturePossible=\(controller.isPictureInPicturePossible)")
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:162:149: warning: 'status' was deprecated in iOS 18.0: Use sampleBufferRenderer's status instead [#DeprecatedDeclaration]
+160 | 
+161 |         let ready = displayLayer.isReadyForDisplay
+162 |         log("首帧入队：isReadyForDisplay=\(ready)，readyForMoreMediaData=\(displayLayer.isReadyForMoreMediaData)，layerStatus=\(displayLayer.status.rawValue)")
+    |                                                                                                                                       `- warning: 'status' was deprecated in iOS 18.0: Use sampleBufferRenderer's status instead [#DeprecatedDeclaration]
+163 |         log("App 状态：applicationState=\(UIApplication.shared.applicationState.rawValue)，sceneActivation=\(Self.sceneActivationDescription)")
+164 |         log("isPictureInPicturePossible=\(controller.isPictureInPicturePossible)")
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:238:22: warning: 'flush()' was deprecated in iOS 18.0: Use sampleBufferRenderer's flush instead [#DeprecatedDeclaration]
+236 |         pipController = nil
+237 |         cleanupSourceView()
+238 |         displayLayer.flush()
+    |                      `- warning: 'flush()' was deprecated in iOS 18.0: Use sampleBufferRenderer's flush instead [#DeprecatedDeclaration]
+239 |         resetSubtitles()
+240 |     }
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:350:22: warning: 'flush()' was deprecated in iOS 18.0: Use sampleBufferRenderer's flush instead [#DeprecatedDeclaration]
+348 |             mode: renderMode
+349 |         ) else { return }
+350 |         displayLayer.flush()
+    |                      `- warning: 'flush()' was deprecated in iOS 18.0: Use sampleBufferRenderer's flush instead [#DeprecatedDeclaration]
+351 |         displayLayer.enqueue(sampleBuffer)
+352 |         // 有滚动动画时约 60fps 继续刷新，让新句平滑上滚而不是硬跳。
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:351:22: warning: 'enqueue' was deprecated in iOS 18.0: Use sampleBufferRenderer's enqueueSampleBuffer: instead [#DeprecatedDeclaration]
+349 |         ) else { return }
+350 |         displayLayer.flush()
+351 |         displayLayer.enqueue(sampleBuffer)
+    |                      `- warning: 'enqueue' was deprecated in iOS 18.0: Use sampleBufferRenderer's enqueueSampleBuffer: instead [#DeprecatedDeclaration]
+352 |         // 有滚动动画时约 60fps 继续刷新，让新句平滑上滚而不是硬跳。
+353 |         if renderer.isAnimating {
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:427:289: warning: 'status' was deprecated in iOS 18.0: Use sampleBufferRenderer's status instead [#DeprecatedDeclaration]
+425 |                 self.log("alpha=\(previousAlpha) 未被系统受理，已恢复 alpha=1 重试")
+426 |             }
+427 |             self.log("0.8s 内未收到 willStart，重试一次 startPictureInPicture()（app=\(UIApplication.shared.applicationState.rawValue)，possible=\(controller.isPictureInPicturePossible)，readyForDisplay=\(self.displayLayer.isReadyForDisplay)，layerStatus=\(self.displayLayer.status.rawValue)，alpha=\(self.sourceView.alpha)）")
+    |                                                                                                                                                                                                                                                                       `- warning: 'status' was deprecated in iOS 18.0: Use sampleBufferRenderer's status instead [#DeprecatedDeclaration]
+428 |             controller.startPictureInPicture()
+429 |             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+
+/Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Speech/SubtitlePipController.swift:432:248: warning: 'status' was deprecated in iOS 18.0: Use sampleBufferRenderer's status instead [#DeprecatedDeclaration]
+430 |                 guard let self, let controller = self.pipController,
+431 |                       !self.willStartNotified, !controller.isPictureInPictureActive else { return }
+432 |                 self.log("重试后仍无回调：app=\(UIApplication.shared.applicationState.rawValue)，possible=\(controller.isPictureInPicturePossible)，readyForDisplay=\(self.displayLayer.isReadyForDisplay)，layerStatus=\(self.displayLayer.status.rawValue)，sourceInWindow=\(self.sourceView.superview != nil)，sourceHidden=\(self.sourceView.isHidden)，sourceAlpha=\(self.sourceView.alpha)")
+    |                                                                                                                                                                                                                                  `- warning: 'status' was deprecated in iOS 18.0: Use sampleBufferRenderer's status instead [#DeprecatedDeclaration]
+433 |                 if self.lastErrorMessage == nil {
+434 |                     self.lastErrorMessage = "画中画启动无响应（系统未回调）"
+
+SwiftCompile normal arm64 (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    
+
+
+[#ConformanceIsolation]: <https://docs.swift.org/compiler/documentation/diagnostics/conformance-isolation>
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+SwiftDriverJobDiscovery normal arm64 Compiling AboutView.swift, AppInfo.swift, AudioKeepAlive.swift, AutoSourceTranscriber.swift, CameraController.swift, Components.swift, ConversationController.swift, ConversationLanguage.swift, ConversationSpeaker.swift, ConversationTranscriber.swift, ConversationTranslator.swift, ConversationView.swift, DiagnosticsStore.swift, ImmersiveInterpreter.swift, ImmersiveView.swift, InteractionLog.swift, Interpreter.swift, InterpreterView.swift, LanguagePackStore.swift, LanguageView.swift, LiveActivityControl.swift, LiveActivityController.swift, LiveActivityIntents.swift, LiveInterpreterApp.swift, MicrophoneCapture.swift, NeuralVoice.swift, OrientationLock.swift, PhotoTranslateView.swift, PhotoTranslator.swift, PolyphoneCorrector.swift, ProfileView.swift, PushNavigation.swift, RootView.swift, ScreenContentInterpreter.swift, ScreenSelectionEditor.swift, ScreenSelectionStore.swift, ScreenTextRecognizer.swift, SourceLanguage.swift, SpeechPlayer.swift, SubtitlePipController.swift, SubtitlePipRenderer.swift, SystemAudioCapture.swift, Theme.swift, TranscriptionEngine.swift, TranslationActivityAttributes.swift, TranslationEngine.swift, TranslationLanguageCatalog.swift, UpdateChecker.swift, VoiceOptions.swift, VoicePickerView.swift, GeneratedAssetSymbols.swift (in target 'LiveInterpreter' from project 'LiveInterpreter')
+
+SwiftDriver\ Compilation\ Requirements LiveInterpreter normal arm64 com.apple.xcode.tools.swift.compiler (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name LiveInterpreter -O -whole-module-optimization @/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk -target arm64-apple-ios27.0 -g -module-cache-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/ModuleCache.noindex -Xfrontend -serialize-debugging-options -swift-version 5 -I /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos -F /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos -F /Users/runner/work/LiveInterpreter/LiveInterpreter/Vendor/SherpaOnnxC.xcframework/ios-arm64 -F Vendor -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /Users/runner/work/LiveInterpreter/LiveInterpreter/build/SDKStatCaches.noindex/iphoneos27.1-24A94232-e829b21a6f8c9b70876ba0858053c0442866d66f27be705873c55a4609c58824.sdkstatcache -output-file-map /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter-OutputFileMap.json -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/SDKExplicitPrecompiledModules -emit-dependencies -emit-module -emit-module-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftmodule -serialize-diagnostics -dependency-scan-serialize-diagnostics-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter-dependency-scan.dia -validate-clang-modules-once -clang-build-session-file /Users/runner/work/LiveInterpreter/LiveInterpreter/build/ModuleCache.noindex/Session.modulevalidation -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -emit-const-values -const-gather-protocols-list /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/LiveInterpreter-generated-files.hmap -Xcc -I/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/LiveInterpreter-own-target-headers.hmap -Xcc -I/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/LiveInterpreter-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/LiveInterpreter-project-headers.hmap -Xcc -I/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/include -Xcc -I/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter-Swift.h -import-objc-header /Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Support/LiveInterpreter-Bridging-Header.h -working-directory /Users/runner/work/LiveInterpreter/LiveInterpreter -no-emit-module-separately-wmo
+
+SwiftMergeGeneratedHeaders /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/DerivedSources/LiveInterpreter-Swift.h /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter-Swift.h (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-swiftHeaderTool -arch arm64 /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter-Swift.h -o /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/DerivedSources/LiveInterpreter-Swift.h
+
+Copy /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/arm64-apple-ios.swiftmodule /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftmodule (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftmodule /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/arm64-apple-ios.swiftmodule
+
+Copy /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/arm64-apple-ios.swiftdoc /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftdoc (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftdoc /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/arm64-apple-ios.swiftdoc
+
+Copy /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.abi.json (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.abi.json /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/arm64-apple-ios.abi.json
+
+Copy /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftsourceinfo (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftsourceinfo /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo
+
+Ld /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/LiveInterpreter normal (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios27.0 -isysroot /Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk -Os -Xlinker -no_warn_duplicate_libraries -L/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/EagerLinkingTBDs/Release-iphoneos -L/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos -F/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/EagerLinkingTBDs/Release-iphoneos -F/Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos -F/Users/runner/work/LiveInterpreter/LiveInterpreter/Vendor/SherpaOnnxC.xcframework/ios-arm64 -FVendor -filelist /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.LinkFileList -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter_lto.o -Xlinker -dependency_info -Xlinker /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.swiftmodule -lc++ -framework SherpaOnnxC -o /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/LiveInterpreter
+
+Copy /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/PlugIns/LiveInterpreterLiveActivity.appex /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreterLiveActivity.appex (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks -remove-static-executable /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreterLiveActivity.appex /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/PlugIns
+
+Copy /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Frameworks/SherpaOnnxC.framework /Users/runner/work/LiveInterpreter/LiveInterpreter/Vendor/SherpaOnnxC.xcframework/ios-arm64/SherpaOnnxC.framework (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks -remove-static-executable /Users/runner/work/LiveInterpreter/LiveInterpreter/Vendor/SherpaOnnxC.xcframework/ios-arm64/SherpaOnnxC.framework /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Frameworks
+
+ProcessInfoPlistFile /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Info.plist /Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Info.plist (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-infoPlistUtility /Users/runner/work/LiveInterpreter/LiveInterpreter/LiveInterpreter/Info.plist -producttype com.apple.product-type.application -genpkginfo /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/PkgInfo -expandbuildsettings -format binary -platform iphoneos -additionalcontentfile /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/assetcatalog_generated_info.plist -scanforprivacyfile /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Frameworks/SherpaOnnxC.framework -scanforprivacyfile /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/PlugIns/LiveInterpreterLiveActivity.appex -requiredArchitecture arm64 -o /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Info.plist
+
+ExtractAppIntentsMetadata (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.1.266.1.ik4liS/Metal.xctoolchain --module-name LiveInterpreter --sdk-root /Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk --xcode-version 27A9275 --platform-family iOS --deployment-target 27.0 --bundle-identifier com.example.liveinterpreter --output /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app --target-triple arm64-apple-ios27.0 --binary-file /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/LiveInterpreter --dependency-file /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter_dependency_info.dat --stringsdata-file /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.SwiftFileList --metadata-file-list /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/LiveInterpreter.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/LiveInterpreter.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/Objects-normal/arm64/LiveInterpreter.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --no-app-shortcuts-localization
+2027-01-02 13:16:19.702 appintentsmetadataprocessor[3741:14399] Starting appintentsmetadataprocessor export
+2027-01-02 13:16:19.890 appintentsmetadataprocessor[3741:14399] Writing Metadata.appintents
+2027-01-02 13:16:19.891 appintentsmetadataprocessor[3741:14399] Metadata root: /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Metadata.appintents
+
+CopySwiftLibs /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-swiftStdLibTool --copy --verbose --scan-executable /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/LiveInterpreter --scan-folder /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Frameworks --scan-folder /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/PlugIns --scan-folder /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/SystemExtensions --scan-folder /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Extensions --platform iphoneos --toolchain /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.1.266.1.ik4liS/Metal.xctoolchain --toolchain /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Frameworks --strip-bitcode --strip-bitcode-tool /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+Ignoring --strip-bitcode because --sign was not passed
+
+ValidateEmbeddedBinary /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/PlugIns/LiveInterpreterLiveActivity.appex (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    /Applications/Xcode_27.1.app/Contents/Developer/usr/bin/embeddedBinaryValidationUtility /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/PlugIns/LiveInterpreterLiveActivity.appex -info-plist-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Info.plist
+
+GenerateDSYMFile /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app.dSYM /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/LiveInterpreter (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    export PATH\=/Applications/Xcode_27.1.app/Contents/SharedFrameworks/SwiftBuild.framework/Versions/A/PlugIns/SWBBuildService.bundle/Contents/PlugIns/SWBUniversalPlatformPlugin.bundle/Contents/Frameworks/SWBUniversalPlatform.framework/Resources:/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.1.266.1.ik4liS/Metal.xctoolchain/usr/bin:/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.1.266.1.ik4liS/Metal.xctoolchain/usr/local/bin:/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.1.266.1.ik4liS/Metal.xctoolchain/usr/libexec:/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin:/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/local/bin:/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec:/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/usr/bin:/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/usr/local/bin:/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/usr/bin:/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/usr/local/bin:/Applications/Xcode_27.1.app/Contents/Developer/usr/bin:/Applications/Xcode_27.1.app/Contents/Developer/usr/local/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/lib/ruby/gems/3.4.0/bin:/opt/homebrew/opt/ruby@3.4/bin:/Users/runner/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/Users/runner/.cargo/bin:/usr/local/opt/curl/bin:/usr/local/bin:/usr/local/sbin:/Users/runner/bin:/Users/runner/.yarn/bin:/Users/runner/Library/Android/sdk/tools:/Users/runner/Library/Android/sdk/platform-tools:/Library/Frameworks/Python.framework/Versions/Current/bin:/Library/Frameworks/Mono.framework/Versions/Current/Commands:/usr/bin:/bin:/usr/sbin:/sbin:/Users/runner/.dotnet/tools
+    /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/dsymutil /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/LiveInterpreter -o /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app.dSYM
+
+AppIntentsSSUTraining (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Info.plist --temp-dir-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/ssu --bundle-id com.example.liveinterpreter --product-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app --extracted-metadata-path /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Metadata.appintents --metadata-file-list /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/LiveInterpreter.build/Release-iphoneos/LiveInterpreter.build/LiveInterpreter.DependencyMetadataFileList --source-file /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app/Info.plist --archive-ssu-assets
+2027-01-02 13:16:19.965 appintentsnltrainingprocessor[3744:14405] Parsing options for appintentsnltrainingprocessor
+2027-01-02 13:16:19.967 appintentsnltrainingprocessor[3744:14405] Starting AppIntents SSU YAML Generation
+2027-01-02 13:16:19.992 appintentsnltrainingprocessor[3744:14405] No AppShortcuts found - Skipping.
+
+RegisterExecutionPolicyException /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-RegisterExecutionPolicyException /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app
+
+Validate /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    builtin-validationUtility /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app -shallow-bundle -infoplist-subpath Info.plist
+
+Touch /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app (in target 'LiveInterpreter' from project 'LiveInterpreter')
+    cd /Users/runner/work/LiveInterpreter/LiveInterpreter
+    /usr/bin/touch -c /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Products/Release-iphoneos/LiveInterpreter.app
+
+PruneExplicitPrecompiledModules /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/ExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules /Users/runner/work/LiveInterpreter/LiveInterpreter/build/SDKExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules /Users/runner/work/LiveInterpreter/LiveInterpreter/build/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+
+** BUILD SUCCEEDED **
+
