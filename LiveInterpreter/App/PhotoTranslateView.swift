@@ -13,6 +13,8 @@ struct PhotoTranslateView: View {
     @State private var copyResetTask: Task<Void, Never>?
     @State private var showCaptureError = false
     @State private var showFullText = false
+    /// 顶栏返回防连点：取消结果回到取景后的短暂时间内，再点顶栏返回不直接回首页。
+    @State private var backGuardUntil: Date = .distantPast
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -428,19 +430,46 @@ struct PhotoTranslateView: View {
     }
 
     private func resultControls(_ result: PhotoTranslator.Result) -> some View {
-        HStack(spacing: 8) {
-            secondaryAction(
-                copied ? "已复制" : "复制译文",
-                systemImage: copied ? "checkmark" : "doc.on.doc",
-                tint: copied ? Palette.teal : .primary,
-                height: 48
-            ) { copy(result.translatedText) }
-            secondaryAction("全文", systemImage: "doc.text", height: 48) {
-                showFullText = true
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                secondaryAction(
+                    copied ? "已复制" : "复制译文",
+                    systemImage: copied ? "checkmark" : "doc.on.doc",
+                    tint: copied ? Palette.teal : .primary,
+                    height: 48
+                ) { copy(result.translatedText) }
+                secondaryAction("全文", systemImage: "doc.text", height: 48) {
+                    showFullText = true
+                }
+                primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
             }
-            primaryAction("重新拍照", systemImage: "camera.fill", height: 48) { retake() }
+            .padding(.horizontal, 16)
+            cancelResultButton
         }
-        .padding(.horizontal, 16)
+    }
+
+    /// 翻译结束后正下方中间的 X 返回按钮：取消当前结果，回到取景继续识别。
+    private var cancelResultButton: some View {
+        Button {
+            retake()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(
+                    Color(uiColor: .secondarySystemGroupedBackground),
+                    in: Circle()
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.05), radius: 6, x: 0, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("取消结果，返回取景")
     }
 
     private var failureControls: some View {
@@ -619,8 +648,11 @@ struct PhotoTranslateView: View {
     /// 顶栏返回：取景中返回首页；识别中 / 结果 / 失败时先取消当前识别并回到取景继续拍。
     private func handleBack() {
         if isCameraStage {
+            // 取消结果回到取景后短暂时间内忽略连点，避免误触直接回首页。
+            guard Date() >= backGuardUntil else { return }
             onBack()
         } else {
+            backGuardUntil = Date().addingTimeInterval(0.8)
             retake()
         }
     }
